@@ -1,0 +1,31 @@
+#!/bin/sh
+# Log one startup line and exit. There is no work to pick up yet.
+set -eu
+
+# Bump this when the factory's behavior changes.
+VERSION=0.1.0
+
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit
+root=$(CDPATH='' cd -- "$script_dir/.." && pwd) || exit
+
+commit=unknown
+if command -v git >/dev/null 2>&1; then
+  # safe.directory lets this succeed when the checkout is owned by another
+  # user (the fleet clones as root; the service runs as factory).
+  # GIT_OPTIONAL_LOCKS avoids writing a lock into a checkout factory cannot
+  # modify. stderr stays visible so a real git failure shows up in the journal.
+  if git_commit=$(
+    GIT_OPTIONAL_LOCKS=0 git -c "safe.directory=${root}" -C "$root" rev-parse --short=12 HEAD
+  ); then
+    if [ -n "$git_commit" ]; then
+      commit=$git_commit
+    fi
+  else
+    printf '%s\n' "factory: git rev-parse failed; recording commit=unknown" >&2
+  fi
+fi
+
+timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ) || exit
+printf '%s factory version=%s commit=%s no work to do\n' \
+  "$timestamp" "$VERSION" "$commit"
+exit 0
