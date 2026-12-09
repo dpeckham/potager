@@ -1,0 +1,28 @@
+# Copy to /etc/factory/factory.toml on the host (root:factory, mode 0640).
+# Nothing here is a secret, but it names private repositories, so the real
+# file is not kept in this repository.
+
+[apps.coder]
+client_id = "Iv23exampleCoderClientId"
+private_key = "/etc/factory/github-app-coder.pem"
+
+[apps.reviewer]
+client_id = "Iv23exampleReviewerClientId"
+private_key = "/etc/factory/github-app-reviewer.pem"
+
+# Optional. These are the defaults.
+# [labels]
+# ready = "factory"
+# rework = "factory:rework"
+# needs_human = "factory:needs-human"
+
+[[project]]
+repo = "example/widgets"
+
+[[project]]
+repo = "example/gadgets"
+# Optional. The defaults are coder = "claude" and reviewer = "codex".
+coder = "codex"
+reviewer = "claude"
+# Optional. Docker Sandboxes mixin kits added to this project's sandboxes.
+# kits = ["git+https://github.com/example/kits.git#ref=<commit>&dir=mise"]
