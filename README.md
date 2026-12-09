@@ -1,156 +1,204 @@
 # factory
 
-Dave Peckham's software factory for an Ubuntu 26.04 LTS host. On a timer it
-will read his GitHub issues, which he uses as his to-do list, and start
-coding agents.
+A software factory for an Ubuntu host. GitHub issues are its to-do list. On a
+timer it looks at each configured repository, and where there is work it has
+one AI agent write the code and a different one review it. Pull requests that
+pass review are merged. The ones that do not go back to the coder.
 
-Today `bin/factory` logs a startup line and exits 0. That gives the fleet a
-unit to install, a timer to schedule, and a program to fill in later. Running
-it again is safe. The entry point only writes that log line.
+It runs unattended. Agents run in disposable microVMs
+([Docker Sandboxes](https://docs.docker.com/ai/sandboxes/)), not on the host.
 
-A separate fleet repository clones this one onto the host and runs
-`scripts/install.sh`. That command takes no arguments. The checkout that
-contains the script is the install location.
+## How work flows
 
-## Language
+1. You open an issue and give it the `factory` label.
+2. Every 15 minutes the dispatcher asks GitHub what each project has to do. A
+   project with work gets a run. A project that already has a run going does
+   not get a second one.
+3. The run starts a sandbox for the coding agent and tells it which issues and
+   which sent-back pull requests are in its queue. The agent decides how to
+   batch them, pushes branches and opens pull requests that say `Closes #N`.
+4. For each new pull request, the run starts a separate sandbox for the
+   reviewing agent. That agent can only read. It checks out the pull request,
+   runs the tests, and writes a verdict file.
+5. The run, as plain code on the host, acts on the verdict. Approve: it
+   approves and squash-merges, and GitHub closes the issues. Request changes:
+   it posts the review and adds `factory:rework`, which puts the pull request
+   back in the coder's queue.
+6. The run repeats until nothing is left, then exits.
 
-`bin/factory` is POSIX `/bin/sh` (dash on Ubuntu). The program prints one line
-and exits, so it stays on the base system, and ShellCheck can lint it. Python 3
-is also in Ubuntu 26.04's stock packages. When the factory starts calling
-GitHub and launching agents, that work can be Python behind this same entry
-point. The systemd unit can stay pointed at `bin/factory`.
+GitHub is the only record of state. Nothing about a project is remembered on
+the host between runs.
+
+### Labels
+
+| Label | Meaning |
+| --- | --- |
+| `factory` | An issue the factory should do. Only labelled issues are work. |
+| `factory:rework` | A pull request the reviewer sent back. The coder removes the label when it resubmits. |
+| `factory:needs-human` | The factory stopped and left a comment saying why. It ignores the item until you remove the label. |
+
+The names can be changed in the configuration. The run creates the labels.
+
+Only issues carrying the `factory` label are picked up, and only pull requests
+opened by the coder App are reviewed or merged. On a public repository anyone
+can open an issue or a pull request; neither becomes work unless someone with
+permission to label the repository says so.
+
+### What stops a loop
+
+- An item leaves the queue after one attempt. If the coder finishes without
+  opening a pull request for an issue, or without resubmitting a sent-back
+  pull request, the factory hands that item to a person.
+- A pull request gets three review rounds. A request for changes, a review
+  that produced no usable verdict, and failed checks each use one. After the
+  third it is handed to a person.
+- A run makes at most six passes over a project, and systemd ends it after
+  twelve hours.
+- The coding agent has two hours per attempt and the reviewer 45 minutes.
+
+An agent that exits with an error (a usage limit, an outage) fails the run and
+leaves the queue as it was. The next tick tries again.
+
+## Who can do what
+
+The factory acts on GitHub as two GitHub Apps, not as a person. The host holds
+their private keys and mints one-hour tokens for a single repository.
+
+| Actor | Where it runs | GitHub access |
+| --- | --- | --- |
+| Coding agent | Its own sandbox | Coder App: push branches, open and edit pull requests, comment, label |
+| Reviewing agent | Its own sandbox | Reviewer App, read-only. Cannot push, comment, approve or merge. |
+| The factory | Host, as user `factory` | Reads with a read-only coder token. Labels, comments, reviews and merges as the reviewer App. |
+
+GitHub does not let a pull request's author approve it. With a branch rule on
+the default branch (pull request required, one approval, not by the last
+pusher, stale approvals dismissed), the coder cannot merge its own work, and a
+push after approval cancels the approval. The reviewer's approval is tied to
+the commit it reviewed, and the merge is refused if the head has moved.
+
+Tokens and model sign-ins stay on the host. A sandbox holds placeholders, and
+the sandbox proxy swaps in the real credential on the way out. Neither App may
+change files under `.github/workflows` or repository settings.
+
+The reviewing agent's verdict is the approval, so a pull request that talks
+the reviewer into approving would be merged. Required status checks on the
+branch rule are the control for that; the factory waits for them and sends a
+pull request back when they fail.
 
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
-| `bin/factory` | Entry point. Logs the time, version, git commit, and `no work to do`. |
-| `systemd/factory.service.in` | Oneshot service template. `@FACTORY_ROOT@` is the checkout path. |
-| `systemd/factory.timer` | Timer. Every 15 minutes, with catch-up after downtime. |
-| `scripts/install.sh` | Install the units for this checkout, reload systemd, enable the timer. |
-| `scripts/uninstall.sh` | Disable the timer and remove the unit files. |
-| `scripts/render-service.sh` | Substitute the checkout path into the service unit. Used by `install.sh`. |
-| `scripts/check.sh` | ShellCheck, a smoke test of `bin/factory`, and `systemd-analyze verify`. |
-
-The version string is the `VERSION=` line in `bin/factory`.
+| `bin/factory` | Entry point. Runs the package with the system `python3` and no third-party packages. |
+| `src/factory/cli.py` | Commands: `dispatch`, `run`, `check`, `token`, `git-credential`. |
+| `src/factory/config.py` | Reads `/etc/factory/factory.toml`. |
+| `src/factory/github.py` | Signs as an App with `openssl` and mints scoped tokens. |
+| `src/factory/hub.py` | Reads a repository's state and makes the factory's changes, through `gh`. |
+| `src/factory/project.py` | One project's run: code, review, merge or send back. |
+| `src/factory/sandbox.py`, `checkout.py` | Docker Sandboxes and the host checkout. |
+| `src/factory/prompts/` | What the coding and reviewing agents are told. |
+| `systemd/` | `factory.timer`, the dispatcher, the per-project run template, the sandbox daemon. |
+| `polkit/50-factory.rules` | Lets user `factory` start and stop `factory-run@*` and nothing else. |
+| `scripts/` | `install.sh`, `uninstall.sh`, `render-unit.sh`, `check.sh`. |
 
 ## Install
 
-On the host, from a checkout, as root:
+The fleet repository clones this one onto the host and runs, as root:
 
 ```sh
 sudo ./scripts/install.sh
 ```
 
-The fleet repository does the same thing after it clones. The clone path is
-the fleet's choice:
+It takes no arguments and is safe to run again. The checkout that contains
+the script is the install location; it must not be writable by `factory`. The
+script:
 
-```sh
-git clone https://github.com/dpeckham/factory.git /opt/factory
-sudo /opt/factory/scripts/install.sh
+- creates the system user `factory` (home `/var/lib/factory`, no login shell)
+  and adds it to group `kvm`;
+- creates `/etc/factory` (mode `0750`, `root:factory`);
+- installs `factory.service`, `factory.timer`, `factory-run@.service` and
+  `factory-sandboxd.service`, with this checkout's path written into them;
+- installs the polkit rule;
+- enables the timer.
+
+The host needs `python3`, `git`, `gh`, `openssl`, `sbx` (Docker Sandboxes),
+KVM, and polkit. Ubuntu 26.04 has the first four as packages and polkit by
+default; fleet's provisioner installs the rest.
+
+### Configuration
+
+`/etc/factory/factory.toml` names the Apps and the projects. It is not in this
+repository because it names private repositories. See
+[`examples/factory.toml`](examples/factory.toml).
+
+```toml
+[apps.coder]
+client_id = "Iv23..."
+private_key = "/etc/factory/github-app-coder.pem"
+
+[apps.reviewer]
+client_id = "Iv23..."
+private_key = "/etc/factory/github-app-reviewer.pem"
+
+[[project]]
+repo = "owner/name"
 ```
 
-`install.sh` writes `/etc/systemd/system/factory.service` with the absolute
-path of that checkout and copies `factory.timer` next to it. A second run
-replaces those files and leaves the timer enabled. `bin/factory` is executed
-from the checkout on every run, so changes to the script apply on the next
-tick. Run `install.sh` again after a pull when the unit files themselves
-changed, and after the checkout moves.
+The key files are `root:factory`, mode `0640`. Each App has to be installed on
+every project repository. A project can also set `coder` and `reviewer`
+(`claude` or `codex`; the defaults are `claude` and `codex`) and `kits`, a
+list of Docker Sandboxes mixin kits to add to its sandboxes.
 
-The service runs as the unprivileged system user `factory`:
-
-| | |
-| --- | --- |
-| User | `factory` |
-| Group | `factory` |
-| Home and state | `/var/lib/factory` (mode `0750`) |
-| Shell | `/usr/sbin/nologin` |
-
-`install.sh` creates that account. The checkout has to be readable and
-traversable by `factory`. A clone made with umask `022` already is. `git
-rev-parse` is invoked with `safe.directory` set to the checkout, so a
-root-owned tree still reports a commit.
-
-Only `factory.timer` is enabled. Each tick starts `factory.service`
-(`Type=oneshot`). The service stays active until the process exits, which
-keeps runs from overlapping. `Persistent=true` records the last elapse and,
-after the host has been off, runs a missed tick when the timer starts again.
-
-A stuck run holds the oneshot, and the next tick waits. Stop it with:
+Check a host's configuration against GitHub:
 
 ```sh
-sudo systemctl stop factory.service
+sudo -u factory -H /path/to/checkout/bin/factory check
 ```
 
-## Logs
+### Sign-ins, once per host
 
-Standard output and standard error go to the journal.
+Docker Sandboxes keeps these on the host under `/var/lib/factory`. Run each as
+user `factory`. Fleet does not do them yet.
 
 ```sh
-journalctl -u factory.service
-journalctl -u factory.timer
+# Docker, with an access token on standard input
+sudo -u factory -H sbx login --username <docker-id> --password-stdin
+sudo -u factory -H sbx policy init balanced
+
+# Claude subscription: sign in inside any Claude sandbox; the token stays on the host
+sudo -u factory -H sbx exec -it <sandbox> -- claude auth login
+
+# Codex subscription: the browser calls back to port 1455 on the host
+ssh -L 1455:localhost:1455 <host> 'sudo -u factory -H sbx secret set openai --oauth'
 ```
 
-A normal run looks like this:
+A long-lived token from `claude setup-token` does not work with the built-in
+Claude sandbox: stored as the Anthropic secret it is sent as an API key, and
+stored as a custom secret the proxy drops the header.
+
+## Operate
+
+```sh
+systemctl list-timers factory.timer            # next tick
+journalctl -u factory.service                  # what the dispatcher found
+journalctl -u 'factory-run@*'                  # every project's runs
+journalctl -u factory-run@owner--name          # one project
+sudo systemctl stop factory-run@owner--name    # stop one project's run
+sudo systemctl start factory.service           # look for work now
+```
+
+A project's unit instance is its repository in lower case with `/` written as
+`--` and `.` or `_` as `-`.
+
+A dispatcher line looks like this:
 
 ```text
-2026-12-09T13:41:00Z factory version=0.1.0 commit=778dde7abcde no work to do
+2026-12-09T23:16:22Z factory owner/name: issues=0 rework=1 failed_checks=0 review=0 merge=0 waiting=0; started factory-run@owner--name.service
 ```
 
-`commit` is `unknown` when `git rev-parse` cannot read the checkout. The
-script says so on stderr, which is in the same journal.
-
-## Changing the schedule
-
-The default is `OnCalendar=*:0/15`, which elapses at minute 00, 15, 30, and
-45. `AccuracySec=1min` lets systemd place the run within about a minute of
-that mark.
-
-Change one host without editing the repo. The empty `OnCalendar=` drops the
-schedule from the installed unit; the following line sets the new one.
-
-```sh
-sudo systemctl edit factory.timer
-```
-
-```ini
-[Timer]
-OnCalendar=
-OnCalendar=*:0/30
-```
-
-`systemctl edit` reloads systemd. Confirm with:
-
-```sh
-systemctl list-timers factory.timer
-```
-
-Running `install.sh` again leaves this drop-in in place. `uninstall.sh`
-removes it.
-
-## GitHub credentials
-
-Reading issues will need a GitHub token. Put it on the host, outside this
-repository. The service loads `/etc/factory/factory.env` when the file exists
-(`EnvironmentFile=-/etc/factory/factory.env`). `install.sh` creates
-`/etc/factory` (mode `0750`, owner `root`, group `factory`). Create the file
-on the host:
-
-```sh
-sudo install -m 0640 -o root -g factory /dev/null /etc/factory/factory.env
-sudoedit /etc/factory/factory.env
-```
-
-```text
-GITHUB_TOKEN=github_pat_...
-```
-
-Group `factory` can read that file. The repository has no tokens, hostnames,
-or checkout paths in it.
-
-The service starts without waiting for `network-online.target`. When
-`bin/factory` starts calling GitHub, add `After=network-online.target` and
-`Wants=network-online.target` to the service.
+To change the schedule on one host, use `sudo systemctl edit factory.timer`,
+clear `OnCalendar=` and set a new value. `install.sh` leaves that drop-in in
+place.
 
 ## Uninstall
 
@@ -158,37 +206,21 @@ The service starts without waiting for `network-online.target`. When
 sudo ./scripts/uninstall.sh
 ```
 
-This disables the timer and removes:
+This stops the timer, any runs and the sandbox daemon, and removes the units
+and the polkit rule. It leaves the `factory` user, `/var/lib/factory` (which
+holds the sign-ins and checkouts) and `/etc/factory` (which holds the App
+keys).
 
-- `/etc/systemd/system/factory.service`
-- `/etc/systemd/system/factory.timer`
-- drop-ins under `factory.service.d` and `factory.timer.d` (`systemctl edit`)
-
-It leaves the `factory` user, `/var/lib/factory`, and `/etc/factory` (where a
-token file would live). Remove those as well with:
+## Develop
 
 ```sh
-sudo userdel factory
-sudo rm -rf /var/lib/factory /etc/factory
+mise trust && mise install && mise run setup
+mise run test        # unit tests; they contact nothing
+mise run check       # ShellCheck and the unit tests
+./scripts/check.sh   # on Linux: also systemd-analyze verify on the rendered units
 ```
 
-## Checks
-
-From a checkout:
-
-```sh
-./scripts/check.sh
-```
-
-That runs ShellCheck on the shell scripts, a smoke test of `bin/factory`
-(UTC timestamp, version, git commit, and `no work to do`, including a run
-from another directory), and `systemd-analyze verify` on the rendered service
-and the timer. It needs `shellcheck`, `git`, and `systemd-analyze`. Ubuntu
-26.04 has git and systemd-analyze. Install ShellCheck with:
-
-```sh
-sudo apt install shellcheck
-```
-
-Installing and removing the systemd units is covered by `scripts/install.sh`
-and `scripts/uninstall.sh`, which need root.
+The unit tests replace GitHub, `gh`, `sbx`, `git` and `systemctl` with
+recorders. They do not prove that GitHub grants what a token asks for, or that
+an agent behaves. That is checked by running the factory against a scratch
+repository on a host.

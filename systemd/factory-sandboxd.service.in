@@ -1,0 +1,28 @@
+# Rendered by scripts/install.sh into /etc/systemd/system/factory-sandboxd.service.
+# The Docker Sandboxes daemon, as the factory user. It holds the factory's
+# sign-ins and runs the agents' microVMs. Project runs require it, so it starts
+# with the first run and nothing needs to enable it.
+[Unit]
+Description=Docker Sandboxes daemon for the software factory
+Documentation=https://docs.docker.com/ai/sandboxes/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=factory
+Group=factory
+# The microVMs need the KVM device.
+SupplementaryGroups=kvm
+WorkingDirectory=/var/lib/factory
+StateDirectory=factory
+StateDirectoryMode=0750
+ExecStart=@SBX@ --no-input daemon start
+ExecStop=@SBX@ --no-input daemon stop
+Restart=on-failure
+RestartSec=10
+SyslogIdentifier=factory-sandboxd
+StandardOutput=journal
+StandardError=journal
+UMask=0027
+TimeoutStopSec=2min

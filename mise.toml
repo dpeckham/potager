@@ -1,0 +1,18 @@
+# Development tooling for the factory. The host runs it with Ubuntu's own
+# python3 and no third-party packages; these tools are for checks and tests.
+[tools]
+python = "3.14"
+uv = "0.13.6"
+shellcheck = "0.11.0"
+
+[tasks.setup]
+description = "Create .venv with the test dependencies"
+run = "uv sync --frozen"
+
+[tasks.test]
+description = "Unit tests. They do not contact GitHub, Docker or a host."
+run = "uv run pytest -q tests"
+
+[tasks.check]
+description = "ShellCheck and unit tests"
+run = ["shellcheck bin/factory scripts/*.sh", "uv run pytest -q tests"]

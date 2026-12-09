@@ -1,0 +1,14 @@
+// Installed by scripts/install.sh to /etc/polkit-1/rules.d/50-factory.rules.
+// The factory user may start and stop its own per-project runs. Nothing else:
+// not other units, not enabling, not reloading systemd.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "factory") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var unit = action.lookup("unit");
+    var verb = action.lookup("verb");
+    if (/^factory-run@[a-z0-9-]+\.service$/.test(unit) && (verb === "start" || verb === "stop")) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});
