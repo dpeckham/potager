@@ -28,8 +28,9 @@ point. The systemd unit can stay pointed at `bin/factory`.
 | `systemd/factory.service.in` | Oneshot service template. `@FACTORY_ROOT@` is the checkout path. |
 | `systemd/factory.timer` | Timer. Every 15 minutes, with catch-up after downtime. |
 | `scripts/install.sh` | Install the units for this checkout, reload systemd, enable the timer. |
-| `scripts/render-service.sh` | Substitute the checkout path into the service unit. Used by `install.sh`. |
 | `scripts/uninstall.sh` | Disable the timer and remove the unit files. |
+| `scripts/render-service.sh` | Substitute the checkout path into the service unit. Used by `install.sh`. |
+| `scripts/check.sh` | ShellCheck, a smoke test of `bin/factory`, and `systemd-analyze verify`. |
 
 The version string is the `VERSION=` line in `bin/factory`.
 
@@ -173,13 +174,21 @@ sudo rm -rf /var/lib/factory /etc/factory
 
 ## Checks
 
-GitHub Actions runs on `ubuntu-26.04`. The workflow lints the shell scripts
-with ShellCheck, smoke-tests `bin/factory`, runs `systemd-analyze verify` on
-the units, and installs, starts, and removes them.
-
-Locally:
+From a checkout:
 
 ```sh
-./bin/factory
-shellcheck bin/factory scripts/*.sh
+./scripts/check.sh
 ```
+
+That runs ShellCheck on the shell scripts, a smoke test of `bin/factory`
+(UTC timestamp, version, git commit, and `no work to do`, including a run
+from another directory), and `systemd-analyze verify` on the rendered service
+and the timer. It needs `shellcheck`, `git`, and `systemd-analyze`. Ubuntu
+26.04 has git and systemd-analyze. Install ShellCheck with:
+
+```sh
+sudo apt install shellcheck
+```
+
+Installing and removing the systemd units is covered by `scripts/install.sh`
+and `scripts/uninstall.sh`, which need root.
