@@ -1,0 +1,3 @@
+* text=auto eol=lf
+bin/factory text eol=lf
+scripts/*.sh text eol=lf

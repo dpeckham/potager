@@ -1,0 +1,17 @@
+# Installed by scripts/install.sh to /etc/systemd/system/factory.timer.
+[Unit]
+Description=Run the software factory on a schedule
+Documentation=https://github.com/dpeckham/factory
+
+[Timer]
+# :00, :15, :30, :45. Persistent= catches up after the host was powered off,
+# and it only applies to OnCalendar= schedules.
+# To change the cadence, use `systemctl edit factory.timer` and clear
+# OnCalendar= before setting a new value. See the README.
+OnCalendar=*:0/15
+AccuracySec=1min
+Persistent=true
+Unit=factory.service
+
+[Install]
+WantedBy=timers.target
