@@ -44,6 +44,16 @@ opened by the coder App are reviewed or merged. On a public repository anyone
 can open an issue or a pull request; neither becomes work unless someone with
 permission to label the repository says so.
 
+### Order
+
+The coder starts every branch from the default branch, so an issue that needs
+another issue's change cannot be done before that change is merged. Record
+that on GitHub as a dependency ("blocked by", under the issue's
+Relationships). A labelled issue with an open blocker is not work: the
+dispatcher line counts it as `blocked`, and it joins the queue once all its
+blockers are closed. Merging a pull request that says `Closes #N` closes the
+blocker, so a chain of issues can be labelled at once and is worked in order.
+
 ### What stops a loop
 
 - An item leaves the queue after one attempt. If the coder finishes without
@@ -193,7 +203,7 @@ A project's unit instance is its repository in lower case with `/` written as
 A dispatcher line looks like this:
 
 ```text
-2026-12-09T23:16:22Z factory owner/name: issues=0 rework=1 failed_checks=0 review=0 merge=0 waiting=0; started factory-run@owner--name.service
+2026-12-09T23:16:22Z factory owner/name: issues=0 rework=1 failed_checks=0 review=0 merge=0 waiting=0 blocked=0; started factory-run@owner--name.service
 ```
 
 To change the schedule on one host, use `sudo systemctl edit factory.timer`,

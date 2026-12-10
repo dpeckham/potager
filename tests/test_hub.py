@@ -20,10 +20,11 @@ def person(login):
     return {"login": login, "__typename": "User"}
 
 
-def issue(number, *, labels=("factory",), closed_by=()):
+def issue(number, *, labels=("factory",), closed_by=(), blocked_by=0):
     return {"number": number, "title": f"Issue {number}",
             "labels": {"nodes": [{"name": name} for name in labels]},
-            "closedByPullRequestsReferences": {"nodes": [{"number": n, "state": "OPEN"} for n in closed_by]}}
+            "closedByPullRequestsReferences": {"nodes": [{"number": n, "state": "OPEN"} for n in closed_by]},
+            "issueDependenciesSummary": {"blockedBy": blocked_by}}
 
 
 def pull(number, *, author=None, labels=(), reviews=(), checks=None, draft=False, merge_state="CLEAN", head=HEAD):
@@ -56,6 +57,25 @@ def test_issues_are_work_until_a_pull_request_closes_them_or_a_person_takes_them
     assert snapshot.coder_work and snapshot.actionable
 
 
+def test_an_issue_blocked_by_an_open_issue_waits_until_its_blockers_close():
+    """The coder branches from the default branch, so work that needs an unmerged change must wait."""
+    snapshot = classify(issues=[
+        issue(1),
+        issue(2, blocked_by=1),
+        issue(3, blocked_by=2),
+        issue(4, blocked_by=1, labels=("factory", "factory:needs-human")),
+        {key: value for key, value in issue(5).items() if key != "issueDependenciesSummary"},
+    ])
+    assert numbers(snapshot.issues) == [1, 5]
+    assert numbers(snapshot.blocked) == [2, 3]
+    assert snapshot.summary().endswith("blocked=2")
+
+
+def test_blocked_issues_alone_are_not_work():
+    snapshot = classify(issues=[issue(1, blocked_by=1)])
+    assert not snapshot.coder_work and not snapshot.actionable
+
+
 def test_pull_requests_are_sorted_by_what_happens_next():
     approved_here = [("APPROVED", bot(REVIEWER), HEAD)]
     snapshot = classify(pulls=[
@@ -73,7 +93,7 @@ def test_pull_requests_are_sorted_by_what_happens_next():
     assert numbers(snapshot.failed_checks) == [12]
     assert numbers(snapshot.waiting) == [13]
     assert numbers(snapshot.merge) == [14]
-    assert snapshot.summary() == "issues=0 rework=1 failed_checks=1 review=2 merge=1 waiting=1"
+    assert snapshot.summary() == "issues=0 rework=1 failed_checks=1 review=2 merge=1 waiting=1 blocked=0"
 
 
 def test_only_the_coder_apps_pull_requests_are_ever_touched():
