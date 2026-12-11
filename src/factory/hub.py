@@ -31,6 +31,7 @@ query($owner: String!, $name: String!, $ready: String!) {
         number title
         labels(first: 20) { nodes { name } }
         closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number state } }
+        issueDependenciesSummary { blockedBy }
       }
     }
     pullRequests(first: 50, states: OPEN, orderBy: {field: CREATED_AT, direction: ASC}) {
@@ -84,6 +85,7 @@ class Snapshot:
     review: tuple = ()          # the coder's pull requests ready for review
     merge: tuple = ()           # approved at their current commit, not yet merged
     waiting: tuple = ()         # checks still running; nothing to do yet
+    blocked: tuple = ()         # labelled as work, but blocked by an issue that is still open
 
     @property
     def coder_work(self):
@@ -95,7 +97,7 @@ class Snapshot:
 
     def summary(self):
         counts = {name: len(getattr(self, name))
-                  for name in ("issues", "rework", "failed_checks", "review", "merge", "waiting")}
+                  for name in ("issues", "rework", "failed_checks", "review", "merge", "waiting", "blocked")}
         return " ".join(f"{name}={count}" for name, count in counts.items())
 
 
@@ -113,16 +115,25 @@ def classify(repository, labels, coder, reviewer):
 
     Only pull requests opened by the coder App are considered. A pull request
     from anyone else is never reviewed, merged or sent back by the factory.
+
+    An issue that GitHub records as blocked by an issue still open waits: the
+    coder starts every branch from the default branch, so work that needs an
+    unmerged change cannot be done yet. It becomes work once its blockers are
+    closed, which merging their pull requests does.
     """
     if not repository or not repository.get("defaultBranchRef"):
         raise FactoryError("the repository is empty or not visible to the coder App")
-    issues = []
+    issues, blocked = [], []
     for node in repository["issues"]["nodes"]:
         if labels.needs_human in _names(node.get("labels")):
             continue
         if node["closedByPullRequestsReferences"]["nodes"]:
             continue
-        issues.append(Issue(int(node["number"]), str(node["title"])))
+        item = Issue(int(node["number"]), str(node["title"]))
+        if ((node.get("issueDependenciesSummary") or {}).get("blockedBy") or 0) > 0:
+            blocked.append(item)
+        else:
+            issues.append(item)
 
     sorted_out = {"rework": [], "failed_checks": [], "review": [], "merge": [], "waiting": []}
     for node in repository["pullRequests"]["nodes"]:
@@ -157,6 +168,7 @@ def classify(repository, labels, coder, reviewer):
     return Snapshot(
         str(repository["defaultBranchRef"]["name"]), tuple(issues),
         **{name: tuple(pulls) for name, pulls in sorted_out.items()},
+        blocked=tuple(blocked),
     )
 
 
