@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""Names the long tests. Without any, or without news, there is nothing to do."""
+import sys
+from core import records
+from core.basics import NOTHING, settings
+
+command = settings()["project"].get("full_check")
+if not command or not records.news("tests"):
+    print("no long tests are named in factory.toml" if not command else "nothing new since it last looked")
+    sys.exit(NOTHING)
+print(f"The long tests are `{command}`.")

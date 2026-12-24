@@ -1,0 +1,25 @@
+# The factory for this project. This file and everything beside it is the project's own copy: change what you like.
+# Each agent has a folder of its own in agents/. Logins don't belong here: they go in local/machine.toml, which git ignores.
+
+[project]
+base       = "main"   # the branch work lands in
+check      = ""       # the fast check: does it build, start and pass the quick tests?
+full_check = ""       # every test, however long it takes. The `tests` agent runs it
+try        = ""       # runs the product for a person
+release    = ""       # gives it to customers. $VERSION is the version
+notify     = ""       # how to reach people: a script in tools/, such as slack
+
+[numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
+# "open a roadbook" = "critical"
+
+[reach]               # folders outside its checkout that a build may use, such as a compiler's cache. Never one with logins in it
+read  = []
+write = []
+
+[env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
+MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"
+
+[upstream]            # where this copy came from
+source  = "https://github.com/dpeckham/new-factory"
+version = "0.3.0"
+commit  = ""          # the commit it was copied from

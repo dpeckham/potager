@@ -1,0 +1,246 @@
+"""One piece of work: a checkout of its own, an agent that can reach nothing else, the fast check, and landing."""
+import contextlib
+import html
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import time
+import urllib.request
+
+from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, Stuck, alive, base, gh, lock, machine, mirror, out, refresh,
+                     settings, sha)
+
+# All that an agent and the project's own commands inherit from this machine.
+PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
+UPLOADED = re.compile(r"https://github\.com/user-attachments/assets/[\w.-]+")
+KINDS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "video/mp4": ".mp4", "video/quicktime": ".mov"}
+
+
+def with_pictures(text, folder):
+    """Agents can't open the pictures on a private issue, so they are fetched."""
+    def fetch(found):
+        address = found[0]
+        try:
+            page = gh("api", "markdown", "-f", f"text=![]({address})", "-f", "mode=gfm", "-f",
+                      "context=" + gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"))
+            signed = next((html.unescape(u) for u in re.findall(r'src="([^"]+)"', page) if html.unescape(u) != address), address)
+            with urllib.request.urlopen(signed, timeout=60) as answer:
+                kind = KINDS[answer.headers.get_content_type()]
+                folder.mkdir(exist_ok=True)
+                path = folder / (address.rsplit("/", 1)[1].split(".")[0] + kind)
+                path.write_bytes(answer.read())
+            return str(path)
+        except (OSError, KeyError, Stuck) as error:
+            print(f"a picture couldn't be fetched: {address}: {error}")
+            return f"{address} (this picture couldn't be fetched)"
+    return UPLOADED.sub(fetch, text or "")
+
+
+class Work:
+    def __init__(self, name):
+        self.started, self.settings, self.machine = time.time(), settings(), machine()
+        self.id = time.strftime("%Y%m%d-%H%M%S-") + f"{name}-{os.getpid()}"
+        self.dir = LOCAL / "runs" / self.id
+        self.dir.mkdir(parents=True)
+        (self.dir / "pid").write_text(str(os.getpid()))
+        self.child, self.claimed, self.user, self.turns, self.texts, self.answer = None, None, None, [], {}, ""
+
+    def say(self, text):
+        print(f"[{time.time() - self.started:5.0f}s] {text}", flush=True)
+
+    # --- one machine does each job
+
+    def claim(self, what):
+        """The first machine to push the branch has the job. Each claim is a commit of its own, so two can't look the same."""
+        branch = f"factory/{what}"
+        mine = mirror("commit-tree", f"{BASE}^{{tree}}", "-p", BASE, "-m", f"factory claim {MACHINE} {os.getpid()} {self.id}")
+        push = lambda old: mirror("push", "-q", f"--force-with-lease=refs/heads/{branch}:{old}", "origin", f"{mine}:refs/heads/{branch}", check=False)
+        done = push("")
+        if done.returncode:
+            refresh()
+            seen = mirror("log", "-1", "--format=%H %s", f"refs/remotes/origin/{branch}", check=False).stdout.split()
+            if len(seen) < 5 or seen[1:3] != ["factory", "claim"]:
+                raise SystemExit(f"couldn't claim {what}: {done.stderr.strip()}")
+            if seen[3] != MACHINE or alive(seen[4]) or push(seen[0]).returncode:
+                raise SystemExit(f"{what} is being worked on by {seen[3]}. (If that is not so, delete the branch {branch}.)")
+        self.claimed = (branch, mine)
+
+    def close(self):
+        if self.child and self.child.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.child.pid, signal.SIGTERM)
+            self.child.wait()
+        if self.claimed:
+            branch, mine = self.claimed
+            mirror("push", "-q", f"--force-with-lease=refs/heads/{branch}:{mine}", "origin", f":refs/heads/{branch}", check=False)
+        (self.dir / "pid").unlink(missing_ok=True)
+        if self.user:
+            self.user.unlink(missing_ok=True)
+
+    # --- a checkout of its own, kept between jobs so that builds start warm
+
+    def checkout(self, start, alone=False):
+        """`alone` is for doing a finished job again: nothing that came after it can be seen."""
+        home, number = LOCAL / "checkouts", 0
+        home.mkdir(exist_ok=True)
+        with lock("checkouts"):
+            while True:
+                number += 1
+                user = home / f"{number}.pid"
+                if not user.is_file() or not alive(user.read_text()):
+                    user.write_text(str(os.getpid()))
+                    break
+        self.user, self.place, self.alone = user, home / str(number), alone
+        self.make_room(home)
+        if not (self.place / ".git").is_dir():
+            out(["git", "init", "-q", self.place])
+        for ref in self.git("for-each-ref", "--format=%(refname)").split():
+            self.git("update-ref", "-d", ref)
+        for leftover in ("merge", "revert", "rebase", "cherry-pick"):
+            self.git(leftover, "--abort", check=False)
+        self.git("fetch", "-q", str(MIRROR), f"+{sha(start)}:{BASE}")
+        self.git("checkout", "-q", "-f", "--detach", BASE)
+        self.git("clean", "-qfd")
+        shutil.rmtree(self.place / ".git/show", ignore_errors=True)  # pictures of the job before
+        self.git("config", "user.name", "factory")
+        self.git("config", "user.email", "factory@localhost")
+        self.fetch()
+        if alone:
+            self.git("reflog", "expire", "--expire=now", "--all")
+        self.start = self.git("rev-parse", "HEAD")
+
+    def make_room(self, home):
+        """What builds leave behind makes the next one faster, but it grows without end. When the disk fills up, it goes."""
+        full = lambda: shutil.disk_usage(home).free < .2 * shutil.disk_usage(home).total
+        with lock("checkouts"):
+            for place in [p for p in sorted(home.iterdir()) if (p / ".git").is_dir()]:
+                user = home / f"{place.name}.pid"
+                if full() and (place == self.place or not user.is_file() or not alive(user.read_text())):
+                    self.say(f"the disk is filling up, so what builds left in checkout {place.name} is cleared")
+                    out(["git", *SAFE, "clean", "-qffdX"], place)
+
+    def git(self, *args, check=True):
+        return out(["git", *SAFE, *args], self.place, self.env(), check)
+
+    def fetch(self):
+        if not self.alone:
+            self.git("fetch", "-q", "--force", str(MIRROR), f"+{BASE}:{BASE}")
+
+    def env(self):
+        """No login is in it, for git or GitHub."""
+        empty = self.dir / "no-login"
+        empty.mkdir(exist_ok=True)
+        own = {**self.settings.get("env", {}), **self.machine.get("env", {})}
+        return {**{k: os.environ[k] for k in PLAIN if k in os.environ}, "GH_CONFIG_DIR": str(empty), "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "FACTORY_REACH": json.dumps(self.reach()),
+                **{k: str(v).replace("{local}", str(LOCAL)) for k, v in own.items()}}
+
+    def reach(self):
+        temporary = self.dir / "tmp"  # a Mac's sandbox has no temporary folder of its own to give
+        temporary.mkdir(exist_ok=True)
+        reach = {"confine": True, "read": [], "write": [str(temporary)], "cover": [str(PROJECT), str(LOCAL)]}
+        for source in (self.settings.get("reach", {}), self.machine.get("reach", {})):
+            reach["confine"] = source.get("confine", reach["confine"])
+            for key in ("read", "write"):
+                reach[key] += source.get(key, [])
+        return reach
+
+    def call(self, command, env, name):
+        """Runs an agent, or something an agent wrote. If the factory is stopped, it is stopped too."""
+        log = self.dir / f"{name}.log"
+        with open(log, "w") as f:
+            self.child = subprocess.Popen([str(c) for c in command], cwd=self.place, env=env, stdin=subprocess.DEVNULL, stdout=f,
+                                          stderr=subprocess.STDOUT, start_new_session=True)
+            code = self.child.wait()
+        self.child = None
+        return code, log.read_text(errors="replace")
+
+    def shielded(self, command, name, extra=None):
+        """One of the project's own commands. It runs code an agent wrote, so it can reach no more than the agent could."""
+        line = [HERE / "tools/shield", "--read", HERE / "probes", "--write", self.place, "--", *(["sh", "-c", command] if isinstance(command, str) else command)]
+        return self.call(line, {**self.env(), **(extra or {})}, name)
+
+    def agent(self, setup, text):
+        tool, turn = setup["tool"], len(self.turns) + 1
+        launcher, mine = HERE / "tools" / tool, self.machine.get(tool, {})
+        if not launcher.is_file():
+            raise Stuck(f"there is no {tool} in .factory/tools")
+        login = Path(mine.get("login") or LOCAL / "logins" / tool).expanduser()
+        login.mkdir(parents=True, exist_ok=True)
+        folder = self.dir / f"turn-{turn}"
+        folder.mkdir()
+        (folder / "prompt.md").write_text(text)
+        self.say(f"{tool} {setup.get('model', '')} is working (turn {turn}); follow it in {folder / 'trace.jsonl'}")
+        before = time.time()
+        code, log = self.call([launcher], {
+            **self.env(), **mine.get("env", {}), "FACTORY_RUN_DIR": str(folder), "FACTORY_WORKDIR": str(self.place), "FACTORY_TOOL_HOME": str(login),
+            "FACTORY_MODEL": setup.get("model", ""), "FACTORY_EFFORT": setup.get("effort", ""), "FACTORY_SHIELD": str(HERE / "tools/shield")},
+            f"turn-{turn}/agent")
+        read = lambda file: json.loads((folder / file).read_text()) if (folder / file).is_file() else {}
+        self.turns.append({"seconds": round(time.time() - before), **read("usage.json"), "spent": read("spent.json")})
+        answer = folder / "result.md"
+        self.answer = answer.read_text().strip() if answer.is_file() else ""
+        self.texts.update({f"prompt-{turn}.md": text, f"answer-{turn}.md": self.answer})
+        if code:
+            raise Stuck(f"{tool} stopped with an error ({code}): {(self.answer or log)[-1500:]}")
+
+    # --- is it ready?
+
+    def problem(self, only=""):
+        """The fast check, on the work together with the newest base. Returns what is wrong, in words for the agent.
+
+        `only` is a pattern for the files it may change. Without it, everything but the factory."""
+        if not self.alone:
+            with contextlib.suppress(Stuck):
+                refresh()
+            self.fetch()
+        if self.git("status", "--porcelain"):
+            return "There are changes that aren't committed:\n\n" + self.git("status", "--short")
+        if self.git("merge", "-q", "--no-edit", BASE, check=False).returncode:
+            self.git("merge", "--abort", check=False)
+            return f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."
+        self.landed_on = self.git("rev-parse", BASE)
+        touched = self.git("diff", "--name-only", f"{BASE}...HEAD").splitlines()
+        ours = [t for t in touched if t.startswith(".factory/")]
+        wrong = [t for t in touched if not re.match(only, t)] if only else ours
+        if wrong:
+            about = "This is work on the factory, and it can't also change the product" if only else "A change to the product can't also change the factory"
+            return f"{about}. Take these out:\n\n" + "\n".join(wrong)
+        for line in self.git("log", "-p", "--format=", f"{BASE}..HEAD").splitlines():
+            if line.startswith("+") and SECRET.search(line):
+                return "A commit has what looks like a password or key in it. Take it out of the history of your commits, not only the last one."
+        if ours:  # does the changed factory still start?
+            code, log = self.shielded([self.place / ".factory/factory", "agents", "--names"], "factory")
+            if code:
+                return f"The factory doesn't start with this change:\n\n```\n{log[-3000:]}\n```"
+            if len(ours) == len(touched):
+                return ""
+        return self.fast_check()
+
+    def fast_check(self):
+        command = self.settings["project"].get("check")
+        if command:
+            self.say(f"checking: {command}")
+            code, log = self.shielded(command, "check")
+            if code:
+                return f"The fast check, `{command}`, failed with {code}:\n\n```\n{log[-6000:]}\n```"
+        return ""
+
+    def land(self, message):
+        """One merge commit, so that `git revert -m 1` takes out exactly this. Its files are exactly the ones that were checked."""
+        head = self.git("rev-parse", "HEAD")
+        commit = self.git("commit-tree", "HEAD^{tree}", "-p", self.landed_on, "-p", head, "-m", message)
+        with lock("mirror"):
+            self.git("push", "-q", "--force", str(MIRROR), f"{commit}:refs/factory/{self.id}")
+            done = mirror("push", "-q", "origin", f"refs/factory/{self.id}:refs/heads/{base()}", check=False)
+            mirror("update-ref", "-d", f"refs/factory/{self.id}")
+            if done.returncode == 0:
+                mirror("update-ref", BASE, commit)
+                return commit
+        if re.search(r"non-fast-forward|fetch first|cannot lock ref|stale", done.stderr):
+            return ""
+        raise Stuck(f"it is built and checked, but GitHub didn't take it: {done.stderr.strip()[-800:]}")

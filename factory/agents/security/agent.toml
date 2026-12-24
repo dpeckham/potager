@@ -1,0 +1,4 @@
+about  = "Finds and repairs security problems"
+when   = "1d"
+tool   = "codex"
+model  = ""         # empty means the tool's own choice

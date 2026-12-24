@@ -1,0 +1,4 @@
+about  = "Runs the whole test suite, which is too slow for the path to main, and repairs what broke"
+when   = "1d"
+tool   = "claude"
+model  = ""         # empty means the tool's own choice

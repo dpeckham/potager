@@ -1,0 +1,201 @@
+"""What happened, kept in git on a branch of its own, `factory-records`. Every machine adds to it and nothing else is needed to know it all.
+
+  days/<day>/         the last 30 days, in full: runs.jsonl, numbers.jsonl, and a folder for each run with what the agent was told and answered
+  averages/day/       one average a day for every number, for the last 3 months
+  averages/week/      one average a week, for the last 12 months
+  kept/               the few older lines still needed: the last release's numbers, and where each agent last looked
+
+It doesn't grow for ever. What is older than that is taken out, and each month the branch starts a new history.
+"""
+import datetime
+import json
+import re
+import tempfile
+
+from .basics import BASE, HERE, MACHINE, Stuck, dumps, hidden, lock, mirror, sha
+
+BRANCH, REF = "factory-records", "refs/remotes/origin/factory-records"
+ABOUT = "# What the factory did\n\n" + "\n".join(line.strip() for line in __doc__.strip().splitlines()[2:]) + "\n\n`factory dashboard` draws it.\n"
+FULL, KEEP = 30, {"day": 92, "week": 366}  # in days
+
+
+def today():
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def paths(ref, folder=""):
+    done = mirror("ls-tree", "-r", "--name-only", ref, "--", *([folder] if folder else []), check=False)
+    return done.stdout.splitlines() if done.returncode == 0 else []
+
+
+def lines(ref, names):
+    return [json.loads(line) for line in mirror("show", *(f"{ref}:{n}" for n in names)).splitlines() if line] if names else []
+
+
+def read(name, ref=REF):
+    return lines(ref, [p for p in paths(ref) if re.fullmatch(rf"kept/{name}\.jsonl|days/[\d-]+/{name}\.jsonl", p)])
+
+
+def runs():
+    return sorted(read("runs"), key=lambda r: r["at"])
+
+
+def numbers():
+    return sorted(read("numbers"), key=lambda r: r["at"])
+
+
+def text(run, name):
+    """What a run was told or answered. It is empty once it is more than a month old."""
+    return mirror("show", f"{REF}:{run['folder']}/{name}", check=False).stdout
+
+
+def averages(size):
+    """[(date, row)], oldest first. A row's average is sum / n."""
+    return [(p.split("/")[-1][:10], row) for p in paths(REF, f"averages/{size}") for row in lines(REF, [p])]
+
+
+def add(rows, files=None):
+    """Adds lines, and whole files beside them. If another machine was first, it goes after that one."""
+    with lock("records"), tempfile.TemporaryDirectory() as folder:
+        for attempt in range(1, 1000):
+            mirror("fetch", "-q", "origin", f"+refs/heads/{BRANCH}:{REF}", check=False)
+            parent, env, day = sha(REF), {"GIT_INDEX_FILE": f"{folder}/index-{attempt}"}, today()
+            if parent:
+                mirror("read-tree", parent, env=env)
+            there = set(paths(parent)) if parent else set()
+            old = lambda path: lines(parent, [path]) if path in there else []
+            texts = {"README.md": ABOUT, **(files or {})}
+            for name, new in rows.items():
+                texts[f"days/{day}/{name}.jsonl"] = old(f"days/{day}/{name}.jsonl") + new
+            for size, first in (("day", day), ("week", day - datetime.timedelta(day.weekday()))):
+                path = f"averages/{size}/{first}.jsonl"
+                texts[path] = averaged(old(path), rows)
+            gone = outdated(there, day)
+            if any(p.startswith("days/") for p in gone):
+                texts.update(kept(parent, gone, rows))
+            for path, text in texts.items():
+                text = text if isinstance(text, str) else "".join(dumps(r) + "\n" for r in text)
+                blob = mirror("hash-object", "-w", "--stdin", feed=hidden(text))
+                mirror("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
+            if gone:
+                mirror("update-index", "--index-info", feed="".join(f"0 {'0' * 40}\t{p}\n" for p in gone), env=env)
+            same_month = parent and mirror("log", "-1", "--format=%cd", "--date=format-local:%Y-%m", parent, env={"TZ": "UTC"}) == f"{day:%Y-%m}"
+            commit = mirror("commit-tree", mirror("write-tree", env=env), *(["-p", parent] if same_month else []), "-m", f"Records from {MACHINE}")
+            done = mirror("push", "-q", f"--force-with-lease=refs/heads/{BRANCH}:{parent}", "origin", f"{commit}:refs/heads/{BRANCH}", check=False)
+            if done.returncode == 0:
+                mirror("update-ref", REF, commit)
+                return
+            if not re.search(r"stale info|fetch first|cannot lock ref|rejected", done.stderr):
+                break
+        raise Stuck(f"the record couldn't be saved: {done.stderr.strip()[-600:]}")
+
+
+# --- how it stays small
+
+def values(rows):
+    """Every number worth an average, from what was measured and from what the agents did: (what it is, value)."""
+    for r in rows.get("numbers", []):
+        yield {"of": "number", **{k: r.get(k, "") for k in ("name", "machine", "unit", "better", "group")}}, r["value"]
+    for r in rows.get("runs", []):
+        if r.get("trial"):
+            continue
+        for of in ["agent"] + ["request"] * bool(r["outcome"] == "landed" and r.get("asked")):
+            for name, value in measures(r).items():
+                if value is not None and (of == "request" or name in ("minutes", "cost")):
+                    yield {"of": of, "name": name, **({"agent": r["agent"]} if of == "agent" else {})}, value
+
+
+def measures(r):
+    since = lambda key: datetime.datetime.fromisoformat(r[key]).timestamp()
+    return {"minutes": r["seconds"] / 60, "cost": r.get("cost_usd"), "waited": (since("landed") - since("asked")) / 60 if r.get("asked") else None,
+            "first": 100 * bool(r.get("first_try"))}
+
+
+def averaged(before, rows):
+    """One line for every number: all that was seen of it in this day or week, added up, and how often it was seen."""
+    key = lambda row: dumps(sorted((k, v) for k, v in row.items() if k in ("of", "name", "machine", "agent")))
+    found = {key(row): dict(row) for row in before}
+    for what, value in values(rows):
+        row = found.setdefault(key(what), {**what, "sum": 0, "n": 0})
+        row["sum"], row["n"] = round(row["sum"] + value, 4), row["n"] + 1
+    return list(found.values())
+
+
+def outdated(there, day):
+    def old(path):
+        found = re.match(r"(?:days|averages/(day|week))/(\d{4}-\d\d-\d\d)", path)
+        return found and (day - datetime.date.fromisoformat(found[2])).days > (KEEP[found[1]] if found[1] else FULL)
+    return sorted(filter(old, there))
+
+
+def kept(parent, gone, rows):
+    """The lines that are still needed when their day goes."""
+    every = {name: sorted(read(name, parent) + rows.get(name, []), key=lambda r: r["at"]) for name in ("runs", "numbers")}
+    leaving = {name: lines(parent, [p for p in paths(parent) if p == f"kept/{name}.jsonl" or p in gone and p.endswith(f"/{name}.jsonl")]) for name in every}
+    trying = {p.parent.name for p in (HERE / "trials").glob("*/trial.toml")}
+    tried = [r for r in every["runs"] if r.get("trial") in trying]
+    need = {r["run"] for r in tried} | {r.get("again") for r in tried} | {r["run"] for r in {r["agent"]: r for r in every["runs"]}.values()}
+    need |= {r["run"] for r in {r["agent"]: r for r in every["runs"] if looked(r)}.values()}
+    commits = {(r["machine"], r["commit"]) for r in {r["machine"]: r for r in every["numbers"]}.values()}  # the newest numbers of each machine
+    release = (releases() or [("", "")])[-1][1]
+    first = {}
+    for r in every["numbers"]:
+        first.setdefault(r["machine"], r["commit"])
+        if r["commit"] == release:
+            commits.add((r["machine"], release))
+    commits |= set() if release else set(first.items())
+    return {"kept/runs.jsonl": [r for r in leaving["runs"] if r["run"] in need],
+            "kept/numbers.jsonl": [r for r in leaving["numbers"] if (r["machine"], r["commit"]) in commits]}
+
+
+# --- what the records say
+
+def looked(r):
+    return r.get("looked") and not r.get("trial") and r["outcome"] != "stuck"
+
+
+def last_look(name):
+    """The commit an agent last looked at, or nothing."""
+    seen = [r["looked"] for r in runs() if r["agent"] == name and looked(r)]
+    return seen[-1] if seen and sha(seen[-1]) else ""
+
+
+def news(name):
+    """What landed since an agent last looked, leaving out its own work."""
+    since = last_look(name)
+    own = {r.get("commit") for r in runs() if r["agent"] == name}
+    landed = mirror("rev-list", "--first-parent", f"{since}..{BASE}" if since else BASE).split()
+    return [c for c in landed if c not in own]
+
+
+def releases():
+    """The releases in the base branch, oldest first: (name, commit, when)."""
+    found = mirror("for-each-ref", "--merged", BASE, "--sort=creatordate", "--format=%(refname:short) %(creatordate:iso-strict) %(*objectname) %(objectname)", "refs/tags/v*")
+    return [(line.split()[0], line.split()[2], line.split()[1]) for line in found.splitlines()]
+
+
+def measured():
+    """The measured commits on each machine, in the order they landed: {machine: [(commit, {name: row})]}."""
+    found = {}
+    for row in numbers():
+        found.setdefault(row["machine"], {}).setdefault(row["commit"], {})[row["name"]] = row
+    order = {c: n for n, c in enumerate(mirror("rev-list", "--first-parent", "--reverse", BASE).split())}
+    return {m: sorted(((c, rows) for c, rows in commits.items() if c in order), key=lambda x: order[x[0]]) for m, commits in found.items()}
+
+
+def verdict(new, old):
+    change = (new["value"] - old["value"]) * (1 if new.get("better", "lower") == "lower" else -1)
+    if new.get("better") == "neither" or abs(change) <= max(new.get("noise", 0), old.get("noise", 0)):
+        return "same"
+    return "worse" if change > 0 else "better"
+
+
+def compared():
+    """The newest numbers against the last release, on the same machine: [(new row, old row, verdict)]."""
+    release = (releases() or [("", "")])[-1][1]
+    found = []
+    for commits in filter(None, measured().values()):
+        known = dict(commits)
+        old = known.get(release) or commits[0][1]  # before the first release, against the first time it was measured
+        found += [(row, old[name], verdict(row, old[name])) for name, row in commits[-1][1].items() if name in old]
+    return found

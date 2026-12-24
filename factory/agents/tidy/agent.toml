@@ -1,0 +1,4 @@
+about  = "Clears up after fast work"
+when   = "1w"
+tool   = "claude"
+model  = ""         # empty means the tool's own choice

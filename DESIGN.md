@@ -1,0 +1,319 @@
+# The design
+
+[`GOAL.md`](GOAL.md) says what we want and why. This says how, as lightly as we can. Where the two disagree, the goal wins.
+
+```mermaid
+flowchart LR
+    explore(["<b>Explore</b><br/>anywhere"]) -->|"an idea, described"| issue["Issue"]
+    explore -->|"an idea, working"| pr["Pull request"]
+    explore -->|"not worth it"| gone(["Dropped"])
+    issue --> build["<b>Build</b>"] --> check["<b>Fast check</b>"]
+    pr --> check
+    check --> main[("<b>main</b>")]
+    main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, packaging, ..."]
+    main --> release(["<b>Release</b><br/>a person decides"])
+
+    classDef person fill:#dbe7ff,stroke:#2563eb,color:#111
+    classDef factory fill:#f1f1f1,stroke:#777,color:#111
+    class explore,gone,release person
+    class issue,pr,build,check,main,care factory
+```
+
+Blue is a person. Grey is the factory. People decide what to ask for and what to release. The factory also improves itself, which is a
+[loop of its own](#the-factory-improves-itself).
+
+## Everything has its place
+
+Someone who works in a single chat window uses it for everything: researching, working out what the product should do, getting it built, and
+fixing the thing that builds it. It all gets tangled. Here each has a place, and each ends in something different.
+
+| What you are doing | Where | What comes out |
+|---|---|---|
+| Finding something out | Any chat | An answer, kept if it is worth keeping |
+| Working out what the product should do | Exploring | An issue or a pull request |
+| Getting it built | The factory; you don't have to do anything | A change in `main` |
+| Deciding what customers get | The release page | A release |
+| Making the factory better | Any chat | A hunch, which becomes a trial |
+
+**This is order, not rules.** People can say anything anywhere, and **submit** works out what it is: "the settings page is confusing" is about
+the product, "builds take forever" is about the factory. If one conversation held both, it files both, separately.
+
+The one firm line is between the product and the factory. **A change to the product can't also change the factory**, or we could never tell
+which of them made things better.
+
+## Explore
+
+Exploring is how a person finds out what they want. It has to be fast, so it has none of the factory's rigor. It starts from the product
+as it is now, and can end in an answer, a picture, a specification or working software.
+
+**We don't build a tool for this.** T3 Code, Slack, Grokbot or whatever comes next will do. The person shouldn't need to know about
+branches, terminals or pull requests.
+
+What we give those tools is a few short **skills**:
+
+| Skill | What it tells the agent |
+|---|---|
+| **explore** | Start from the product as it is now, show rather than tell, stay away from production and customer data |
+| **submit** | Turn what the person decided into something the factory can use |
+| **answer** | Show what the factory is waiting to hear, and record the reply |
+
+They have to work in any agent, because we can't know which one a person will use:
+
+- **One copy, in the open [Agent Skills](https://agentskills.io) format,** kept in the project so that they come with it. Where a tool looks for skills in a folder of
+  its own, that folder points to the same copy.
+- **Plain words.** They name no agent, and use no feature that only one of them has.
+- **They say what the result should be, not which tool to use.** An agent on a laptop may file an issue from the command line, and one in
+  a chat may use its own connection to GitHub. The factory can't tell the difference.
+- **An agent without skills can be given the same text** as ordinary instructions.
+
+Pictures are attached to the issue or pull request itself. The GitHub command line does that with
+[`--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli).
+
+For the product, **submit** turns "I want this one" into:
+
+- **an issue**, when the idea was only described or drawn
+- **a pull request**, when it was built and the person likes it
+
+Either one says what they want, why, and what they hope it will do, with the pictures. The tool writes that, not the person. Something already
+clear, such as a bug or a single screenshot, can skip exploring and be an issue straight away.
+
+## The path to `main`
+
+The path is as short as possible, and nobody has to approve anything along it.
+
+1. **Build.** An agent turns an issue into a change. A pull request skips this.
+2. **Fast check.** Does it build, start and pass the quick tests? Does it contain a secret? A failure goes back to an agent, not to the
+   person.
+3. **Land.** It goes into `main`.
+
+`main` always runs, but isn't always ready for customers. If it breaks, repairing it comes first. Anything slow happens off the path.
+
+If the person doesn't like something after it lands, they ask for it to be changed or taken out. That is one more request.
+
+## When the factory has a question
+
+The best question is one it never has to ask. In order of preference:
+
+1. **Ask while the person is still there.** **Submit** asks what a builder would need to know, before anything is filed.
+2. **Decide, and say so.** Undoing is cheap, so the builder takes its best guess and notes what it assumed. The release page shows it.
+3. **Ask only when it can't sensibly go on:** it needs something only a person has, it can't be undone, the request contradicts itself, or a
+   trial comes down to taste.
+
+**The question is kept on the issue and delivered in Slack.** Slack is where people will see it. The issue is where the agents look, and where
+the reason is still on record later. The answer goes back to the issue, whichever way it was given.
+
+- A question makes sense by itself, on a phone: one thing, with pictures, a suggested answer, and what happens next.
+- The factory has a channel of its own, so its questions don't get lost among people's conversations. Everyone in it can answer.
+- Only the work that needs the answer waits.
+- Passwords and keys never go in Slack or on an issue. The message says where to enter them.
+- A small **answer** skill does the same from any agent: "does the factory need anything from me?"
+
+Sending is one line in the config that names a script, so Slack can be swapped for something else. How often the factory has to ask is one of the
+numbers it is measured by.
+
+## Agents on a schedule
+
+These do the engineering a product manager shouldn't have to think about: security, performance, long tests, packaging,
+documentation, tidying up.
+
+They are **many independent agents, each on its own schedule**. They don't know about each other, and nothing waits for them. Each has
+a short prompt that says what to care about. It works on `main`, and its repairs take the same path as everything else. It doesn't start if there
+is nothing new to look at.
+
+Adding one is adding a folder with its name. Removing it is deleting the folder.
+
+## Measuring
+
+**The rule is to measure everything.** A **probe** is any script that prints numbers. Probes are separate from the agents, because nothing
+keeps its own score.
+
+| | For example |
+|---|---|
+| The product | speed, memory, size, test results, whatever matters for this one |
+| Customers | who uses a feature, whether it did what was hoped |
+| Money | what it costs to run, and what it earns |
+| The factory | time from "I want this" to "I have it", cost, how often the first try is kept |
+| Each agent | time, tokens, cost, and what became of its work: kept, changed, undone or ignored. For the judge, whether the gains it promoted lasted |
+
+The person in charge says how much each number counts and which direction is better. When one gets worse, the performance agent wins it back.
+
+## Release
+
+This is the person's one real decision about what customers get. The release page shows:
+
+- what changed since the last release, with pictures
+- what got better and what got worse
+- what hasn't been measured or looked at yet
+- how to run it and try it
+
+It may suggest an answer. It never blocks one. After the release, the numbers from customers say whether it did what was hoped.
+
+## The factory improves itself
+
+The factory is judged as strictly as the product. Its setup is files in the project, so a change to it is an issue, gets built, passes a
+check and lands in `main` like any other. What it does when it lands depends on what was asked:
+
+| | For example | What lands |
+|---|---|---|
+| **The factory has a hunch** | "Codex would build this for less" | A trial. The factory stays as it is until the trial is won |
+| **A person has a complaint** | "Builds take forever" | The same: the improver finds a likely cause, and tries a fix |
+| **A person gives a direction** | "Use Codex for builds" | What they choose after a [pause](#a-pause-before-a-direction): a trial, or the change itself |
+| **Something is broken** | A script crashes | The repair, at once |
+
+#### A pause before a direction
+
+A change to the product affects one thing. A change to the factory affects everything built after it, and it is easy to ask for one out of
+frustration with a single bad result. So before a direction is filed, **submit** asks the person to stop and think, once, in the same
+conversation. It says:
+
+- what it understood, and what else the change would affect
+- what the record shows: whether the problem is a pattern or happened once, and whether this was tried before
+- that it can run the change alongside the factory as it is, until it proves better
+
+Then it asks: **try it, or just do it?** It suggests the trial, unless the record gives a reason not to. For example:
+
+> You want Codex to do the builds. Claude's last 30 builds were kept first time 26 times, and the one that annoyed you today was one of the
+> other four. I can run Codex alongside Claude and switch when it proves better. Or I can switch now. Which would you like?
+
+The person's answer is final, and nobody asks again. If they just do it, the change is still measured: the numbers before and after are
+compared and shown to them. That is weaker evidence than a trial, since other things changed too, and the page says so.
+
+#### The improver
+
+The **improver** is an agent whose product is the factory. It reads what every run took and what became of the work, and looks for waste
+and repeated failures. Its hunches can be about anything in the config: another model, a shorter prompt, another agent, or one fewer.
+
+#### How the factory can safely change itself
+
+- The factory as it is now builds the change. Runs already going finish on the version they started with, and new ones use the new version.
+- The fast check for a factory change is that the factory still starts with it.
+- If runs start failing after a change, a script goes back to the last version that worked. It needs no agent, because the agents may be what
+  broke.
+
+### Trials
+
+> hunch → trial → evidence → promoted, or dropped
+
+**The change runs alongside the factory as it is, until it proves better.** The factory does its job and lands it as usual, so nobody waits. Then
+the trial does the same job from the same commit, without being able to see how it was done the first time. Its work is only compared. In the
+end the change becomes the factory, or it is dropped.
+
+For now a trial can change only the builder: its prompt, its tool or its model.
+
+**The judge decides when a change goes into the main factory.** It is an agent like any other, on its own schedule. It looks at every trial that is
+running and promotes the change, drops it, or lets it run on, and writes down why. The improver proposes and the judge decides, so
+no agent rules on its own idea.
+
+**What makes it rigorous:**
+
+1. **One difference at a time.** Otherwise we won't know what helped.
+2. **Say first what should happen:** which number should move, which way, and which must not get worse. This is written
+   down before the trial starts and doesn't change afterwards.
+3. **Neither side judges itself.** Scripts run the same check and probes on both results and compare the numbers. Where it is a matter of taste, a person picks without being told which is which.
+4. **Count everything,** including failures and the cost of the trial. Cheaper but worse is not an improvement.
+5. **Run until the difference is unlikely to be luck.** A script works that out, with a test that stays honest when it is looked at along the
+   way. The judge can't promote a change before then. After that it weighs everything else: what got worse, what it cost, and whether the gain is worth having.
+6. **It has to prove better.** If it is worse, or there is no real difference, the factory stays as it is.
+7. **One trial at a time for each part of the factory,** so that two trials can't muddy each other.
+8. **A trial can't touch what judges it:** the probes, the fast check, the judge, or what agents can reach. Only a person changes those.
+9. **Keep the record.** Hunches that failed are kept with their evidence, so nobody tries them again without a new reason. Ones that were promoted are
+   watched afterwards, and taken out if the gain doesn't last.
+
+Nobody has to approve what the judge decides. When it is a matter of taste, it asks a person to pick. Either way the
+release page says what changed and why, and undoing it is one request. Every run
+records which version of the factory did it, so a change in the numbers can be traced to a change in the factory.
+
+**Taking things out is tested too.** When a better model arrives, the improver tries the factory without its older instructions. That is how it
+stays light.
+
+## How it is made
+
+**Almost everything is a script that may or may not call an agent.** There is one command, `factory`, and each agent is a folder with its name:
+
+```
+.factory/
+  factory              the command
+  factory.toml         the settings: the fast check, how to try and release the product, how much each number counts
+  agents/
+    build/             agent.toml: when it runs, and on what. prompt.md: what it is told
+    security/          the same
+    performance/       and `before`, a script that runs first and says whether there is anything to do
+    judge/             and `after`, a script that does what the agent decided
+    ...
+    _shared/           what every agent is told
+  probes/              the scripts that measure the product
+  trials/              what is being tried, and in trials/done what came of it
+  tools/               one small launcher for each agent tool, the sandbox, and Slack
+  core/                the machinery
+```
+
+An `agent.toml` is a few lines:
+
+```toml
+about = "Finds and repairs security problems"
+when  = "1d"       # "issue", "main" (when something lands), or a time
+tool  = "codex"
+model = ""         # the tool's own choice
+on    = "intel"    # only on a machine that says it is this; most agents leave it out
+```
+
+| Command | |
+|---|---|
+| `factory` | Start everything, and keep going |
+| `factory run NAME` | Run one agent now |
+| `factory dashboard` | A web page with the numbers as graphs, what is in the next release, and what each agent is doing. Its data is at `/api`, for other dashboards and agents |
+| `factory release` | What would be released. With a version, release it |
+| `factory try` | Run the product |
+| `factory trials` | What is being tried, what was tried, and what came of it |
+| `factory status` | What is running, and what it has cost |
+
+- **Scripts don't call each other.** Each reads from Git and GitHub, does one job, and writes back. If one crashes, run it again.
+- **Git and GitHub hold everything**. What each run was told, did and cost, and every number measured, is in the project's repository, on a
+  branch of its own, `factory-records`. On `main`, every measurement would look like something new to measure.
+- **The records don't grow for ever.** The last 30 days are kept in full, 3 months as an average for each day, and 12 months as an average for each week. Older
+  than that goes, and so does the branch's history when a month ends. If this becomes unwieldy we will use a database; only
+  `core/records.py` knows how it is stored.
+- **One small launcher for each agent tool** is all that knows how to call it. Changing the agent for a job is changing a word.
+- **Every agent works in its own checkout and can reach nothing else.** It can't push or see a person's logins. Scripts do that for it.
+- **Prompts start almost empty.** We add a line when we have seen an agent go wrong without it, and try again without it when a better
+  model arrives.
+
+The test for every part: **could we delete it in six months without touching the rest?**
+
+## Where it runs
+
+Wherever we want, on one machine or several. For example, someone explores on their laptop while two others do the factory's work: a newer
+one with plenty of memory, and an older Intel one for what only Intel can do.
+
+- **Each machine says what it is** in a small private file that isn't committed, which also holds its logins: `is = ["mac", "intel"]`.
+- **Any machine can take any job, unless the job says otherwise:** `on = "intel"`.
+- **Two machines never do the same job.** A machine claims a job by pushing a branch named after it. Git lets only one of them succeed. The
+  machines don't need to know about each other, so adding one is starting `factory` on it.
+- **Numbers are compared only with numbers from the same machine.** Otherwise the product would seem to get slower whenever the older one measured
+  it. Both sides of a trial run on the same machine too.
+
+## Installing and updating
+
+**To install it,** a person opens their project in any agent and says: *"Install the factory from <this repository's address>."* `INSTALL.md`
+tells the agent how. It finds out what it can about the project by itself, writes the config, tries one job, and shows the person what it did.
+
+The project gets **its own copy**, committed in `.factory`. It is theirs, so they and their factory can change any of it. There are no layers of
+defaults and overrides. The copy remembers where it came from and which version it was. The factory is MIT licensed, and
+the license travels with every copy.
+
+**To update it:**
+
+1. A script looks for a newer release once a day, and tells people in Slack and on the release page, once per release, with what gets better.
+2. When a person says yes, the agent in their project merges it. It has the version they started from, their copy and the new one, so it
+   can tell what they changed. The record of trials says why.
+3. It sorts out any conflicts. A change that won its trial here is kept, unless the new version does the same thing itself.
+4. The result gets the same check as any other change to the factory.
+
+Nothing updates by itself.
+
+## Out of scope
+
+- **Public repositories.** We assume a private one, where anybody who can open an issue may ask for work. Somebody who wants the factory on a public
+  repository has to decide whose requests count.
+- **Sharing numbers between projects.** Each project learns from its own.
+- **How a reply in Slack gets back to the issue.** Each project uses whatever connector suits it.

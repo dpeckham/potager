@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Codex, with its own login folder and without the person's config or rules."""
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _tool import EFFORT, HOME, MODEL, RUN, WORKDIR, finish, launch, prompt, reach
+
+last = RUN / "codex-last.md"
+command = ["codex", "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+           "--skip-git-repo-check", "-C", WORKDIR, "-o", str(last), "-c", 'approval_policy="never"']
+# Codex's own sandbox can't start inside another one, so it is told the same rules as the shield instead.
+extra, own = reach(), {}
+if extra.get("confine", True):
+    mise = os.environ.get("MISE_DATA_DIR") or str(Path.home() / ".local/share/mise")
+    full = lambda p: os.path.realpath(os.path.expanduser(p))
+    files = {":root": "deny", ":minimal": "read", ":slash_tmp": "deny", full(mise): "read", str(RUN): "read",
+             os.path.dirname(full(shutil.which("codex") or "codex")): "read",
+             **{full(p): "read" for p in extra.get("read", [])}, **{full(p): "write" for p in extra.get("write", [])}}
+    if os.path.isdir("/run/systemd/resolve"):  # where names of other computers are looked up
+        files["/run/systemd/resolve"] = "read"
+    table = lambda d: "{" + ", ".join(f"{json.dumps(k)} = {v if isinstance(v, str) and v[:1] == '{' else json.dumps(v)}" for k, v in d.items()) + "}"
+    # .git is named because Codex otherwise keeps it read-only, and the agent has to commit.
+    files[":workspace_roots"] = table({".": "write", ".git": "write"})
+    temporary = Path(WORKDIR) / ".git/tmp"  # in the checkout, where git doesn't see it, not in the folder everyone shares
+    temporary.mkdir(exist_ok=True)
+    own["TMPDIR"] = str(temporary)
+    command += ["-c", 'default_permissions="factory"', "-c", f"permissions.factory.filesystem={table(files)}",
+                "-c", "permissions.factory.network.enabled=true"]
+else:
+    command += ["-s", "danger-full-access"]
+if MODEL:
+    command += ["-m", MODEL]
+if EFFORT:
+    command += ["-c", f'model_reasoning_effort="{EFFORT}"']
+
+
+def steps(event):
+    item = event.get("item") or {}
+    if item.get("type") in ("command_execution", "mcp_tool_call", "web_search", "file_change"):
+        if event["type"] == "item.started":
+            yield "start", item["id"], item["type"], item.get("command")
+        elif event["type"] == "item.completed":
+            yield "end", item["id"]
+
+
+done = launch([*command, "-"], prompt(), {"CODEX_HOME": HOME, **own}, shield=False, read=steps)
+usage, errors = {}, []
+for line in done.stdout.splitlines():
+    try:
+        event = json.loads(line)
+    except ValueError:
+        continue
+    if event.get("type") == "turn.completed":
+        use = event.get("usage", {})
+        usage = {"tokens_in": use.get("input_tokens", 0) - use.get("cached_input_tokens", 0),
+                 "tokens_cached": use.get("cached_input_tokens", 0), "tokens_out": use.get("output_tokens", 0)}
+    elif event.get("type") in ("error", "turn.failed"):
+        errors.append(json.dumps(event))
+finish(done.returncode, last.read_text() if last.is_file() else "", usage, "\n".join(errors))

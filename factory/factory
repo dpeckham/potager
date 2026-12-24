@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""factory: people say what they want and what ships. Agents do the rest.
+
+  factory                 start everything, and keep going: new issues and pull requests, and every agent when it is due
+  factory run NAME [N]    run one agent now. For build, N is the issue or pull request
+  factory dashboard       the numbers as graphs, what is in the next release, and what the agents are doing. `factory` shows it too, while it runs.
+                          Its data is at /api, for other dashboards and agents. --file PATH writes the page to a file
+  factory release V       release the newest measured version as V. Without V, say what would be in it
+  factory agents          every agent, when it runs, and what it last did
+  factory trials          what is being tried, and what came of it
+  factory status          what is running, and what the last runs took
+  factory check           run the fast check on main as it is, to see that this machine can
+  factory try             bring this folder up to date and run the product
+  factory updates         is there a newer factory?
+
+Each agent is a folder in .factory/agents: agent.toml says when it runs and on what, prompt.md is what it is told.
+"""
+import os
+from pathlib import Path
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit(f"the factory needs Python 3.11 or newer; this is {sys.version.split()[0]}")
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ["PYTHONPATH"], os.environ["PYTHONDONTWRITEBYTECODE"] = sys.path[0], "1"
+
+from core import commands  # noqa: E402
+from core.basics import Stuck  # noqa: E402
+
+try:
+    sys.exit(commands.main(sys.argv[1:], __doc__))
+except Stuck as stuck:
+    sys.exit(f"factory: {stuck}")

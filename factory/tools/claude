@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Claude Code, without anything of the person's: its own login folder, no user settings, no memory."""
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _tool import EFFORT, HOME, MODEL, RUN, WORKDIR, finish, launch, prompt
+
+settings = {"permissions": {"deny": ["Bash(git push *)", "Bash(git push)"]}, "autoMemoryEnabled": False}
+# Claude Code reads CLAUDE.md in every folder above the checkout. Those belong to the person.
+above = [str(p / name) for p in Path(WORKDIR).resolve().parents
+         for name in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")]
+settings["claudeMdExcludes"] = [*above, str(Path(HOME) / "CLAUDE.md")]
+(RUN / "claude-settings.json").write_text(json.dumps(settings, indent=2))
+
+command = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
+           "--setting-sources", "project", "--settings", str(RUN / "claude-settings.json"), "--add-dir", str(RUN),
+           "--permission-mode", "bypassPermissions"]  # the sandbox is what holds it; the deny rules above still count
+if MODEL:
+    command += ["--model", MODEL]
+if EFFORT:
+    command += ["--effort", EFFORT]
+
+
+def steps(event):
+    content = (event.get("message") or {}).get("content")
+    for part in content if isinstance(content, list) else []:
+        if part.get("type") == "tool_use":
+            yield "start", part["id"], part["name"], part["input"].get("command")
+        elif part.get("type") == "tool_result":
+            yield "end", part["tool_use_id"]
+
+
+env = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+if Path(HOME) != Path.home() / ".claude":
+    env["CLAUDE_CONFIG_DIR"] = HOME
+done = launch(command, prompt(), env, read=steps)
+try:
+    data = next(e for e in map(json.loads, reversed(done.stdout.splitlines())) if e.get("type") == "result")
+except (ValueError, StopIteration):
+    finish(done.returncode or 1, done.stdout, error=done.stderr)
+use = data.get("usage", {})
+finish(1 if data.get("is_error") else done.returncode, data.get("result", ""), {
+    "tokens_in": use.get("input_tokens", 0) + use.get("cache_creation_input_tokens", 0),
+    "tokens_cached": use.get("cache_read_input_tokens", 0), "tokens_out": use.get("output_tokens", 0),
+    "cost_usd": data.get("total_cost_usd", 0)})

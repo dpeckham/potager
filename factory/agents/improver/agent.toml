@@ -1,0 +1,5 @@
+about  = "Looks for ways to make the factory better, and proposes a trial"
+when   = "1w"
+tool   = "claude"
+model  = ""         # empty means the tool's own choice
+changes = '\.factory/trials/'  # it may change nothing else
