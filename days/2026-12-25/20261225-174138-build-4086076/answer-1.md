@@ -1,0 +1,3 @@
+A pull request that is waiting for you now stays waiting, even if the agent's reply contains an unfinished key. The key is still hidden, but the rest of the factory's message, including its request for your answer, now shows as normal; all tests pass, with five skipped.
+
+While doing this I noticed a separate risk that I didn't fix: when a very long error or check log is shortened, the start of a key can be cut off, and the rest of it might then show, so you may want to file that as its own issue.

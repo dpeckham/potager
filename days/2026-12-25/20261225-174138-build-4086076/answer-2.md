@@ -1,0 +1,3 @@
+The flagged text was a made-up key marker used in a test, not a real password or key, so there is nothing to revoke. I removed it from all of my commits, and the tests pass (90 run, 5 skipped).
+
+Once this lands, a pull request that is waiting for your answer should stay waiting, even if the agent's reply contains an unfinished key. I rewrote my own commits but didn't push; if the old version was already uploaded to GitHub, a copy of that harmless test text may remain viewable there.
