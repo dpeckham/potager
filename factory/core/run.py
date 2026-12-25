@@ -17,7 +17,7 @@ import sys
 import time
 
 from . import flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, mirror, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, hidden, mirror, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -551,7 +551,7 @@ class Run(Work):
             self.work()
             return 0
         except Stuck as stuck:
-            print(stuck, file=sys.stderr)
+            print(hidden(str(stuck)), file=sys.stderr)
             if not self.item and self.number:  # it didn't get as far as knowing what this is about
                 return 1
             self.done("stuck", str(stuck))

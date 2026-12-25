@@ -55,6 +55,17 @@ def averages(size):
     return [(p.split("/")[-1][:10], row) for p in paths(REF, f"averages/{size}") for row in lines(REF, [p])]
 
 
+def redacted(value):
+    """Hide secrets before encoding so an unfinished key stops at the end of its field."""
+    if isinstance(value, str):
+        return hidden(value)
+    if isinstance(value, dict):
+        return {redacted(k): redacted(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redacted(v) for v in value]
+    return value
+
+
 def add(rows, files=None):
     """Adds lines, and whole files beside them. If another machine was first, it goes after that one."""
     with lock("records"), tempfile.TemporaryDirectory() as folder:
@@ -75,8 +86,8 @@ def add(rows, files=None):
             if any(p.startswith("days/") for p in gone):
                 texts.update(kept(parent, gone, rows))
             for path, text in texts.items():
-                text = text if isinstance(text, str) else "".join(dumps(r) + "\n" for r in text)
-                blob = mirror("hash-object", "-w", "--stdin", feed=hidden(text))
+                text = hidden(text) if isinstance(text, str) else "".join(dumps(redacted(r)) + "\n" for r in text)
+                blob = mirror("hash-object", "-w", "--stdin", feed=text)
                 mirror("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
             if gone:
                 mirror("update-index", "--index-info", feed="".join(f"0 {'0' * 40}\t{p}\n" for p in gone), env=env)

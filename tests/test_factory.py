@@ -194,6 +194,23 @@ class Path_(Case):
         self.assertNotIn("# x", self.main(".factory/factory.toml"))
         self.assertEqual(self.main("app"), "one\ntwo")
 
+    def test_private_keys_stay_out_of_reports(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('notify     = ""', 'notify     = "capture"'))
+        capture = self.project / ".factory/tools/capture"
+        capture.write_text(f'#!/bin/sh\ncat > "{self.at}/notice"\n')
+        capture.chmod(0o755)
+        label = "RSA PRIVATE KEY"
+        key = f"-----BEGIN {label}-----\nfirst-part\nsecond-part\n-----END {label}-----"
+        self.agent(f"say 'before\n{key}\nafter\n-----BEGIN {label}-----\nunfinished'")
+        output = self.build(code=1)
+        record, = self.records()
+        answer = self.sh("git", "--git-dir", self.remote, "show", f"factory-records:{record['folder']}/answer-1.md")
+        for report in (output, self.said(), (self.at / "notice").read_text(), record["said"], answer):
+            self.assertIn("before\n(hidden)\nafter\n(hidden)", report)
+            self.assertNotIn("unfinished", report)
+        self.assertEqual(record["outcome"], "stuck")
+
     def test_a_secret_does_not_land(self):
         self.agent(f'[ $TURN = 1 ] || exit 0; echo ghp_{"a" * 36} >> app; keep x')
         self.build(code=1)

@@ -17,7 +17,8 @@ PROJECT, LOCAL = HERE.parent, HERE / "local"
 MIRROR = LOCAL / "mirror.git"
 SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false",
         "-c", "user.name=factory", "-c", "user.email=factory@localhost"]
-SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}|\bsk-[\w-]{30,}|\bAKIA[A-Z0-9]{16}\b|"
+SECRET = re.compile(r"-----BEGIN ([A-Z ]*PRIVATE KEY)(?:-----[\s\S]*?(?:-----END \1-----|\Z))?|"
+                    r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}|\bsk-[\w-]{30,}|\bAKIA[A-Z0-9]{16}\b|"
                     r"\bxox[abprs]-[\w-]{20,}|\bsk\.eyJ[\w.-]{30,}")
 OURS = "<!-- by the factory -->"  # on everything it writes on GitHub, so it knows its own words from a person's
 NOTHING = 10  # what a script exits with when there is nothing to do
@@ -180,7 +181,7 @@ def tell(text):
     """Reaches people, with the script that `notify` names. Not being able to is no reason to stop."""
     name = settings()["project"].get("notify")
     if name:
-        done = subprocess.run([str(HERE / "tools" / name)], input=text, text=True, capture_output=True,
+        done = subprocess.run([str(HERE / "tools" / name)], input=hidden(text), text=True, capture_output=True,
                               env={**os.environ, **{k: str(v) for k, v in machine().get(name, {}).items()}})
         if done.returncode:
             print(f"couldn't reach anybody with {name}: {done.stderr.strip()}")
