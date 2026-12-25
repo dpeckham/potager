@@ -119,6 +119,16 @@ about = "Clears up after fast work"
 when  = "1w"
 tool  = "claude"
 
+# [agents.style]        # take the # away to have a style guide written, and the product held to it afterwards
+# about = "Writes the brand and style guide, and finds where the product left it"
+# when  = "1w"        # or "pull", to check every pull request against the guide
+# tool  = "claude"
+# guide_dir     = "docs/style-guide"
+# allow_comment = "look-and-feel: allow"   # on a line, allows a colour or font written out there
+# token_paths   = ["docs/style-guide/tokens/", "theme.css"]   # where they are meant to be written out
+# ui_extensions = [".css", ".scss", ".html", ".vue", ".tsx", ".jsx", ".dart", ".rs", ".swift"]
+# sources       = ["https://example.com"]  # outside places that show the brand
+
 [agents.measure]
 about = "Runs every probe on what just landed. A script, with no agent"
 when  = "main"

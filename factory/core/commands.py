@@ -23,6 +23,9 @@ def main(args, usage):
     return 0 if command in ("help", "--help", "-h") else 2
 
 
+OPTIONAL = {"style"}  # agents that come with the factory switched off, until a project adds them to factory.toml
+
+
 def show_agents(names=""):
     """With --names it only reads the settings, which is how a changed factory is checked."""
     phases.own(settings())
@@ -30,8 +33,9 @@ def show_agents(names=""):
     told = {p.name for p in (HERE / "agents").iterdir() if p.is_dir() and not p.name.startswith("_")}
     alone = {name for name, setup in agents().items() if setup.get("when") in ("pull", "ready") and not setup.get("tool") and not folder(name).is_dir()}  # nothing to be told, and no script
     used = {folder(name).name for name in set(agents()) - alone}
-    if told ^ used:
-        raise Stuck(f"every agent needs [agents.NAME] in factory.toml and a folder agents/NAME. One is missing for: {', '.join(sorted(told ^ used))}")
+    wrong = told - used - OPTIONAL | used - told
+    if wrong:
+        raise Stuck(f"every agent needs [agents.NAME] in factory.toml and a folder agents/NAME. One is missing for: {', '.join(sorted(wrong))}")
     for name, setup in agents().items():
         for key in ("about", "when"):
             if key not in setup:
