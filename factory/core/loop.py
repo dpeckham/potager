@@ -5,6 +5,8 @@ What issues and pull requests need next is in flow.py. Here it is only decided w
 """
 import datetime
 import fcntl
+import json
+import os
 import signal
 import subprocess
 import sys
@@ -12,7 +14,7 @@ import time
 import uuid
 
 from . import flow, records
-from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, lock, machine, mirror, out, refresh, sha, tell
+from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, lock, machine, mirror, out, refresh, sha, tell, working
 
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
@@ -21,11 +23,49 @@ AGAIN = 300  # seconds before a job is started again when nothing about it chang
 WENT_BACK = "The factory goes back to before"
 
 
+STATE, ASKED = LOCAL / "loop.json", LOCAL / "asked"  # what the factory that runs here is doing, and what a person asked it to run
+
+
+def scheduled(when):
+    """Does an agent with this `when` run by the clock?"""
+    return when[-1:] in UNITS and when[:-1].replace(".", "", 1).isdigit()
+
+
+def due_at(name, when, runs, started):
+    """(the last time a scheduled agent started, or 0, and when it is due again), in seconds since 1970."""
+    last = max([datetime.datetime.fromisoformat(r["at"]).timestamp() for r in runs if r["agent"] == name] + [started.get(name, ("", 0))[1]])
+    return last, last + float(when[:-1]) * UNITS[when[-1]]
+
+
 def is_due(name, when, started):
     if when == "main":
         return started.get(name, ("",))[0] != sha(BASE)
-    last = max([datetime.datetime.fromisoformat(r["at"]).timestamp() for r in records.runs() if r["agent"] == name] + [started.get(name, ("", 0))[1]])
-    return time.time() - last >= float(when[:-1]) * UNITS[when[-1]]
+    return time.time() >= due_at(name, when, records.runs(), started)[1]
+
+
+def live():
+    """What the factory that runs here says it is doing: {pid, running, started}. Nothing, when none runs."""
+    try:
+        state = json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return None
+    return state if working(state["pid"]) else None
+
+
+def asked():
+    """The agents a person asked to run now, which haven't started yet."""
+    def clicked(path):
+        try:
+            return path.stat().st_mtime
+        except FileNotFoundError:  # it started just now
+            return 0
+    return sorted(ASKED.iterdir(), key=clicked) if ASKED.is_dir() else []
+
+
+def ask_to_run(name):
+    """The factory starts it in the next slot that is free."""
+    ASKED.mkdir(parents=True, exist_ok=True)
+    (ASKED / name).touch()
 
 
 class Loop:
@@ -43,6 +83,12 @@ class Loop:
         with open(log, "a") as f:
             self.running[what] = subprocess.Popen(["nice", sys.executable, str(HERE / "factory"), "run", *what], cwd=PROJECT, stdout=f, stderr=f, start_new_session=True)
         print(f"{time.strftime('%H:%M')} started {' '.join(what)}; follow it in {log}", flush=True)
+
+    def save(self):
+        """For the dashboard, which is a process of its own."""
+        new = STATE.with_suffix(".new")
+        new.write_text(json.dumps({"pid": os.getpid(), "running": [what[0] for what in self.running], "started": self.started}))
+        new.replace(STATE)
 
     def finished(self):
         """Clears away what is done. Returns whether anything was, because then there may be something new to do."""
@@ -97,12 +143,19 @@ class Loop:
         quick = lambda what: known[what[0]]["when"] in ("ready", "pull")
         waiting = flow.jobs(now, am)  # people first, then what needs the machine to itself
         afterwards = flow.unreviewed(now, am)
+        wanted = []  # what a person pressed Run now for goes before everything, and waits for a slot like everything
+        for path in asked():
+            setup = known.get(path.name)
+            if setup and scheduled(setup["when"]) and flow.runs_on(setup, am):
+                wanted.append(((path.name,), None))
+            else:  # the settings changed since
+                path.unlink(missing_ok=True)
         for name, setup in sorted(known.items(), key=lambda a: not a[1].get("alone")):
-            if setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and is_due(name, setup["when"], self.started):
+            if setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and ((name,), None) not in wanted and is_due(name, setup["when"], self.started):
                 if not setup.get("alone"):  # reviews go between measuring and the agents that look after something
                     waiting, afterwards = waiting + afterwards, []
                 waiting.append(((name,), None))
-        for what, why in waiting + afterwards:
+        for what, why in wanted + waiting + afterwards:
             # What only checks or merges is almost done and somebody waits for it, so there is always room for one of those beside long builds.
             if len(self.running) >= most + quick(what) or quick(what) and len(self.running) >= most and any(quick(w) for w in self.running):
                 continue
@@ -116,6 +169,9 @@ class Loop:
                 break
             self.started[what[0]], self.tried[what] = (sha(BASE), time.time()), (why, time.time())
             self.start(*what)
+            self.save()  # before the request goes, so that the dashboard never sees neither
+            if len(what) == 1:
+                (ASKED / what[0]).unlink(missing_ok=True)
             if alone:
                 break
 
@@ -144,15 +200,22 @@ class Loop:
             for number in (signal.SIGTERM, signal.SIGINT):
                 signal.signal(number, lambda *_: setattr(self, "stopping", True))
             print(f"{PROJECT.name}: {', '.join(agents())}. Ctrl-C stops it.", flush=True)
+            for old in asked():  # a click was for the factory that ran then
+                old.unlink(missing_ok=True)
+            self.save()
             self.show()
-            looked, said = 0, ""
+            looked, said, wanted = 0, "", []
             while not self.stopping:
                 if self.finished():
+                    self.save()
                     looked = min(looked, time.time() - 27)  # what comes next needn't wait for the next look
+                if wanted != (wanted := asked()):
+                    looked = min(looked, time.time() - 30)
                 if time.time() - looked > 30:
                     looked = time.time()
                     try:
                         self.look()
+                        self.save()
                         said = ""
                     except Stuck as stuck:  # GitHub can be away for a while; that passes
                         if str(stuck) != said:
@@ -163,4 +226,5 @@ class Loop:
                 process.terminate()
             for process in [*self.running.values(), self.page]:
                 process.wait()
+            STATE.unlink(missing_ok=True)
         return 0
