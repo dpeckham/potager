@@ -61,8 +61,9 @@ def next_job():
             continue
         now = Run.told(trial["agent"])[2]
         done = {r.get("again") for r in records.runs() if r.get("trial") == trial["name"]}
+        landed = {r["pull"] for r in records.runs() if r["outcome"] == "landed" and r.get("pull")}
         for r in records.runs():
-            if (r["agent"] == trial["agent"] and r["outcome"] == "landed" and r.get("turns") and r["setup"] == now and r["machine"] == MACHINE
+            if (r["agent"] == trial["agent"] and (r["outcome"] == "landed" or r["outcome"] == "proposed" and r.get("pull") in landed) and r.get("turns") and r["setup"] == now and r["machine"] == MACHINE
                     and r["run"] not in done and not r["title"].lower().startswith("factory:")):
                 asked = records.text(r, "asked.md")
                 if asked:

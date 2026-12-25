@@ -10,11 +10,13 @@ import subprocess
 import tempfile
 import threading
 
+APPROVER = "Iv-approver"  # the other app. It has the same key here, which the real one hasn't
 CLIENT, TOKEN, WHO = "Iv-test", "app-token", "demo-factory[bot] <42+demo-factory[bot]@users.noreply.github.com>"
 INSTALLED = ("remote", "my.fork")  # the repositories it is on
 FOLDER = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, FOLDER)
 KEY = FOLDER / "key.pem"
+MAY = {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "statuses": "write", "metadata": "read"}
 subprocess.run(["openssl", "genrsa", "-out", str(KEY), "2048"], check=True, capture_output=True)
 subprocess.run(["openssl", "rsa", "-in", str(KEY), "-pubout", "-out", str(FOLDER / "public.pem")], check=True, capture_output=True)
 
@@ -27,7 +29,8 @@ def signed(proof):
         file.flush()
         right = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(FOLDER / "public.pem"), "-signature", file.name],
                                input=f"{head}.{claim}".encode(), capture_output=True).returncode == 0
-    return right and json.loads(decode(claim))["iss"] == CLIENT
+    who = json.loads(decode(claim))["iss"]
+    return who if right and who in (CLIENT, APPROVER) else ""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -37,17 +40,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         login = self.headers["Authorization"].removeprefix("Bearer ")
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-        if self.path == "/users/demo-factory%5Bbot%5D":
+        who = signed(login) if login.count(".") == 2 else ""
+        if self.path == "/users/demo-approver%5Bbot%5D":
+            code, answer = (200, {"id": 43}) if login == "approver-token" else (401, {})
+        elif self.path == "/users/demo-factory%5Bbot%5D":
             code, answer = (200, {"id": 42}) if login == TOKEN else (401, {})
-        elif login.count(".") != 2 or not signed(login):
+        elif not who:
             code, answer = 401, {}
         elif self.path == "/app":
-            code, answer = 200, {"slug": "demo-factory"}
+            code, answer = 200, {"slug": "demo-factory" if who == CLIENT else "demo-approver"}
         elif self.path.split("/")[-2:] in ([name, "installation"] for name in INSTALLED):
             code, answer = 200, {"id": 5}
         elif self.path == "/app/installations/5/access_tokens" and body in ({"repositories": [name]} for name in INSTALLED):
             until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
-            code, answer = 201, {"token": TOKEN, "expires_at": until.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            code, answer = 201, {"token": TOKEN if who == CLIENT else "approver-token", "expires_at": until.strftime("%Y-%m-%dT%H:%M:%SZ"), "permissions": MAY}
         else:
             code, answer = 404, {}
         data = json.dumps(answer).encode()

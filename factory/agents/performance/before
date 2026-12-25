@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Is there anything to win back? Compares the newest numbers with the last release."""
+import os
 import sys
 from core import records
 from core.basics import NOTHING
 
 worse = [(new, old) for new, old, verdict in records.compared() if verdict == "worse"]
-seen = records.last_look("performance")
+seen = records.last_look(os.environ["FACTORY_AGENT"])
 if not worse:
     print("no number got worse")
     sys.exit(NOTHING)

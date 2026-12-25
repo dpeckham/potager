@@ -5,10 +5,10 @@ People decide what they want and what ships. Agents do the rest.
 - [`GOAL.md`](GOAL.md) says what we want and why, and [`DESIGN.md`](DESIGN.md) how.
 - **To install it,** open your project in any agent and say: *Install the factory from <this repository's address>.* [`INSTALL.md`](INSTALL.md) tells it how.
 
-**To run it:** `.factory/factory` starts everything and keeps going. `.factory/factory dashboard` shows the numbers as graphs. `.factory/factory help` lists the rest.
+**To run it:** `.factory/factory` starts everything and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest.
 
 **The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. Everything on it is also JSON, for other dashboards and agents: `/api` is all
-of it, and `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. To reach it from
+of it, and `/api/board`, `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. To reach it from
 other machines, say so in `.factory/local/machine.toml`. There is no password, so use an address on a private network, never a public one:
 
 ```toml

@@ -9,10 +9,13 @@ Hand what the person decided to the factory. It builds from what you write, with
 never need to hear about branches, issues or pull requests.
 
 **If it was only talked about or drawn, file an issue.** If it was built here and they have used it and like it, open a pull request
-with the code. Don't merge it. Unrelated wants go separately; several changes to one part of the product go together.
+with the code, against the branch that the factory's work lands in. Don't merge it: the factory checks it, repairs it if it has to, and merges it. Unrelated wants go separately; several changes to one part of the product go together.
 
 Say what they want, why, and what they hope it will do for them or their customers. Include the pictures, what they turned down and why, and
 anything about how it felt to use that they cared about. Keep their own words where they matter. Describe what it should do, not how to code it.
+
+If it can't wait, because people can't work or something is doing harm, add the label `factory:urgent`. If it is only about one kind of machine that the factory
+runs on, add `on:` and that kind, as in `on:intel`. Make a label that isn't there yet.
 
 A single sentence or screenshot can be the whole request. Don't pad it, and don't make them fill anything in.
 

@@ -15,13 +15,14 @@ from .github import ALONE, SERVER, App, Refused
 HERE = Path(__file__).resolve().parent.parent
 PROJECT, LOCAL = HERE.parent, HERE / "local"
 MIRROR = LOCAL / "mirror.git"
-MACHINE = os.environ.get("FACTORY_MACHINE") or socket.gethostname()
 SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false",
         "-c", "user.name=factory", "-c", "user.email=factory@localhost"]
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}|\bsk-[\w-]{30,}|\bAKIA[A-Z0-9]{16}\b|"
                     r"\bxox[abprs]-[\w-]{20,}|\bsk\.eyJ[\w.-]{30,}")
 OURS = "<!-- by the factory -->"  # on everything it writes on GitHub, so it knows its own words from a person's
 NOTHING = 10  # what a script exits with when there is nothing to do
+REFUSED = 3  # what a script that checks a pull request exits with when the work isn't good enough. What it printed says why
+TAKEN = 11  # what a run exits with when another one has the job
 
 
 class Stuck(Exception):
@@ -49,6 +50,10 @@ def settings():
 def machine():
     """What is only true of this machine: its logins, what it is, and how much it does at once. Never committed."""
     return read_toml(LOCAL / "machine.toml")
+
+
+# What this machine is called. No two may have the same name: it says whose a claim is, and which numbers can be compared.
+MACHINE = re.sub(r"[^\w.-]+", "-", os.environ.get("FACTORY_MACHINE") or machine().get("name") or socket.gethostname())
 
 
 def agents():
@@ -95,17 +100,23 @@ def origin():
 
 
 @functools.cache
-def app():
+def app(who="builder"):
+    """The builder writes: branches, pull requests, comments. The approver judges: results of checks, approvals, merges.
+
+    They are two because GitHub lets nobody approve their own pull request. Without an approver the builder does both, and approves nothing."""
     found = re.search(r"([^/:]+/[^/:]+?)(?:\.git)?/?$", origin())
     if not found:
         raise Stuck(f"the remote `origin` isn't on GitHub: {origin()}")
-    return App(settings().get("github", {}).get("client_id", ""), machine().get("github", {}).get("private_key") or LOCAL / "github-app.pem", found[1])
+    names, keys = settings().get("github", {}), machine().get("github", {})
+    if who == "approver":
+        return App(names["approver"], keys.get("approver_key") or LOCAL / "github-approver.pem", found[1]) if names.get("approver") else app()
+    return App(names.get("client_id", ""), keys.get("private_key") or LOCAL / "github-app.pem", found[1])
 
 
-def as_app():
+def as_app(who="builder"):
     """The environment for whatever the factory does on GitHub."""
     try:
-        return app().env()
+        return app(who).env()
     except Refused as refused:
         raise Stuck(str(refused))
 
@@ -128,6 +139,11 @@ def alive(pid):
     return True
 
 
+def working(pid):
+    """Is this process a run of the factory? After a restart its number can be another program's."""
+    return alive(pid) and "factory" in out(["ps", "-p", str(pid), "-o", "command="], check=False).stdout
+
+
 def mirror(*args, check=True, feed=None, env=None):
     """git as the factory's app. It never runs inside a checkout, where an agent could have changed git's setup."""
     own = as_app() if args[0] in ("push", "fetch", "commit-tree", "tag") else {**os.environ, **ALONE}
@@ -139,7 +155,8 @@ def refresh():
         if not MIRROR.is_dir():
             out(["git", "init", "-q", "--bare", MIRROR])
         mirror("config", "remote.origin.url", f"{SERVER}/{app().repository}.git")
-        mirror("fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*")
+        mirror("fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*",
+               "+refs/factory-hosts/*:refs/factory-hosts/*")
     if mirror("rev-parse", "-q", "--verify", BASE, check=False).returncode:
         raise Stuck(f"there is no branch `{base()}` on GitHub; `base` in factory.toml should name the one work lands in")
 
@@ -149,8 +166,8 @@ def sha(ref):
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def gh(*args, check=True):
-    return out(["gh", *args], PROJECT, as_app(), check)
+def gh(*args, check=True, who="builder"):
+    return out(["gh", *args], PROJECT, as_app(who), check)
 
 
 def web():

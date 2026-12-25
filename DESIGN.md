@@ -7,16 +7,18 @@ flowchart LR
     explore(["<b>Explore</b><br/>anywhere"]) -->|"an idea, described"| issue["Issue"]
     explore -->|"an idea, working"| pr["Pull request"]
     explore -->|"not worth it"| gone(["Dropped"])
-    issue --> build["<b>Build</b>"] --> check["<b>Fast check</b>"]
-    pr --> check
-    check --> main[("<b>main</b>")]
+    issue --> build["<b>Build</b>"] --> pr
+    pr --> gates["<b>Gates</b><br/>as light or heavy<br/>as you like"]
+    gates -->|yes| main[("<b>main</b>")]
+    gates -->|no| fix["<b>Fix</b>"] --> pr
+    main --> review["<b>Review</b><br/>afterwards"] -->|"a real problem"| issue
     main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, packaging, ..."]
     main --> release(["<b>Release</b><br/>a person decides"])
 
     classDef person fill:#dbe7ff,stroke:#2563eb,color:#111
     classDef factory fill:#f1f1f1,stroke:#777,color:#111
     class explore,gone,release person
-    class issue,pr,build,check,main,care factory
+    class issue,pr,build,gates,fix,review,main,care factory
 ```
 
 Blue is a person. Grey is the factory. People decide what to ask for and what to release. The factory also improves itself, which is a
@@ -34,6 +36,7 @@ fixing the thing that builds it. It all gets tangled. Here each has a place, and
 | Getting it built | The factory; you don't have to do anything | A change in `main` |
 | Deciding what customers get | The release page | A release |
 | Making the factory better | Any chat | A hunch, which becomes a trial |
+| Seeing where everything is | The dashboard | What needs you, what is moving, what is waiting and for what |
 
 **This is order, not rules.** People can say anything anywhere, and **submit** works out what it is: "the settings page is confusing" is about
 the product, "builds take forever" is about the factory. If one conversation held both, it files both, separately.
@@ -79,16 +82,47 @@ clear, such as a bug or a single screenshot, can skip exploring and be an issue 
 
 ## The path to `main`
 
-The path is as short as possible, and nobody has to approve anything along it.
+**Merging is fast and can be undone. Releasing is deliberate.** So `main` is protected in the lightest way that works, no person has to approve anything
+along the path, and whatever is slow happens afterwards. Everything goes the same way, whether a person made it while exploring, an agent on a schedule
+did, or the factory is changing itself.
 
-1. **Build.** An agent turns an issue into a change. A pull request skips this.
-2. **Fast check.** Does it build, start and pass the quick tests? Does it contain a secret? A failure goes back to an agent, not to the
-   person.
-3. **Land.** It goes into `main`.
+1. **Build.** An agent turns an issue into a pull request. What was built while exploring is one already.
+2. **Gates.** Every gate has to say yes to exactly this version. At first there is one, which runs the project's fast check. How much that checks is up to
+   the project: "does it compile" is a gate, and so is an hour of tests on two kinds of machine. A script also looks for secrets, and for changes to the
+   product that change the factory too.
+3. **Fix.** A no goes to an agent, not to a person. After two repairs that weren't enough, it asks a person.
+4. **Merge.** If `main` moved on meanwhile, git puts the two together first and the gates look again. So what was checked is what lands.
+5. **Review,** once it is in `main`. An agent reads it, preferably with another model than the one that built it.
 
-`main` always runs, but isn't always ready for customers. If it breaks, repairing it comes first. Anything slow happens off the path.
+A gate with a kind of machine of its own waits for one: **if that machine is off, the work waits, and the dashboard says so.** The person built the factory
+they wanted, and a machine that is off doesn't change that.
 
-If the person doesn't like something after it lands, they ask for it to be changed or taken out. That is one more request.
+If the person doesn't like something after it lands, they ask for it to be changed or taken out. That is one more request. On a pull request, a comment is
+enough.
+
+### Reviewing afterwards
+
+Nobody has read what an agent built, or what a person made while exploring. Reading it takes minutes, so it happens after merging and before releasing. The
+release page shows what hasn't been read yet.
+
+- **Only real problems count:** it doesn't do what was asked, or it can do harm. Not taste.
+- **The reviewer files an issue** and repairs nothing. The issue is built like any other, so one model can write the code and another judge it. Serious ones
+  go before other requests.
+- **It ends.** When a repair of a repair is wrong again, a person is asked.
+- **Some things can't wait,** such as what changes a database or a login. `before_merge` names those files, and a pull request that touches one is reviewed
+  first.
+
+A reviewer that looks before merging may make a **small repair** itself, or settle a conflict, so that a typing mistake doesn't take another round. What is
+small isn't its own judgement. Scripts allow it once for each pull request, up to 20 lines, only in files that the pull request already changes, and never in the
+tests, the check or the factory. The gates run again, and a different model looks at the repair after it is merged.
+
+That leaves something to a model that used to be settled by scripts, so **the dashboard keeps score:** how often those repairs turned out wrong, beside work
+that was sent back and work that was good as it was. After ten of them, or four weeks, the factory asks a person, once, whether to go on with it.
+
+### When `main` breaks
+
+Two changes can each be good and not work together, and people can push to `main` directly. A script runs the fast check on whatever lands that no gate saw
+in exactly this form. If it fails, the script finds the change that did it, takes it out again, and asks for it to be built again. Repairing it in place would keep everybody else waiting.
 
 ## When the factory has a question
 
@@ -120,7 +154,7 @@ They are **many independent agents, each on its own schedule**. They don't know 
 a short prompt that says what to care about. It works on `main`, and its repairs take the same path as everything else. It doesn't start if there
 is nothing new to look at.
 
-Adding one is adding a folder with its name. Removing it is deleting the folder.
+Adding one is a few lines in `factory.toml` and a folder with its name. Removing it is deleting both.
 
 ## Measuring
 
@@ -143,15 +177,15 @@ This is the person's one real decision about what customers get. The release pag
 
 - what changed since the last release, with pictures
 - what got better and what got worse
-- what hasn't been measured or looked at yet
+- what hasn't been measured, reviewed or looked at yet
 - how to run it and try it
 
 It may suggest an answer. It never blocks one. After the release, the numbers from customers say whether it did what was hoped.
 
 ## The factory improves itself
 
-The factory is judged as strictly as the product. Its setup is files in the project, so a change to it is an issue, gets built, passes a
-check and lands in `main` like any other. What it does when it lands depends on what was asked:
+The factory is judged as strictly as the product. Its setup is files in the project, so a change to it is an issue, gets built, passes the
+gates and lands in `main` like any other. What it does when it lands depends on what was asked:
 
 | | For example | What lands |
 |---|---|---|
@@ -185,7 +219,7 @@ and repeated failures. Its hunches can be about anything in the config: another 
 
 #### How the factory can safely change itself
 
-- The factory as it is now builds the change. Runs already going finish on the version they started with, and new ones use the new version.
+- The factory as it is now builds the change and checks it. Runs already going finish on the version they started with, and new ones use the new version.
 - The fast check for a factory change is that the factory still starts with it.
 - If runs start failing after a change, a script goes back to the last version that worked. It needs no agent, because the agents may be what
   broke.
@@ -252,7 +286,7 @@ stays light.
 ```toml
 [agents.security]
 about = "Finds and repairs security problems"
-when  = "1d"       # "issue", "main" (when something lands), or a time
+when  = "1d"       # a time, or what it waits for: see below
 tool  = "codex"
 on    = "intel"    # only on a machine that says it is this; most agents leave it out
 
@@ -261,18 +295,46 @@ edit  = "docs/*"           # or `run`, for a command
 why   = "Another agent looks after the documentation."
 ```
 
+`when` is what joins the agents together. Each starts by itself when it sees something on GitHub that is for it, and what it leaves there is what the next one
+sees:
+
+| `when` | The agent starts | At first |
+|---|---|---|
+| `issue` | when somebody asks for something, or answers | **build** |
+| `pull` | on every new version of a pull request. It is a gate | **gate**, a script |
+| `failed` | when a gate said no, or a person said something about a pull request | **fix** |
+| `ready` | when every gate said yes | **merge**, a script |
+| `merged` | afterwards | **review** |
+| `main` | when something landed | **guard**, **measure**, **performance**, **trial** |
+| a time | that long after it last did | the rest |
+
+Another gate is a few more lines. One that only has a check of its own needs no folder:
+
+```toml
+[agents.gate-intel]
+about = "Runs the fast check on Intel"
+when  = "pull"
+on    = "intel"
+check = "mise exec -- make test"   # without this, the project's own
+```
+
 | Command | |
 |---|---|
 | `factory` | Start everything, and keep going |
 | `factory run NAME` | Run one agent now |
-| `factory dashboard` | A web page with the numbers as graphs, what is in the next release, and what each agent is doing. Its data is at `/api`, for other dashboards and agents |
+| `factory dashboard` | A web page with what needs a person and where everything else is, the numbers as graphs, what is in the next release, and what each agent is doing. Its data is at `/api`, for other dashboards and agents |
 | `factory release` | What would be released. With a version, release it |
 | `factory try` | Run the product |
 | `factory trials` | What is being tried, what was tried, and what came of it |
-| `factory status` | What is running, and what it has cost |
+| `factory status` | What needs you, what is moving, what is waiting and for what, and what it has cost |
 
 - **Scripts don't call each other.** Each reads from Git and GitHub, does one job, and writes back. If one crashes, run it again.
-- **Git and GitHub hold everything**. What each run was told, did and cost, and every number measured, is in the project's repository, on a
+- **Git and GitHub hold everything**. Where a piece of work is follows from its issue, its pull request, the result that each agent put on the newest commit,
+  and the comments. It is worked out again at every look, in `core/flow.py`, and kept nowhere else. The dashboard is a view of that, for people who don't want to
+  read GitHub.
+- **Agents look every 30 seconds,** and again as soon as one is done, so handing over takes no time worth saving. Checks and merges always have room beside long
+  builds.
+- **The records are in Git too.** What each run was told, did and cost, and every number measured, is in the project's repository, on a
   branch of its own, `factory-records`. On `main`, every measurement would look like something new to measure.
 - **A run says where its time went:** to the AI, or to ordinary programs, and what those were for: reading, editing, building, testing, the fast check,
   landing. That tells whether a faster model or a faster build would help. It is worked out from the steps every launcher records anyway, in `core/phases.py`.
@@ -288,8 +350,10 @@ why   = "Another agent looks after the documentation."
 - **Every agent works in its own checkout and can reach nothing else.** It can't push or see any login. Scripts do that for it.
   Git runs in the sandbox as well wherever an agent has been, because a checkout's own setup can tell git to start programs. What lands is checked in a
   copy that no agent can reach.
-- **On GitHub the factory is itself.** It comments, commits, pushes and releases as its own GitHub App, `NAME[bot]`, with a token for one repository that
-  lasts an hour. It never acts as a person, so what people did and what the factory did are never confused. Without the app it stops.
+- **On GitHub the factory is itself.** It acts as its own GitHub Apps, `NAME[bot]`, with tokens for one repository that last an hour. It never acts as a person,
+  so what people did and what the factory did are never confused. Without an app it stops.
+- **One app builds and another approves,** because GitHub lets nobody approve their own work. The builder pushes and opens pull requests. The approver says what
+  each gate found, approves and merges. So GitHub itself can refuse whatever hasn't been through the gates, also from the factory.
 - **Prompts start almost empty.** We add a line when we have seen an agent go wrong without it, and try again without it when a better
   model arrives.
 
@@ -302,8 +366,12 @@ one with plenty of memory, and an older Intel one for what only Intel can do.
 
 - **Each machine says what it is** in a small private file that isn't committed, which also holds its logins: `is = ["mac", "intel"]`.
 - **Any machine can take any job, unless the job says otherwise:** `on = "intel"`.
-- **Two machines never do the same job.** A machine claims a job by pushing a branch named after it. Git lets only one of them succeed. The
-  machines don't need to know about each other, so adding one is starting `factory` on it.
+- **An issue can ask for a kind of machine too,** with a label: `on:intel`.
+- **Two machines never do the same job.** A machine claims a job before it starts, by pushing a branch named after it, such as `factory/issue-123`. Git lets only one of
+  them succeed. The finished work takes the claim's place on that branch, and the pull request comes from there. The machines don't need to know about each other, so
+  adding one is starting `factory` on it.
+- **Each machine says that it is there,** so the dashboard can tell "waiting for intel, last seen 3 hours ago" from "being built". What a machine was
+  building when it went away is started again when it is back. To let another one start again, delete the branch.
 - **Numbers are compared only with numbers from the same machine.** Otherwise the product would seem to get slower whenever the older one measured
   it. Both sides of a trial run on the same machine too.
 

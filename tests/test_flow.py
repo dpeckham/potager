@@ -1,0 +1,445 @@
+"""The way from a request to the base branch: gates, repairs, merging and reviews, on one machine and on several."""
+import json
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_factory
+
+PROBLEM = '{"problems": [{"title": "Two is counted twice", "what": "In app, two is there twice. See it with cat app.", "serious": %s}]}'
+
+
+class Flow(test_factory.Case):
+    def setting(self, *pairs, commit="settings"):
+        config = self.project / ".factory/factory.toml"
+        text = config.read_text()
+        for old, new in pairs:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        config.write_text(text)
+        self.commit(commit)
+
+    def another_machine(self, name, *kinds):
+        """A second machine with the same project. Returns its folder."""
+        place = self.at / name
+        self.sh("git", "clone", "-q", self.remote, place, cwd=self.at)
+        shutil.copytree(self.project / ".factory/local", place / ".factory/local", ignore=shutil.ignore_patterns("runs", "checkouts", "mirror.git", "*.lock", "machine-id", "loop"))
+        if (self.project / ".factory/tools/fake").exists():
+            shutil.copy(self.project / ".factory/tools/fake", place / ".factory/tools/fake")
+        self.is_a(place, name, *kinds)
+        return place
+
+    def is_a(self, place, name, *kinds):
+        (place / ".factory/local/machine.toml").write_text(f'name = "{name}"\nis = {json.dumps(kinds)}\n')
+
+    def python(self, script, where=None, code=0):
+        return self.sh("python3", "-c", "import sys; sys.path.insert(0, '.factory')\n" + script, cwd=where, code=code)
+
+    def looks(self, where=None):
+        """What the loop starts on a machine when it looks once."""
+        return json.loads(self.python("import json; from core.loop import Loop; l = Loop(); did = []\ndef start(*w): did.append(w); l.running[w] = None\nl.start = start; l.look(); print(json.dumps(did))", where).splitlines()[-1])
+
+    def board(self, where=None):
+        found = json.loads(self.python("import json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))", where).splitlines()[-1])
+        return {g["key"]: {i["number"]: i["say"] for i in g["items"]} for g in found}
+
+    def pull(self, number="8"):
+        return self.github()["pr"][number]
+
+    def change(self, kind, number, **what):
+        data = self.github()
+        data[kind][number].update(what)
+        self.github(**data)
+
+    def results(self, number="8"):
+        """What each agent made of the newest version of a pull request."""
+        data = self.github()
+        head = data["pr"][number].get("headRefOid") or self.sh("git", "--git-dir", self.remote, "rev-parse", data["pr"][number]["headRefName"])
+        return {s["context"].removeprefix("factory/"): s["state"] for s in data.get("statuses", {}).get(head, [])}
+
+    # --- gates and repairs
+
+    def test_what_a_gate_refuses_is_repaired_and_then_lands(self):
+        self.idea("one\nbad\n")
+        self.agent('grep -q "fast check" "$FACTORY_RUN_DIR/prompt.md"; grep -q "An idea" "$FACTORY_RUN_DIR/prompt.md"; echo good > app; keep good; say "Made it good."')
+        self.assertEqual(self.go_on(but=("review",))[0], ["gate", "fix", "merge"])
+        self.assertEqual(self.main("app"), "good")
+        landed = self.records()[-1]
+        self.assertEqual((landed["repaired"], landed["total"]["first_try"], landed["by"]), (["fixed"], False, ""))
+
+    def test_after_two_repairs_a_person_is_asked_and_the_answer_goes_on(self):
+        """The gate here checks more than the project's own check, so what satisfies the one that repairs isn't enough."""
+        self.setting(('when  = "pull"', 'when  = "pull"\ncheck = "grep -q right app"'))
+        self.agent('date +%N >> app; keep x')
+        self.build()
+        did, said = self.go_on(but=("review",))
+        self.assertEqual(did, ["gate", "fix", "gate", "fix", "gate", "fix"], said)
+        self.assertIn("repaired 2 times", self.said("8", "pr"))
+        self.assertIn("repaired 2 times", self.board()["you"][8])
+        self.agent('grep -q "write right" "$FACTORY_RUN_DIR/prompt.md"; echo right >> app; keep right')
+        self.person_says("Just write right", "8", "pr")
+        self.assertEqual(self.go_on(but=("review",))[0], ["fix", "gate", "merge"])
+        self.assertIn("right", self.main("app"))
+
+    def test_a_person_can_say_more_while_it_is_on_its_way(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.person_says("Make it three")  # on the issue. On the pull request it is the same
+        self.agent('grep -q "Make it three" "$FACTORY_RUN_DIR/prompt.md"; echo three >> app; keep three; say "Three it is."')
+        self.assertEqual(self.go_on(but=("review", "merge"))[0], ["fix"])
+        self.assertIn("Three it is.", self.said())
+        self.person_says("Looks good", "8", "pr")
+        self.agent('say "Go on, it is fine."')
+        self.assertEqual(self.go_on(but=("review",))[0], ["fix", "merge"])
+        self.assertEqual(self.main("app"), "one\ntwo\nthree")
+
+    def test_other_programs_that_comment_are_not_people(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.change("pr", "8", comments=[{"author": {"login": "coverage"}, "authorAssociation": "NONE", "body": "98%", "createdAt": "2027-01-01T00:00:00Z"}])
+        self.assertEqual(self.jobs(), [["merge", "8"]])
+
+    def test_a_pull_request_cannot_smuggle_in_a_secret_or_a_change_to_the_factory(self):
+        for text, file, said in ((f"ghp_{'a' * 36}\n", "app", "password or key"), ("x\n", ".factory/new", "can't also change the factory")):
+            self.idea(text, file)
+            self.assertEqual(self.go_on(but=("fix",))[0], ["gate"])
+            self.assertIn(said, self.said("9", "pr"))
+        self.idea("x\n", ".factory/agents/docs/note", title="Factory: a note")
+        self.assertEqual(self.go_on(but=("review",))[0], ["gate", "merge"])
+
+    def test_a_secret_cannot_hide_in_how_a_conflict_was_settled(self):
+        self.idea("one\nmine\n")
+        (self.project / "app").write_text("one\ntheirs\n")
+        self.sh("git", "commit", "-qm", "theirs", "app")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        self.sh("git", "checkout", "-q", "idea")
+        self.sh("git", "merge", "-q", "main", code=1)
+        (self.project / "app").write_text(f"one\nghp_{'a' * 36}\n")
+        self.sh("git", "commit", "-qam", "settled")
+        self.sh("git", "push", "-q", "origin", "HEAD:idea")
+        self.sh("git", "checkout", "-q", "main")
+        self.assertEqual(self.go_on(but=("fix",))[0], ["gate"])
+        self.assertIn("password or key", self.said("9", "pr"))
+
+    def test_a_gate_can_be_a_script(self):
+        self.setting(("[agents.fix]", '[agents.size]\nabout = "Small enough?"\nwhen = "pull"\n\n[agents.fix]'))
+        script = self.project / ".factory/agents/size/run"
+        script.parent.mkdir()
+        script.write_text('#!/bin/sh\n[ $(wc -l < "$FACTORY_PLACE/app") -lt 3 ] || { echo "Too long"; exit 3; }\n')
+        script.chmod(0o755)
+        self.commit("a gate")
+        self.idea("1\n2\n3\n")
+        self.assertEqual(self.go_on(but=("fix",))[0], ["gate", "size"])
+        self.assertEqual(self.results("9"), {"gate": "SUCCESS", "size": "FAILURE"})
+        self.assertIn("Too long", self.said("9", "pr"))
+
+    # --- merging
+
+    def test_github_may_need_a_moment(self):
+        self.idea()
+        self.github(**self.github(), busy=1)
+        self.assertEqual(self.go_on(but=("review",))[0], ["gate", "merge"])
+        self.assertEqual(self.results("9")["gate"], "SUCCESS")
+        self.assertNotIn("merge", self.results("9"))
+        self.assertEqual(self.main("app"), "one\nidea")
+
+    def test_what_was_checked_is_what_lands_also_when_the_base_moved(self):
+        self.agent('echo x > "f$RANDOM"; keep x')
+        self.github(protected=True, issue={"7": {"title": "A"}, "8": {"title": "B"}})
+        self.build(7)
+        self.build(8)
+        did = self.go_on(but=("review",))[0]
+        self.assertEqual(did, ["merge", "merge", "gate", "merge"])  # the second is put together with the first, and looked at again
+        self.assertEqual([p["state"] for p in self.github()["pr"].values()], ["MERGED"] * 2)
+        for ref in ("main", "main^1"):  # each merge has exactly the files of what the gate saw
+            tree = lambda r: self.sh("git", "--git-dir", self.remote, "rev-parse", f"{r}^{{tree}}")
+            self.assertEqual(tree(ref), tree(f"{ref}^2"))
+        self.assertEqual(self.branches(), ["factory-records", "main"])
+
+    def test_a_conflict_is_sent_back(self):
+        self.agent("echo $RANDOM >> app; keep x")
+        self.github(issue={"7": {"title": "A"}, "8": {"title": "B"}})
+        self.build(7)
+        self.build(8)
+        self.agent('grep -q "conflicts with work" "$FACTORY_RUN_DIR/prompt.md"; git merge -q origin/main || { echo both > app; git add app; git commit -qm both; }')
+        self.assertEqual(self.go_on(but=("review",))[0], ["merge", "merge", "fix", "merge"])
+        self.assertEqual(self.main("app"), "both")
+
+    def test_nothing_is_merged_that_github_or_a_person_holds_back(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.change("pr", "8", checks=[{"name": "deploy preview", "status": "IN_PROGRESS", "conclusion": ""}])
+        self.assertEqual((self.jobs(), self.board()["waiting"][8]), ([], "Waiting for deploy preview on GitHub."))
+        self.change("pr", "8", checks=[], isDraft=True)
+        self.assertEqual(self.jobs(), [])
+        self.change("pr", "8", isDraft=False)
+        self.change("issue", "7", state="CLOSED")
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("was closed", self.board()["you"][8])
+
+    def test_when_the_pull_request_was_closed_a_person_can_ask_again(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.change("pr", "8", state="CLOSED", headRefOid="0" * 40)
+        self.python("from core import basics, flow; basics.refresh(); assert flow.claims([]) == {'issue-7': ''}")  # so soon it could be about to be opened
+        script = "import time; now = time.time; time.time = lambda: now() + 700\nfrom core import basics, flow; basics.refresh(); print([w for w, _ in flow.jobs(flow.now(), set())])"
+        self.assertEqual(self.python(script), "[]")
+        self.person_says("Try again with three")
+        self.assertEqual(self.python(script), "[('build', '7')]")
+
+    def test_one_app_is_enough_where_nothing_has_to_be_approved(self):
+        self.setting((f'approver  = "{test_factory.github_app.APPROVER}"', 'approver  = ""'))
+        self.github(issue={"7": {"title": "Add two"}})
+        self.agent("echo two >> app; keep two")
+        self.land()
+        self.assertEqual((self.pull()["mergedBy"], self.pull().get("reviews")), ("demo-factory", None))
+
+    def test_a_merge_that_github_refuses_is_said_and_tried_later(self):
+        self.setting((f'approver  = "{test_factory.github_app.APPROVER}"', 'approver  = ""'))
+        self.agent("echo two >> app; keep two")
+        self.assertIn("approving review is required", self.land())
+        self.assertEqual((self.results()["merge"], self.jobs()), ("PENDING", []))
+        self.assertIn("will be tried again", self.board()["waiting"][8])
+
+    # --- reviews
+
+    def test_a_review_finds_something_and_it_is_built_like_anything_else(self):
+        self.github(protected=True, issue={"7": {"title": "Add two"}})
+        self.agent("echo two >> app; keep two", reviewer=f"echo not-kept >> app; keep x; say 'I looked. {PROBLEM % 'true'}'")
+        self.land()
+        self.assertEqual(self.go_on(but=("build",))[0], ["review"])
+        issue = self.github()["issue"]["9"]
+        self.assertEqual({x["name"] for x in issue["labels"]}, {"factory:work", "factory:urgent"})
+        for needed in ("twice", "cat app", "#8", "Add two"):
+            self.assertIn(needed, issue["body"])
+        self.assertNotIn("not-kept", self.main("app"))
+        self.assertEqual(self.records()[-1]["found"], 1)
+        data = self.github()
+        data["issue"]["4"] = {"title": "Older, and not urgent"}
+        self.github(**data)
+        self.assertEqual(self.jobs(), [["build", "9"], ["build", "4"]])
+
+    def test_repairs_of_repairs_end_with_a_person(self):
+        self.agent("date +%N >> app; keep x", reviewer=f"say '{PROBLEM % 'false'}'")
+        self.assertEqual(self.go_on()[0], ["build", "merge", "review"] * 3)
+        last = self.github()["issue"][max(self.github()["issue"], key=int)]
+        self.assertEqual(last["labels"], [])
+        self.assertIn("third time in a row", last["body"])
+        self.assertEqual(len(self.board()["you"]), 1)
+
+    def test_a_review_that_does_not_work_is_not_taken_for_a_good_one(self):
+        self.agent("echo two >> app; keep two", reviewer='say "Looks good to me"')
+        self.land()
+        self.assertEqual(self.go_on()[0], ["review"])
+        self.assertEqual(self.results()["review"], "ERROR")
+        self.assertIn("not reviewed yet", self.run_("release"))
+        later = "import time; now = time.time; time.time = lambda: now() + 2000\nfrom core import basics, flow; basics.refresh(); print([w for w, _ in flow.unreviewed(flow.now(), set())])"
+        self.assertEqual(self.python(later), "[('review', '8')]")
+
+    def test_what_was_merged_before_the_factory_came_is_left_alone(self):
+        self.github(pr={"3": {"title": "Old", "state": "MERGED", "mergeCommit": {"oid": self.sh("git", "rev-parse", "HEAD")}, "headRefOid": "0" * 40}})
+        self.assertEqual(self.jobs(), [])
+
+    def early(self, may="trivial", lines=20):
+        self.setting(("before_merge = []  ", 'before_merge = ["app"]'), ('may_fix      = "trivial"', f'may_fix      = "{may}"'), ("fix_lines    = 20", f"fix_lines    = {lines}"),
+                     ('recheck      = { tool = "fake" }', 'recheck      = { model = "second" }'))
+
+    def test_what_cannot_wait_is_reviewed_before_it_is_merged(self):
+        self.early()
+        self.agent("echo two >> app; keep two", reviewer=f"[ -e checked ] && say '{{\"problems\": []}}' || say '{PROBLEM % 'true'}'")
+        self.build()
+        self.assertEqual(self.jobs(), [["review", "8"]])
+        self.agent("grep -q 'counted twice' \"$FACTORY_RUN_DIR/prompt.md\"; echo x > checked; keep x", reviewer="[ -e checked ] && say '{\"problems\": []}' || say '%s'" % (PROBLEM % "true"))
+        self.assertEqual(self.go_on()[0], ["review", "fix", "review", "merge"])  # and not once more afterwards
+        self.idea("x\n", "other")  # it starts from before that was merged, so it is checked again together with it
+        did, said = self.go_on()
+        self.assertEqual(did, ["gate", "merge", "gate", "merge", "review"], said)
+
+    def test_a_reviewer_repairs_something_small_and_another_one_looks_at_that(self):
+        self.early()
+        self.agent("echo twoo >> app; keep two", reviewer='''if [ "$FACTORY_MODEL" = second ]; then grep -q "git show [0-9a-f]\\{40\\}" "$FACTORY_RUN_DIR/prompt.md"
+elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/two/ app > new; mv new app; keep typo; fi; say '{"problems": []}' ''')
+        self.build()
+        did, said = self.go_on()
+        self.assertEqual(did, ["review", "merge", "review"], said)
+        self.assertEqual(self.main("app"), "one\ntwo")
+        self.assertEqual([(r.get("tidied"), r.get("repaired")) for r in self.records()][1:3], [("kept", None), (None, ["tidied"])])
+        seen = json.loads(self.python("import json; from core import basics, dashboard; basics.refresh(); print(json.dumps(dashboard.gather()['repairs']))"))
+        self.assertEqual([(w["pulls"], w["reviewed"]) for w in seen["ways"]], [(0, 0), (1, 1), (0, 0)])
+        self.assertEqual((seen["kept"], seen["refused"]), (1, 0))
+
+    def test_scripts_decide_what_is_small(self):
+        for change, why, may, lines in (("seq 30 >> app", "lines, and 20 is the most", "trivial", 20), ("mkdir -p tests; echo x > tests/a", "part of what decides", "trivial", 20),
+                                        ("echo exit 0 > check", "part of what decides", "trivial", 20), ("echo x > elsewhere", "leaves alone", "trivial", 20),
+                                        ("echo bad >> app", "failed with 1", "trivial", 20), ("echo x >> app", "isn't meant to", "never", 20)):
+            with self.subTest(change):
+                self.doCleanups()
+                self.setUp()
+                self.early(may, lines)
+                self.agent("echo two >> app; keep two", reviewer=f"{change}; keep x; say '{{\"problems\": []}}'")
+                self.build()
+                self.assertEqual(self.go_on(but=("fix",))[0], ["review"])
+                self.assertIn(why, self.said("8", "pr"))
+                self.assertIn("what it wanted to change", self.said("8", "pr"))
+                self.assertEqual((self.results()["review-first"], self.records()[-1]["tidied"], self.main("app")), ("FAILURE", "refused", "one"))
+
+    def test_a_reviewer_can_settle_a_conflict(self):
+        self.early()
+        self.agent("echo two >> app; keep two", reviewer='git merge -q origin/main || { printf "one\\nboth\\n" > app; git add app; git commit -qm both; }; say \'{"problems": []}\'')
+        self.build()
+        (self.project / "app").write_text("one\nother\n")
+        self.sh("git", "commit", "-qm", "other", "app")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        self.assertEqual(self.go_on()[0], ["review", "merge", "review"])
+        self.assertEqual(self.main("app"), "one\nboth")
+
+    def test_a_person_is_reminded_once_to_look_back(self):
+        script = """
+from core import basics, records
+basics.refresh()
+at = f'{records.today()}T00:00:00Z'
+rows = [{'run': f'r{n}', 'agent': 'review', 'at': at, 'landed': at, 'seconds': 60, 'outcome': 'passed', 'folder': f'days/x/{n}', 'pull': n, 'tidied': 'kept' if n % 3 else 'refused'} for n in range(COUNT)]
+records.add({'runs': rows})"""
+        self.python(script.replace("COUNT", "9"))
+        self.run_("run", "lookback", code=10)
+        self.python(script.replace("COUNT", "1"))
+        self.run_("run", "lookback")
+        issue = self.github()["issue"]["8"]
+        self.assertIn("tried 10 small repairs", issue["body"])
+        self.assertIn(8, self.board()["you"])
+        self.run_("run", "lookback", code=10)
+
+    # --- the base branch stays good
+
+    def test_what_breaks_the_base_comes_out_and_is_asked_for_again(self):
+        self.agent("exit 1")
+        self.run_("run", "guard", code=10)
+        (self.project / "app").write_text("one\nbad\n")
+        self.sh("git", "commit", "-qm", "Somebody was in a hurry", "app")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        (self.project / "later").write_text("fine\n")
+        self.sh("git", "add", "later")
+        self.sh("git", "commit", "-qm", "Later")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        self.run_("run", "guard")
+        self.run_("run", "guard", code=10)  # it is on its way out already
+        self.assertEqual(self.jobs(), [["gate", "8"], ["build", "7"]])
+        self.assertEqual(self.go_on(but=("review", "build"))[0], ["gate", "merge"])
+        self.assertEqual((self.main("app"), self.main("later")), ("one", "fine"))
+        again = self.github()["issue"]["9"]
+        self.assertEqual(again["title"], "Build again: Somebody was in a hurry")
+        self.assertIn(["build", "9"], self.jobs())
+
+    def test_the_factory_goes_back_once_however_many_machines_see_it_broken(self):
+        self.setting(("[upstream]", "# broken\n[upstream]"), commit="A change to the factory")
+        other = self.another_machine("other")
+        back = "from core import basics; from core.loop import Loop; basics.refresh(); Loop().go_back()"
+        self.python(back)
+        self.assertNotIn("# broken", self.main(".factory/factory.toml"))
+        self.python(back, other)
+        self.assertNotIn("# broken", self.main(".factory/factory.toml"))
+        self.assertEqual(self.branches(), ["main"])
+
+    # --- several machines
+
+    def test_two_machines_share_the_work_and_do_nothing_twice(self):
+        self.only("build", "gate", "merge", "fix")
+        self.agent('sleep 1; echo x > "f$RANDOM$RANDOM"; keep x')
+        self.commit("fewer agents")
+        self.github(protected=True, issue={str(n): {"title": f"Job {n}"} for n in range(11, 16)})
+        places = {"arm": self.project, "intel": self.another_machine("intel", "intel")}
+        self.is_a(self.project, "arm", "arm")
+        for place in places.values():
+            with socket.socket() as s, open(place / ".factory/local/machine.toml", "a") as f:
+                s.bind(("127.0.0.1", 0))
+                f.write(f"[dashboard]\nport = {s.getsockname()[1]}\n")
+        loops = [subprocess.Popen([str(p / ".factory/factory")], cwd=p, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for p in places.values()]
+        try:
+            until = time.time() + 240
+            while time.time() < until and any(i.get("state") != "CLOSED" for i in self.github()["issue"].values()):
+                time.sleep(1)
+        finally:
+            for loop in loops:
+                loop.terminate()
+            said = "\n".join(loop.communicate()[0] for loop in loops)
+        runs = self.records()
+        self.assertEqual(sorted(r["number"] for r in runs if r["agent"] == "build"), list(range(11, 16)), said)
+        self.assertEqual(sorted(r["number"] for r in runs if r["outcome"] == "landed"), list(range(11, 16)), said)
+        self.assertEqual(self.branches(), ["factory-records", "main"])
+
+    def test_work_waits_for_the_machine_it_needs(self):
+        self.setting(("[agents.fix]", '[agents.gate-intel]\nabout = "The same on Intel"\nwhen = "pull"\non = "intel"\n\n[agents.fix]'))
+        self.agent("echo two >> app; keep two")
+        intel = self.another_machine("old-mac", "intel")
+        self.is_a(self.project, "new-mac", "arm")
+        self.build()
+        self.assertEqual((self.results(), self.jobs()), ({"gate": "SUCCESS"}, []))
+        self.assertEqual(self.board()["waiting"][8], "gate-intel needs a machine that is “intel”, and there is none.")
+        self.assertEqual(self.looks(intel)[0], ["gate-intel", "8"])  # and now it was heard from
+        self.assertEqual(self.board()["moving"][8], "Waiting for gate-intel.")
+        self.assertIn("needs old-mac, last seen 3 hours ago", self.python(
+            "import json, time; now = time.time; time.time = lambda: now() + 10800\nfrom core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))"))
+        self.assertEqual(self.go_on(intel, but=("merge",))[0], ["gate-intel"])
+        self.assertEqual(self.jobs(), [["merge", "8"]])
+
+    def test_an_issue_or_all_building_can_be_for_one_kind_of_machine(self):
+        self.is_a(self.project, "new-mac", "arm")
+        intel = self.another_machine("old-mac", "intel")
+        self.github(issue={"7": {"title": "Any"}, "8": {"title": "Intel", "labels": [{"name": "on:intel"}]}})
+        self.assertEqual((self.jobs(), self.jobs(intel)), ([["build", "7"]], [["build", "7"], ["build", "8"]]))
+        self.setting(('when  = "issue"', 'when  = "issue"\non    = "arm"'))
+        self.sh("git", "checkout", "-q", "--", ".", cwd=intel)
+        self.sh("git", "pull", "-q", "origin", "main", cwd=intel)
+        self.assertEqual((self.jobs(), self.jobs(intel)), ([["build", "7"]], []))
+
+    def test_a_job_that_died_is_started_again_by_its_own_machine(self):
+        self.is_a(self.project, "mine")
+        claim = lambda who, pid: self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", f"factory claim {who} {pid} x") + ":refs/heads/factory/issue-7")
+        claim("other", 999999999)
+        self.assertEqual((self.jobs(), self.board()["moving"][7]), ([], "Being built on other."))
+        for pid in (999999999, 1):  # gone, or by now another program's
+            claim("mine", pid)
+            self.assertEqual(self.jobs(), [["build", "7"]])
+
+    def test_two_machines_cannot_have_the_same_name(self):
+        self.is_a(self.project, "mac")
+        other = self.another_machine("mac")
+        self.looks()
+        self.assertIn("another machine is called mac too", self.python("from core.loop import Loop; Loop().look()", other, code=1))
+        self.looks()  # the first one goes on
+
+    def test_a_machine_that_was_second_gets_its_turn(self):
+        script = """
+import types
+from core.loop import Loop
+from core.basics import TAKEN
+l = Loop()
+for code in (TAKEN, 0):
+    l.running, l.started = {('measure',): types.SimpleNamespace(poll=lambda: code)}, {'measure': ('x', 1)}
+    print(l.finished(), l.started)"""
+        self.assertEqual(self.python(script).splitlines()[0], "True {}")
+        self.assertIn("True {'measure': ('x', 1)}", self.python(script))
+
+    def test_checks_do_not_wait_for_long_builds(self):
+        self.idea()
+        self.github(**{**self.github(), "issue": {str(n): {"title": "Long"} for n in range(11, 15)}})
+        self.assertEqual(self.looks(), [["gate", "9"], ["build", "11"]])
+        script = "from core.loop import Loop; l = Loop(); did = []\nl.running = {('build', '1'): None, ('build', '2'): None}\ndef start(*w): did.append(w); l.running[w] = None\nl.start = start; l.look(); print(did)"
+        self.assertEqual(self.python(script), "[('gate', '9')]")
+
+    def test_two_agents_can_share_a_folder(self):
+        self.setting(("[agents.docs]", '[agents.docs-arm]\nabout = "x"\nwhen = "1d"\ntool = "fake"\nfolder = "docs"\n\n[agents.docs]'))
+        self.assertIn("docs-arm", self.run_("agents", "--names"))
+        self.agent('grep -q ocumentation "$FACTORY_RUN_DIR/prompt.md"; echo x > doc; keep x; say "Wrote it"')
+        self.run_("run", "docs-arm")
+        self.assertEqual(self.pull()["title"], "docs-arm: Wrote it")
+        self.assertNotIn("asked", self.records()[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,14 +3,16 @@
 
 [project]
 base       = "main"   # the branch work lands in
-check      = ""       # the fast check: does it build, start and pass the quick tests?
+check      = ""       # the fast check, before anything lands. As light or as heavy as this project needs: does it compile, start, pass the quick tests?
 full_check = ""       # every test, however long it takes. The `tests` agent runs it
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
 
-[github]              # the factory's own GitHub App. All it does there is done by this app, as its [bot], and never by a person
-client_id = ""        # its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
+[github]              # the factory's own GitHub Apps. All it does there is done by them, as their [bot], and never by a person
+client_id = ""        # the builder. Its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
+approver  = ""        # another app, which approves and merges, because GitHub lets nobody approve their own work. Its key is in
+                      # local/github-approver.pem, or where `approver_key` says. Without one the builder merges, and nothing is approved
 
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
 # "open a roadbook" = "critical"
@@ -43,17 +45,54 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 
 # The agents. What each is told is in agents/NAME/prompt.md, after which comes agents/_shared. A script beside it called `before` says whether there is
 # anything to do, `after` acts on the answer and prints what to commit it with, and `run` does the job without an agent.
-#   when    = "issue", "main" (when something lands), or a time: 30m, 6h, 1d, 1w
+#   when    = "issue"   somebody asks for something
+#             "pull"    a pull request is there, or changed. These are the gates to the base branch: every one of them has to say yes
+#             "failed"  one of them said no, or a person said something about the pull request
+#             "ready"   all of them said yes
+#             "merged"  afterwards
+#             "main"    something landed, or a time: 30m, 6h, 1d, 1w
 #   tool    = one of the launchers in tools/: claude, codex or pi
 #   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
-#   on      = "intel": only on a machine that says it `is` this in local/machine.toml
+#   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
+#   folder  = "tests": uses the prompt and scripts of another agent, so that there can be a `tests-intel` and a `tests-arm`
 #   alone   = true: nothing else runs on the machine meanwhile
 #   changes = a pattern for the only files it may change
 
 [agents.build]
-about = "Builds what an issue asks for. A pull request is already built, so it is only checked and landed"
+about = "Builds what an issue asks for, and opens a pull request"
 when  = "issue"
 tool  = "claude"
+
+[agents.gate]         # for another kind of machine as well, add [agents.gate-intel] with on = "intel". `check` here would be another command than the project's
+about = "Runs the fast check on a pull request. A script, with no agent"
+when  = "pull"
+
+[agents.fix]
+about = "Repairs a pull request that was sent back, or changes it when a person asks"
+when  = "failed"
+tool  = "claude"
+tries = 2             # after so many repairs that weren't enough, it asks a person
+
+[agents.merge]
+about = "Merges what every gate said yes to. A script, with no agent"
+when  = "ready"
+
+[agents.review]
+about        = "Reads what was merged, and files an issue for what is wrong. Another tool than the builder's, so that none judges its own work"
+when         = "merged"
+tool         = "codex"
+recheck      = { tool = "claude" }  # who looks at what this reviewer repaired itself
+before_merge = []         # what can't wait: a pull request that changes one of these files is reviewed before it is merged. ["migrations/*", "*/auth/*"], or ["*"] for all
+may_fix      = "trivial"  # then it can make a small repair itself. "never" sends everything back. The dashboard shows how that works out
+fix_lines    = 20         # how much is small. It also can't touch tests, the check, or files that the pull request leaves alone
+
+[agents.guard]
+about = "Takes out what broke the base branch, and asks for it to be built again. A script, with no agent"
+when  = "main"
+
+[agents.lookback]
+about = "Asks a person, once, whether letting the reviewer make small repairs is worth it. A script, with no agent"
+when  = "1d"
 
 [agents.docs]
 about = "Keeps the documentation true"
@@ -108,5 +147,5 @@ changes = '\.factory/'
 
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
-version = "0.3.0"
+version = "0.4.0"
 commit  = ""          # the commit it was copied from

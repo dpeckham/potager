@@ -23,6 +23,7 @@ td.n,th.n{text-align:right;white-space:nowrap}td:last-child,th:last-child{paddin
 details{margin:8px 0}summary{cursor:pointer;color:var(--soft)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0;max-width:90ch}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:6px;max-width:280px;font-size:12px;display:none;z-index:2}
 button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+.board th:first-child{width:45%}h3 .dot{width:8px;height:8px;margin-right:7px}
 .pick{display:flex;flex-wrap:wrap;gap:6px;margin:40px 0 -24px}.pick button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 @media print{#tip,button{display:none}}
 </style></head><body><main id="main"></main><div id="tip" role="status"></div>
@@ -87,10 +88,21 @@ function detail(r){const turns=r.turns.map((t,i)=>({...t,name:"Turn\u00a0"+(i+1)
   if(!r.phases&&!KEYS.some(sum))return"";const paid=KEYS.some(sum);
   return[split("",[{...Object.fromEntries(KEYS.map(k=>[k,sum(k)])),phases:r.phases,name:"All"},...turns],paid?["#Tokens in","#Cached","#Out","#Cost"]:[],t=>paid?[num(t.tokens_in),num(t.tokens_cached),num(t.tokens_out),money(t.cost_usd)]:[]),
     (r.checks||[]).length?el("p",{className:"soft",textContent:"Fast check: "+r.checks.map(c=>`${c.passed?"passed":"failed"} after ${c.seconds<60?c.seconds+" s":mins(c.seconds)}`).join(", then ")+"."}):""]}
+const plural=(n,one,many)=>`${n} ${n==1?one:many||one+"s"}`;
+// Everything on its way, as GitHub has it now. What waits for a person comes first, and is said even when there is nothing.
+function board(){if(!D.board)return[el("p",{className:"soft",textContent:"GitHub can’t be reached, so what is on its way isn’t known."})];
+  return D.board.filter(g=>g.items.length||g.key=="you").flatMap(g=>[el("h3",{},el("span",{className:"dot sign "+({you:"warn",waiting:"none",moving:"good"}[g.key])}),`${g.name} (${g.items.length})`),
+    g.items.length?el("div",{className:"board"},table(["What","Where it is"],g.items.map(i=>[link(`#${i.number} ${i.title}`,i.url),i.say]))):el("p",{textContent:"Nothing."})])}
+// Whether the reviewer's own small repairs are worth having. It shows what happened, and a person decides.
+function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!D.may_fix&&!tried)return[];
+  return[el("h3",{textContent:"The reviewer’s own repairs, last 30 days"}),
+    table(["What happened to it","#Landed","#Reviewed after","#Problems found then","#Serious ones","#Taken out again","#Work on each","#Cost of each"],
+      d.ways.map(w=>[w.way,w.pulls,w.reviewed,w.problems,w.serious,w.undone,w.pulls?time(Math.round(w.seconds/w.pulls)):"",w.pulls?money(w.cost/w.pulls):""])),
+    el("p",{className:"soft",textContent:(tried?`It tried ${plural(tried,"repair")}, and ${d.refused} ${d.refused==1?"was":"were"} refused as not small. `:"It hasn’t tried one yet. ")+"It is worth it while its repairs are found wrong no more often than the others, and take less work than sending things back. Turn it off with may_fix = \"never\" in .factory/factory.toml."})]}
 const section=(title,note,...kids)=>[el("h2",{textContent:title}),note?el("p",{className:"soft",textContent:note}):"",...kids];
 
 function page(){
-const sign={"Thumbs up":"good","Thumbs down":"bad","Needs more thought":"warn"}[D.advice.say]||"none",late=D.changes.filter(c=>!c.measured).length;
+const sign={"Thumbs up":"good","Thumbs down":"bad","Needs more thought":"warn"}[D.advice.say]||"none",late=D.changes.filter(c=>!c.measured).length,unseen=D.changes.filter(c=>c.reviewed===false).length;
 const lastRelease=D.releases[D.releases.length-1],RANK=["critical","important","nice"],numbers=D.graphs.filter(g=>g.of=="number").sort((a,b)=>RANK.indexOf(a.counts)-RANK.indexOf(b.counts));
 const groups=[...new Set(numbers.map(g=>g.group))],machines=new Set(numbers.map(g=>g.machine)),behind=D.agents.filter(a=>a.behind),paid=D.agents.reduce((n,a)=>n+a.cost,0)+D.runs.reduce((n,r)=>n+(r.trial?r.cost_usd||0:0),0);
 const asked=(key,name,unit)=>D.graphs.filter(g=>g.of=="request"&&g.name==key).map(g=>{ // what is right the first time or not reads as a line only when it is added up
@@ -101,8 +113,9 @@ const pick=el("div",{className:"pick",role:"group","aria-label":"How far back"},
 return[
   el("div",{className:"top"},el("h1",{textContent:D.project}),el("span",{className:"soft",textContent:"As of "+when(D.at)})),
   el("div",{className:"advice"},el("span",{className:"sign "+sign}),D.advice.say),el("p",{textContent:D.advice.why+" You decide."}),
-  section("In the next release",lastRelease?`${D.changes.length} change${D.changes.length==1?"":"s"} since ${lastRelease.name}.${late?` Not measured yet: ${late}.`:""}`:"There is no release yet.",
-    D.changes.length?table(["Change","By","Version"],D.changes.map(c=>[el("span",{},link(c.title,c.url),c.undone?" (taken out again)":"",c.measured?"":" (not measured yet)"),c.agent||"a person",commit(c.commit)])):"",
+  section("On its way","",...board()),
+  section("In the next release",lastRelease?`${D.changes.length} change${D.changes.length==1?"":"s"} since ${lastRelease.name}.${late?` Not measured yet: ${late}.`:""}${unseen?` Not reviewed yet: ${unseen}.`:""}`:"There is no release yet.",
+    D.changes.length?table(["Change","By","Version"],D.changes.map(c=>[el("span",{},link(c.title,c.url),c.undone?" (taken out again)":"",c.measured?"":" (not measured yet)",c.reviewed===false?" (not reviewed yet)":""),c.agent||"a person",commit(c.commit)])):"",
     behind.length?el("p",{className:"soft",textContent:"Not looked at yet: "+behind.map(a=>`${a.name} is ${a.behind} behind`).join(", ")+"."}):""),
   pick,
   section("The product",numbers.length?{month:"Every version that was measured.",day:"The average of each day.",week:"The average of each week."}[RANGES[range][0]]+(lastRelease?" The dashed line is where it was at the last release.":""):"Nothing has been measured yet. Add a probe to .factory/probes.",
@@ -110,8 +123,8 @@ return[
   section("The factory",`${D.delivered} requests delivered in the last 30 days. Every run together took ${time(D.runs.reduce((n,r)=>n+r.seconds,0))} and ${money(paid)||"no recorded cost"}.`,
     el("div",{className:"charts",style:"margin-top:14px"},asked("waited","From “I want this” to “I have it”","min"),asked("minutes","Work on each request","min"),asked("ai","The AI’s part of it","min"),asked("programs","The programs’ part of it","min"),asked("check","The fast check, one of those programs","min"),asked("cost","Cost of each request","$"),asked("first","Right first time","%")),
     el("h3",{textContent:"Agents, last 30 days"}),table(["Agent","Starts","#Runs","#Landed","#Found nothing","#Stuck","#Undone","#Time","#Cost","Last run"],D.agents.map(a=>[el("span",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about})),
-      ({issue:"when asked",main:"when something lands"}[a.when]||"every "+a.when)+(a.tool?`, ${a.tool} ${a.model}`:", a script"),a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost),when(a.last)||"never"])),
-    timings(),work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
+      ({issue:"when asked",main:"when something lands",pull:"on every pull request",failed:"when one is sent back",ready:"when every check passed",merged:"after it is merged"}[a.when]||"every "+a.when)+(a.tool?`, ${a.tool} ${a.model}`:", a script"),a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost),when(a.last)||"never"])),
+    timings(),...repairs(),work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
   section("Trials",D.trials.length+D.finished.length?"A change to the factory, on the same jobs as the factory as it is. It takes over only when the difference can't be luck.":"No change to the factory is being tried.",
     ...D.trials.map(t=>el("div",{},el("h3",{textContent:t.name}),el("p",{textContent:t.hunch}),el("p",{textContent:`Better on ${t.wins} jobs, worse on ${t.losses}. ${{PROVEN:"Proven better.",WORSE:"Proven worse."}[t.proof]||`Not proven yet: the evidence is ${num(t.odds)}, and 20 is needed.`}`}),
       table(["Job",`#${t.better} now`,`#${t.better} in the trial`],t.pairs.map(p=>[`#${p.number} ${p.title}`,num(p.a),p.failed?"failed":num(p.b)])))),

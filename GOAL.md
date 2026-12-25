@@ -49,7 +49,7 @@ only if it proves itself.
    charge.
 2. **Measure everything.** Every change, to the product or to the factory, should show whether it helped. Nothing keeps its own score.
 3. **Expect success.** Work is usually right and usually accepted, so we make that path fast and untangle the exceptions afterwards. Harm
-   that can't be undone is the exception: it is stopped before customers meet it.
+   that can't be undone is the exception: it is stopped before customers meet it. Merging is fast and can be undone. Releasing is deliberate.
 4. **Less is more.** Tell agents only what they can't know. Watch what they do, then correct it.
 5. **Report, don't restrict.** The factory says what work takes in size, time and cost. It doesn't cap them.
 6. **Spend only when there is a reason.** Intelligence is for problems that need it. Everything else is a script, or isn't done. Cost is

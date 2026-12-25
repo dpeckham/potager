@@ -1,6 +1,7 @@
-"""One piece of work: a checkout of its own, an agent that can reach nothing else, the fast check, and landing."""
+"""One piece of work: a checkout of its own, an agent that can reach nothing else, the fast check, and the branch it goes to."""
 import contextlib
 import html
+import itertools
 import json
 import os
 from pathlib import Path
@@ -13,15 +14,16 @@ import sys
 import time
 import urllib.request
 
-from . import phases
+from . import flow, phases
 from .github import ALONE
-from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, Stuck, alive, app, as_app, base, gh, lock, machine, mirror, out, refresh,
+from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, alive, app, as_app, gh, lock, machine, mirror, out, refresh,
                      settings, sha)
 
 # All that an agent and the project's own commands inherit from this machine.
 PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
 KEPT = ("checkouts", "logins", "loop", "mirror.git", "runs")  # the factory's own folders in .factory/local. To a Mac, Logins is the same
 UPLOADED = re.compile(r"https://github\.com/user-attachments/assets/[\w.-]+")
+TESTS = re.compile(r"(^|/)(tests?|specs?|__tests__|testing)/|(^|/)(test_|conftest)|[._-](tests?|specs?)\.[^/]*$", re.I)
 KINDS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "video/mp4": ".mp4", "video/quicktime": ".mov"}
 
 
@@ -47,9 +49,12 @@ def with_pictures(text, folder):
 class Work:
     def __init__(self, name):
         self.started, self.settings, self.machine = time.time(), settings(), machine()
-        self.id = time.strftime("%Y%m%d-%H%M%S-") + f"{name}-{os.getpid()}"
-        self.dir = LOCAL / "runs" / self.id
-        self.dir.mkdir(parents=True)
+        for again in itertools.count(1):  # one process can do more than one thing in a second
+            self.id = time.strftime("%Y%m%d-%H%M%S-") + f"{name}-{os.getpid()}" + (f"-{again}" if again > 1 else "")
+            self.dir = LOCAL / "runs" / self.id
+            with contextlib.suppress(FileExistsError):
+                self.dir.mkdir(parents=True)
+                break
         (self.dir / "pid").write_text(str(os.getpid()))
         self.child, self.claimed, self.user, self.head, self.turns, self.texts, self.answer = None, None, None, "", [], {}, ""
         self.checks, self.landing, self.phases = [], 0, phases.own(self.settings)
@@ -62,19 +67,28 @@ class Work:
     # --- one machine does each job
 
     def claim(self, what):
-        """The first machine to push the branch has the job. Each claim is a commit of its own, so two can't look the same."""
+        """The first machine to push the branch has the job. Each claim is a commit of its own, so two can't look the same.
+
+        It takes over from a run on this machine that died, and from work whose pull request was closed or never came."""
         branch = f"factory/{what}"
         mine = mirror("commit-tree", f"{BASE}^{{tree}}", "-p", BASE, "-m", f"factory claim {MACHINE} {os.getpid()} {self.id}")
-        push = lambda old: mirror("push", "-q", f"--force-with-lease=refs/heads/{branch}:{old}", "origin", f"{mine}:refs/heads/{branch}", check=False)
-        done = push("")
+        done = self.push(branch, "", mine)
         if done.returncode:
             refresh()
-            seen = mirror("log", "-1", "--format=%H %s", f"refs/remotes/origin/{branch}", check=False).stdout.split()
-            if len(seen) < 5 or seen[1:3] != ["factory", "claim"]:
-                raise SystemExit(f"couldn't claim {what}: {done.stderr.strip()}")
-            if seen[3] != MACHINE or alive(seen[4]) or push(seen[0]).returncode:
-                raise SystemExit(f"{what} is being worked on by {seen[3]}. (If that is not so, delete the branch {branch}.)")
+            old = flow.branches().get(str(what), ("",))[0]
+            by = flow.claims([flow.Pull(p) for p in flow.listed("pr", "open", flow.PULL, "--head", branch)]).get(str(what))
+            if by is None:
+                done = self.push(branch, old, mine)
+            if done.returncode:
+                print(f"{what} is being worked on by {by}. (If that is not so, delete the branch {branch}.)" if by else
+                      f"{what} is in a pull request already" if by == "" else f"couldn't claim {what}: {done.stderr.strip()}", file=sys.stderr)
+                raise SystemExit(TAKEN)
         self.claimed = (branch, mine)
+
+    @staticmethod
+    def push(branch, old, new):
+        """Moves a branch on GitHub from what it was seen at. If somebody else moved it meanwhile, it stays as it is."""
+        return mirror("push", "-q", f"--force-with-lease=refs/heads/{branch}:{old}", "origin", f"{new}:refs/heads/{branch}", check=False)
 
     def close(self):
         if self.child and self.child.poll() is None:
@@ -83,7 +97,7 @@ class Work:
             self.child.wait()
         if self.claimed:
             branch, mine = self.claimed
-            mirror("push", "-q", f"--force-with-lease=refs/heads/{branch}:{mine}", "origin", f":refs/heads/{branch}", check=False)
+            self.push(branch, mine, "")
         if self.head:
             mirror("update-ref", "-d", f"refs/factory/{self.id}", check=False)
         (self.dir / "pid").unlink(missing_ok=True)
@@ -250,10 +264,10 @@ class Work:
 
     # --- is it ready?
 
-    def problem(self, only=""):
+    def problem(self, only="", command=None):
         """The fast check, on the work together with the newest base. Returns what is wrong, in words for the agent.
 
-        `only` is a pattern for the files it may change. Without it, everything but the factory."""
+        `only` is a pattern for the files it may change. Without it, everything but the factory. `command` is another check than the project's own."""
         if not self.alone:
             with contextlib.suppress(Stuck):
                 refresh()
@@ -273,7 +287,8 @@ class Work:
         if wrong:
             about = "This is work on the factory, and it can't also change the product" if only else "A change to the product can't also change the factory"
             return f"{about}. Take these out:\n\n" + "\n".join(wrong)
-        for line in mirror("log", "-p", "--format=", f"{self.base}..{self.head}").splitlines():
+        # Of a merge, that is what isn't from either side: what was written to settle it.
+        for line in mirror("log", "-p", "--diff-merges=remerge", "--format=", f"{self.base}..{self.head}").splitlines():
             if line.startswith("+") and SECRET.search(line):
                 return "A commit has what looks like a password or key in it. Take it out of the history of your commits, not only the last one."
         if ours:  # does the changed factory still start?
@@ -282,7 +297,7 @@ class Work:
                 return f"The factory doesn't start with this change:\n\n```\n{log[-3000:]}\n```"
             if len(ours) == len(touched):
                 return ""
-        return self.fast_check()
+        return self.fast_check(command)
 
     def attempt(self, command, name):
         """One go at the fast check. All of them are kept, because one that takes long or fails is worth knowing about."""
@@ -291,8 +306,8 @@ class Work:
         self.checks.append({"seconds": round(time.time() - before, 1), "passed": not code})
         return code, log
 
-    def fast_check(self):
-        command = self.settings["project"].get("check")
+    def fast_check(self, command=None):
+        command = self.settings["project"].get("check") if command is None else command
         if command:
             self.say(f"checking: {command}")
             code, log = self.attempt(command, "check")
@@ -300,18 +315,44 @@ class Work:
                 return f"The fast check, `{command}`, failed with {code}:\n\n```\n{log[-6000:]}\n```"
         return ""
 
-    def land(self, message):
-        """One merge commit, so that `git revert -m 1` takes out exactly this. Its files are exactly the ones that were checked."""
+    # --- where it goes
+
+    def deliver(self, branch, old):
+        """Puts the finished work on its branch on GitHub, and returns its commit. What is there is exactly what was checked.
+
+        The newest commit is made again, so that its time says when the work was delivered."""
         before = time.time()
-        try:
-            commit = mirror("commit-tree", f"{self.head}^{{tree}}", "-p", self.base, "-p", self.head, "-m", message)
-            with lock("mirror"):
-                done = mirror("push", "-q", "origin", f"{commit}:refs/heads/{base()}", check=False)
-                if done.returncode == 0:
-                    mirror("update-ref", BASE, commit)
-                    return commit
-        finally:
-            self.landing += time.time() - before
-        if re.search(r"non-fast-forward|fetch first|cannot lock ref|stale", done.stderr):
-            return ""
-        raise Stuck(f"it is built and checked, but GitHub didn't take it: {done.stderr.strip()[-800:]}")
+        parents = mirror("log", "-1", "--format=%P", self.head).split()
+        fresh = mirror("commit-tree", f"{self.head}^{{tree}}", *(a for p in parents for a in ("-p", p)), "-F", "-", feed=mirror("log", "-1", "--format=%B", self.head) + "\n")
+        done = self.push(branch, old, fresh)
+        self.landing += time.time() - before
+        if done.returncode:
+            if re.search(r"stale info|fetch first|non-fast-forward|cannot lock ref", done.stderr):
+                raise Stuck(f"somebody changed the branch {branch} meanwhile, so this work was left out")
+            raise Stuck(f"it is built and checked, but GitHub didn't take it: {done.stderr.strip()[-800:]}")
+        mirror("update-ref", f"refs/remotes/origin/{branch}", fresh)
+        return fresh
+
+    # --- what a reviewer may change itself
+
+    def beyond(self, pull, allowed):
+        """Why what a reviewer changed is more than a small repair, or nothing. The scripts decide this, so it doesn't depend on the reviewer's judgement.
+
+        A conflict isn't measured in lines, but only the files that have it may be settled."""
+        merged = mirror("merge-tree", "--write-tree", "--name-only", "--no-messages", self.base, pull.sha, check=False).stdout.split("\n")
+        tree, conflicts = merged[0], {f for f in merged[1:] if f}
+        if not re.fullmatch(r"[0-9a-f]{40,64}", tree):
+            return "it couldn't be compared with what was there"
+        lines, touched = 0, {*pull.touched()}
+        check = re.findall(r"[\w./-]+", self.settings["project"].get("check", ""))
+        for row in mirror("diff", "--numstat", "--no-renames", "-z", tree, self.head).split("\0"):
+            if not row:
+                continue
+            added, removed, path = row.split("\t", 2)
+            if TESTS.search(path) or path.startswith((".factory/", ".github/")) or path.removeprefix("./") in [c.removeprefix("./") for c in check]:
+                return f"it changes {path}, which is part of what decides whether the work is good"
+            if path not in touched:
+                return f"it changes {path}, which the pull request leaves alone"
+            if path not in conflicts:
+                lines += int(added) + int(removed) if added != "-" else allowed + 1
+        return f"it changes {lines} lines, and {allowed} is the most" if lines > allowed else ""

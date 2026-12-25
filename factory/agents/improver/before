@@ -8,7 +8,7 @@ from core.basics import NOTHING, dumps
 from core.run import summary
 
 runs = records.runs()
-if not runs or not records.news("improver"):
+if not runs or not records.news(os.environ["FACTORY_AGENT"]):
     print("nothing new since it last looked")
     sys.exit(NOTHING)
 if trials.running():
