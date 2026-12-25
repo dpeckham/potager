@@ -89,7 +89,7 @@ class Tools(test_factory.Case):
     def codex(self):
         self.give("codex", {})
         real = shutil.which("codex")
-        if "/shims/" in real:  # mise's stand-in would find the one below, and that one the stand-in
+        if not real or "/shims/" in real:  # mise's stand-in would find the one below, and that one the stand-in
             real = shutil.which("codex", path=":".join(p for p in self.env["PATH"].split(":") if not p.endswith("/shims")))
             if not real:
                 self.skipTest("codex is only there through mise's shim")

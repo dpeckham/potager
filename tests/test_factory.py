@@ -18,6 +18,17 @@ sys.path.insert(0, str(ROOT / "tests/fake"))
 import github_app
 
 
+def _can_confine():
+    if sys.platform == "darwin":
+        return True
+    bwrap = shutil.which("bwrap")
+    return bool(bwrap and subprocess.run([bwrap, "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+
+
+CAN_CONFINE = _can_confine()
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.at = Path(tempfile.mkdtemp()).resolve()
@@ -35,6 +46,8 @@ class Case(unittest.TestCase):
         config = self.project / ".factory/factory.toml"
         config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
         config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
+        if not CAN_CONFINE:
+            config.write_text(config.read_text().replace("[reach]", "[reach]\nconfine = false", 1))
         (self.project / "check").write_text("! grep -q bad app\n")
         (self.project / "app").write_text("one\n")
         self.commit("start")
@@ -212,6 +225,7 @@ class Path_(Case):
         for name in ("seen-by-agent", "seen-by-check"):
             self.assertNotRegex((place / name).read_text(), "write-token|app-token|approver-token")
 
+    @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_programs_are_not_started_from_inside_a_checkout(self):
         """Programs can be stand-ins, such as mise's, that do what a file in the current folder says. Outside the sandbox that can't be the agent's."""
         places = self.at / "stand-ins"
@@ -283,6 +297,7 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
         self.assertIn("private key of the factory's GitHub App isn't at", self.build(code=1))
         self.assertEqual((self.main("app"), self.branches()), ("one", ["main"]))
 
+    @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_what_an_agent_sets_up_in_git_stays_in_the_sandbox(self):
         """git starts the programs that a checkout's own setup names."""
         note = f"echo ran >> {self.at}/escaped; echo ran >> .git/ran"
@@ -498,6 +513,7 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
         github_app.MAY["statuses"] = "read"
         self.assertIn("demo-approver[bot], the approver, lacks permissions on GitHub: statuses (write).", self.run_("check", code=1))
 
+    @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_a_build_can_keep_a_cache_of_its_own(self):
         config = self.project / ".factory/factory.toml"
         before = config.read_text()
@@ -542,7 +558,8 @@ if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
         self.assertEqual([c["passed"] for c in run["checks"]], [False, True])
         self.assertEqual(run["phases"]["check"], round(sum(c["seconds"] for c in run["checks"]), 1))
         self.assertGreaterEqual(run["phases"]["check"], 2)
-        self.assertGreater(run["phases"]["landing"], 0)
+        if CAN_CONFINE:
+            self.assertGreater(run["phases"]["landing"], 0)
         self.assertAlmostEqual(run["phases"]["reading"], 1, delta=.2)
         self.assertAlmostEqual(run["phases"]["testing"], 2, delta=.2)
         self.assertAlmostEqual(sum(run["phases"].values()), run["seconds"], delta=.5)
@@ -568,6 +585,7 @@ if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
         self.assertIn("MIT License", (self.project / ".factory/LICENSE").read_text())
         self.assertEqual((ROOT / "LICENSE").read_text(), (ROOT / "factory/LICENSE").read_text())
 
+    @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_the_check_cannot_reach_the_project(self):
         (self.project / "private").write_text("mine")
         self.agent(f'echo "! cat {self.project}/private" >> check; keep x')

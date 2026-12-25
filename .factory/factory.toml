@@ -1,0 +1,159 @@
+# The factory for this project. This file and everything beside it is the project's own copy: change what you like.
+# Every setting is here. Logins aren't: they go in local/machine.toml, which git ignores.
+
+[project]
+base       = "main"   # the branch work lands in
+check      = "python3 -m unittest discover tests"  # the fast check, before anything lands
+full_check = ""       # all tests already run in `check`
+try        = ""       # runs the product for a person
+release    = ""       # gives it to customers. $VERSION is the version
+notify     = ""       # how to reach people: a script in tools/, such as slack
+
+[github]              # the factory's own GitHub Apps. All it does there is done by them, as their [bot], and never by a person
+client_id = "Iv23liPMQmj4HQkEdzSm"  # the builder. Its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
+approver  = "Iv23li5EfvA6IRJBPnel"  # another app, which approves and merges, because GitHub lets nobody approve their own work. Its key is in
+                      # local/github-approver.pem, or where `approver_key` says. Without one the builder merges, and nothing is approved
+
+[numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
+"tests"      = "critical"
+"startup"    = "important"
+"core lines" = "nice"
+
+[reach]               # folders outside its checkout that a build may use, such as a compiler's cache. Never one with logins in it
+read  = []
+write = []            # {local} works here too: with "{local}/cache", and [env] telling a tool to use it, a build has a cache that isn't the person's
+
+[phases]              # this project's own commands, by what they are for, so that the dashboard can say where the time went. It knows the usual ones.
+building = []         # such as "scripts/bundle *". Written as in [[deny]] below. There is also `testing`, `editing`, `reading` and `other`
+testing  = []
+
+[env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
+MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"
+
+[tools]               # the version of each agent tool, which mise gets and runs. "latest", or a number to stay on. "" is the one on this machine's PATH
+claude = "latest"
+codex  = "latest"
+pi     = "latest"
+
+# What no agent may do, whichever tool runs it. An agent can have more of these, as [[agents.NAME.deny]], but not fewer.
+#   run  = "git push *"   a command. `*` stands for anything, also nothing
+#   edit = "docs/*"       files, from the top of the checkout. `*` goes into folders too
+#   why  = "..."          what the agent is told, so it does something else instead
+# This steers an agent early. What holds one that wants around it is the sandbox, and the check before its work lands.
+
+[[deny]]
+run = "git push *"
+why = "Don't push. Commit your work, and a script checks it and lands it after you."
+
+# The agents. What each is told is in agents/NAME/prompt.md, after which comes agents/_shared. A script beside it called `before` says whether there is
+# anything to do, `after` acts on the answer and prints what to commit it with, and `run` does the job without an agent.
+#   when    = "issue"   somebody asks for something
+#             "pull"    a pull request is there, or changed. These are the gates to the base branch: every one of them has to say yes
+#             "failed"  one of them said no, or a person said something about the pull request
+#             "ready"   all of them said yes
+#             "merged"  afterwards
+#             "main"    something landed, or a time: 30m, 6h, 1d, 1w
+#   tool    = one of the launchers in tools/: claude, codex or pi
+#   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
+#   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
+#   folder  = "tests": uses the prompt and scripts of another agent, so that there can be a `tests-intel` and a `tests-arm`
+#   alone   = true: nothing else runs on the machine meanwhile
+#   changes = a pattern for the only files it may change
+
+[agents.build]
+about = "Builds what an issue asks for, and opens a pull request"
+when  = "issue"
+tool  = "claude"
+
+[agents.gate]         # for another kind of machine as well, add [agents.gate-intel] with on = "intel". `check` here would be another command than the project's
+about = "Runs the fast check on a pull request. A script, with no agent"
+when  = "pull"
+
+[agents.fix]
+about = "Repairs a pull request that was sent back, or changes it when a person asks"
+when  = "failed"
+tool  = "claude"
+tries = 2             # after so many repairs that weren't enough, it asks a person
+
+[agents.merge]
+about = "Merges what every gate said yes to. A script, with no agent"
+when  = "ready"
+
+[agents.review]
+about        = "Reads what was merged, and files an issue for what is wrong. Another tool than the builder's, so that none judges its own work"
+when         = "merged"
+tool         = "codex"
+recheck      = { tool = "claude" }  # who looks at what this reviewer repaired itself
+before_merge = ["factory/tools/shield", "factory/tools/_policy.*", "factory/core/work.py", "factory/core/github.py"]
+may_fix      = "trivial"  # then it can make a small repair itself. "never" sends everything back. The dashboard shows how that works out
+fix_lines    = 20         # how much is small. It also can't touch tests, the check, or files that the pull request leaves alone
+
+[agents.guard]
+about = "Takes out what broke the base branch, and asks for it to be built again. A script, with no agent"
+when  = "main"
+
+[agents.lookback]
+about = "Asks a person, once, whether letting the reviewer make small repairs is worth it. A script, with no agent"
+when  = "1d"
+
+[agents.docs]
+about = "Keeps the documentation true"
+when  = "1d"
+tool  = "claude"
+
+[[agents.docs.deny]]
+edit = ".factory/*"
+why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+
+[agents.security]
+about = "Finds and repairs security problems"
+when  = "1d"
+tool  = "codex"
+
+[[agents.security.deny]]
+edit = ".factory/*"
+why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+
+[agents.tidy]
+about = "Clears up after fast work"
+when  = "1w"
+tool  = "claude"
+
+[[agents.tidy.deny]]
+edit = ".factory/*"
+why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+
+[agents.measure]
+about = "Runs every probe on what just landed. A script, with no agent"
+when  = "main"
+alone = true          # beside a build, everything seems slow
+
+[agents.performance]
+about = "Wins back what got slower, bigger or hungrier. Runs only when a number got worse"
+when  = "main"
+tool  = "claude"
+
+[[agents.performance.deny]]
+edit = ".factory/*"
+why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+
+[agents.improver]
+about   = "Looks for ways to make the factory better, and proposes a trial"
+when    = "1w"
+tool    = "claude"
+changes = '\.factory/trials/'
+
+[agents.trial]
+about = "Does a finished job again with a trial's setup, to compare. A script that starts the builder"
+when  = "main"
+
+[agents.judge]
+about   = "Decides which trials become the factory"
+when    = "1d"
+tool    = "codex"
+changes = '\.factory/'
+
+[upstream]            # where this copy came from
+source  = "https://github.com/dpeckham/factory"
+version = "0.4.0"
+commit  = "ee452c3ef30ec2a0b07aa88830d65ec3328f5f25"

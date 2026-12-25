@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Pi, with its own login folder and without anything of the person's or the project's: no instructions, skills, extensions or sessions."""
+import json
+from pathlib import Path
+import shutil
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _tool import EFFORT, HOME, MODEL, RUN, finish, launch, may_i, nothing_in_login, program, prompt
+
+nothing_in_login("SYSTEM.md", "APPEND_SYSTEM.md")  # Pi has no flag for these two
+may_i()
+shutil.copy(Path(__file__).resolve().parent / "_policy.ts", RUN / "policy.ts")
+command = [program("pi"), "--print", "--mode", "json", "--no-session", "--no-approve", "--no-context-files", "--no-skills", "--no-prompt-templates",
+           "--no-themes", "--no-extensions", "--extension", str(RUN / "policy.ts"), "--offline"]
+if MODEL:
+    command += ["--model", MODEL]
+if EFFORT:
+    command += ["--thinking", EFFORT]
+
+
+def steps(event):
+    if event.get("type") == "tool_execution_start":
+        yield "start", event["toolCallId"], event["toolName"], event["args"].get("command")
+    elif event.get("type") == "tool_execution_end":
+        yield "end", event["toolCallId"]
+
+
+done = launch(command, prompt(), {"PI_CODING_AGENT_DIR": HOME}, read=steps)
+said = []
+for line in done.stdout.splitlines():
+    try:
+        event = json.loads(line)
+    except ValueError:
+        continue
+    if event.get("type") == "message_end" and event["message"].get("role") == "assistant":
+        said.append(event["message"])
+if not said:
+    finish(done.returncode or 1, "", error=done.stderr or "Pi stopped without an answer")
+total = lambda key: sum(m.get("usage", {}).get(key, 0) for m in said)
+last = said[-1]
+wrong = last.get("errorMessage") or last["stopReason"] if last.get("stopReason") in ("error", "aborted") else ""
+finish(done.returncode or (1 if wrong else 0), "".join(p["text"] for p in last["content"] if p.get("type") == "text"), {
+    "tokens_in": total("input") + total("cacheWrite"), "tokens_cached": total("cacheRead"), "tokens_out": total("output"),
+    "cost_usd": sum(m.get("usage", {}).get("cost", {}).get("total", 0) for m in said)}, wrong or (done.stderr if done.returncode else ""))
