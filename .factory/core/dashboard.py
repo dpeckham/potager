@@ -1,4 +1,6 @@
-"""The page with the numbers. It keeps nothing: every number is worked out from git and the records each time it is opened."""
+"""The page with the numbers. It keeps nothing: every number is worked out from git and the records each time it is opened.
+
+The one thing a person can do on it is press Run now, which leaves a request for the factory that runs here."""
 import contextlib
 import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,15 +10,21 @@ import re
 import time
 import webbrowser
 
-from . import flow, phases, records, trials
-from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, web
+from . import flow, loop, phases, records, trials
+from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, sha, web
 
 PAGE = HERE / "core/dashboard.html"
+
+
+WHEN = {"issue": ("when asked", "On new issue"), "pull": ("every pull request", "On pull request"), "failed": ("when one is sent back", "On sent back"),
+        "ready": ("when every check passed", "On checks passed"), "merged": ("after merge", "After merge"), "main": ("when something lands", "On land")}
 
 
 def gather():
     """`month` in a graph is every value of the last 30 days as it was seen. `day` and `week` are averages."""
     month = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(records.FULL)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    wanted = {p.name for p in loop.asked()}  # before what runs: one that starts in between is in the second
+    state = loop.live()
     every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
@@ -55,11 +63,13 @@ def gather():
     for new, old, verdict in records.compared():
         graphs[("number", new["machine"], "", new["name"])].update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
+    full, head = settings()["project"].get("full_check"), sha(BASE)
+    untested = head[:9] if full and not records.passed(head, full) else ""
     return {"project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
-            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen),
-            "agents": [about(name, setup, every, runs, undone) for name, setup in agents().items()],
+            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested),
+            "live": bool(state), "agents": [{**about(name, setup, runs, undone), **schedule(name, setup, every, state, wanted, now)} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
             "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
@@ -67,8 +77,17 @@ def gather():
                      for r in runs[::-1]]}
 
 
-def advise(worse, changes, seen):
-    """A suggestion with its reason. It never blocks a release."""
+def advise(worse, changes, seen, untested=""):
+    """A suggestion with its reason. It never blocks a release. `untested` is the latest commit, if `full_check` hasn't passed on it."""
+    advice = judged(worse, changes, seen)
+    if untested:
+        if advice["say"] == "Thumbs up":
+            advice["say"] = "Can't tell yet"
+        advice["why"] += f" `full_check` hasn't passed on the latest commit, {untested}, yet."
+    return advice
+
+
+def judged(worse, changes, seen):
     names = lambda rows: ", ".join(c["name"] for c in rows)
     critical, important = ([c for c in worse if c["counts"] == level] for level in ("critical", "important"))
     if not changes:
@@ -158,16 +177,54 @@ def repairs(runs, undone):
             "since": min((r["at"] for r in tried), default="")}
 
 
-def about(name, setup, every, runs, undone):
-    mine, ever = ([r for r in rows if r["agent"] == name and not r.get("trial")] for rows in (runs, every))
+def about(name, setup, runs, undone):
+    mine = [r for r in runs if r["agent"] == name and not r.get("trial")]
     count = lambda what: sum(r["outcome"] == what for r in mine)
     own = {r["commit"] for r in runs if r["outcome"] == "landed" and records.maker(r) == name and r.get("commit")}
     behind = len(records.news(name)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
     timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
     return {"name": name, "about": setup["about"], "when": setup["when"], "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
             "landed": len(own), "nothing": count("nothing"), "stuck": count("stuck"), "undone": len(own & undone),
-            "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "last": ever[-1]["at"] if ever else "", "behind": behind,
+            "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "behind": behind,
             "timed": len(timed), "phases": {kind: round(sum(p.get(kind, 0) for p in timed), 1) for kind in phases.PHASES} if timed else None}
+
+
+def schedule(name, setup, every, state, wanted, now):
+    """When an agent runs, and for one that runs by the clock, when next. `state` is what the factory here says, if one runs."""
+    when, started = setup["when"], (state or {}).get("started", {})
+    words, trigger = WHEN.get(when, (f"every {when}", ""))
+    found = {"schedule": words, "scheduled": loop.scheduled(when), "alone": bool(setup.get("alone")), "on": setup.get("on", ""),
+             "here": flow.runs_on(setup, {*machine().get("is", [])}), "next": {"state": "event", "say": trigger}}
+    last = max([r["at"] for r in every if r["agent"] == name and not r.get("trial")], default="")
+    if name in started and when != "main":  # a run that found nothing to do leaves no record, but it did run
+        last = max(last, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started[name][1])))
+    found["last"] = last
+    if found["scheduled"]:
+        before, due = loop.due_at(name, when, every, started)
+        if name in (state or {}).get("running", []) or now and flow.lock((name,)) in now.claims:
+            found["next"] = {"state": "running"}
+        elif state and name in wanted:
+            found["next"] = {"state": "queued"}
+        elif time.time() >= due:
+            found["next"] = {"state": "due", "overdue": round(time.time() - due) if before else None}
+        else:
+            found["next"] = {"state": "upcoming", "at": datetime.datetime.fromtimestamp(due, datetime.timezone.utc).isoformat(timespec="seconds")}
+    return found
+
+
+def run_now(name):
+    """Queues a scheduled agent. Returns why not, or nothing."""
+    setup = agents().get(name)
+    if not setup or not loop.scheduled(setup["when"]):
+        return 404, "there is no scheduled agent of that name"
+    state = loop.live()
+    if not state:
+        return 409, "the factory isn't running here"
+    if not flow.runs_on(setup, {*machine().get("is", [])}):
+        return 409, f"it runs only on a machine that is {setup['on']}"
+    if name not in state["running"]:
+        loop.ask_to_run(name)
+    return 202, "queued"
 
 
 def page(data=None):
@@ -190,7 +247,7 @@ def serve(*args):
     if args[:1] == ("--file",):
         refresh()
         path = Path(args[1] if len(args) > 1 else "factory-dashboard.html").resolve()
-        path.write_text(page())
+        path.write_text(page({**gather(), "live": False}))  # a file can't ask for anything
         print(path)
         return 0
     mine = machine().get("dashboard", {})  # `host` is the address others reach this machine at. Without it, only this machine can look
@@ -199,9 +256,28 @@ def serve(*args):
     fresh = [0.0]
 
     class Page(BaseHTTPRequestHandler):
+        def known(self):
+            if self.headers.get("Host", "").rsplit(":", 1)[0] in names:  # so that a page somewhere else can't read it through your browser
+                return True
+            self.send_error(403, "add this name to `names` under [dashboard] in .factory/local/machine.toml")
+
+        def do_POST(self):
+            if not self.known():
+                return
+            # Only this page sends this header: a browser asks first before another site may, and the answer to that is no.
+            if self.headers.get("X-Factory") != "run":
+                return self.send_error(403)
+            parts = self.path.strip("/").split("/")
+            code, why = run_now(parts[2]) if len(parts) == 3 and parts[:2] == ["api", "run"] else (404, "nothing is there")
+            if code != 202:
+                return self.send_error(code, why)
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
-            if self.headers.get("Host", "").rsplit(":", 1)[0] not in names:  # so that a page somewhere else can't read it through your browser
-                return self.send_error(403, "add this name to `names` under [dashboard] in .factory/local/machine.toml")
+            if not self.known():
+                return
             if time.time() - fresh[0] > 15:
                 fresh[0] = time.time()
                 with contextlib.suppress(Stuck):  # GitHub is away: what is known here is still worth showing

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures CLI startup, test count, and core size."""
+"""Measures CLI startup, the number of fast and slow tests, how long the fast ones take, and core size."""
 import json
 from pathlib import Path
 import subprocess
@@ -15,8 +15,17 @@ if done.returncode:
     sys.exit(done.returncode)
 print(json.dumps({"name": "startup", "value": ms, "unit": "ms", "better": "lower", "noise": 20, "group": "Speed"}))
 
-suite = unittest.defaultTestLoader.discover("tests")
-print(json.dumps({"name": "tests", "value": suite.countTestCases(), "unit": "tests", "better": "higher", "noise": 0, "group": "Tests"}))
+for speed in ("fast", "slow"):  # the slow ones are only counted: running them takes minutes, and the `tests` agent's runs show how long
+    count = unittest.TestLoader().discover(f"tests/{speed}", top_level_dir="tests").countTestCases()
+    print(json.dumps({"name": f"{speed} tests", "value": count, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests"}))
+
+before = time.monotonic()
+done = subprocess.run([sys.executable, "-m", "unittest", "discover", "tests/fast"], text=True, capture_output=True)
+seconds = round(time.monotonic() - before, 1)
+if done.returncode:
+    sys.stderr.write((done.stderr or "") + (done.stdout or ""))
+    sys.exit(done.returncode)
+print(json.dumps({"name": "fast check", "value": seconds, "unit": "s", "better": "lower", "noise": 2, "group": "Speed"}))
 
 core = Path("factory/core")
 if core.is_dir():
