@@ -205,6 +205,31 @@ run('credential', 'fill', feed='protocol=https\\nhost=github.com\\n\\n')
         self.assertEqual(self.sh("python3", "-c", script).splitlines(),
                          ["https://github.com/me/remote.git", "protocol=https", "host=github.com", "username=x-access-token", "password=app-token"])
 
+    def test_in_a_fork_everything_goes_to_the_fork(self):
+        """gh left to itself can choose the repository it was forked from. So can a person's own setup of gh."""
+        (self.at / "bin").mkdir()
+        gh = self.at / "bin/gh"
+        gh.write_text(f'''#!/bin/sh\necho "$GH_HOST $GH_REPO $*" >> "{self.at}/asked"\necho 'src="data:image/png;base64,eA=="'\n''')
+        gh.chmod(0o755)
+        self.env.update(PATH=f"{gh.parent}:{self.env['PATH']}", GITHUB_SERVER_URL="https://github.com", GH_HOST="elsewhere.example", GH_REPO="them/my.fork")
+        script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, '.factory')
+from core.basics import gh
+from core.work import with_pictures
+gh('issue', 'list')
+with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]))
+"""
+        for address in ("https://github.com/me/my.fork", "git@github.com:me/my.fork", "ssh://git@github.com/me/my.fork"):
+            for end in ("", ".git", "/"):
+                self.sh("git", "remote", "set-url", "origin", address + end)
+                self.sh("python3", "-c", script, self.at / "pictures")
+                listed, pictured = (self.at / "asked").read_text().splitlines()
+                self.assertEqual(listed, "github.com github.com/me/my.fork issue list", address + end)
+                self.assertTrue(pictured.endswith("context=me/my.fork"), pictured)
+                (self.at / "asked").unlink()
+
     def test_without_its_app_the_factory_does_nothing(self):
         self.agent("echo two >> app; keep two")
         key = self.project / ".factory/local/github-app.pem"
@@ -415,6 +440,72 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
         (self.project / "app").write_text("bad\n")
         self.commit("break it")
         self.assertIn("failed with 1", self.sh(self.project / ".factory/factory", "check", code=1))
+
+    def test_a_build_can_keep_a_cache_of_its_own(self):
+        config = self.project / ".factory/factory.toml"
+        before = config.read_text()
+        config.write_text(before.replace("write = []", 'write = ["{local}/cache/tool"]').replace("MISE_TRUSTED", 'CACHE = "{local}/cache/tool"\nMISE_TRUSTED'))
+        (self.project / "check").write_text('echo kept >> "$CACHE/x"; ! ls "$CACHE/../../logins" && ! cat "$CACHE/../../github-app.pem"\n')
+        self.agent('echo two >> app; echo mine >> "$CACHE/x"; keep two')
+        self.commit("a cache")
+        (self.project / ".factory/local/logins").mkdir()
+        self.build()
+        self.assertEqual((self.project / ".factory/local/cache/tool/x").read_text(), "mine\nkept\n")
+        (self.project / ".factory/local/cache/link").symlink_to("../logins")  # as an agent could, where it may write
+        for bad in ("{local}", "{local}/", "{local}/logins/claude", "{local}/Logins", "{local}/cache/../runs", "{local}/../..", "{local}/github-app.pem", "{local}/cache/link"):
+            config.write_text(before.replace("write = []", f'write = ["{bad}"]'))
+            self.assertIn("a folder of its own", self.sh(self.project / ".factory/factory", "check", code=1), bad)
+
+    def test_a_run_says_where_its_time_went(self):
+        """Half a second of reading, then a second of tests with a search beside them. The check fails once. A run from before this is there too."""
+        (self.project / "check").write_text("sleep 1; ! grep -q bad app\n")
+        self.commit("a slow check")
+        old = """
+import sys
+sys.path.insert(0, '.factory')
+from core import basics, records
+basics.refresh()
+at = f'{records.today()}T00:00:00Z'
+records.add({'runs': [{'run': 'old', 'agent': 'build', 'at': at, 'asked': at, 'landed': at, 'seconds': 600, 'outcome': 'landed', 'folder': 'days/x/old',
+                       'number': 1, 'title': 'Old', 'turns': [{'seconds': 500, 'tokens_out': 5}]}]})
+"""
+        self.sh("python3", "-c", old)
+        self.agent("""python3 - <<'P'
+import json, os, time
+now, file = time.time(), open(os.environ["FACTORY_RUN_DIR"] + "/trace.jsonl", "a")
+for key, tool, what, began, ended in ("1", "Read", "", 0, .5), ("2", "Bash", "cargo test | tail", .5, 1.5), ("3", "Grep", "", 1, 1.4):
+    print(json.dumps({"at": now + began, "step": key, "tool": tool, "what": what}), file=file)
+    print(json.dumps({"at": now + ended, "step": key, "seconds": round(ended - began, 1)}), file=file)
+file.write('{"at": 1')
+P
+sleep 2
+if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
+        self.build()
+        run = self.records()[-1]
+        self.assertEqual([c["passed"] for c in run["checks"]], [False, True])
+        self.assertEqual(run["phases"]["check"], round(sum(c["seconds"] for c in run["checks"]), 1))
+        self.assertGreaterEqual(run["phases"]["check"], 2)
+        self.assertGreater(run["phases"]["landing"], 0)
+        self.assertAlmostEqual(run["phases"]["reading"], 1, delta=.2)
+        self.assertAlmostEqual(run["phases"]["testing"], 2, delta=.2)
+        self.assertAlmostEqual(sum(run["phases"].values()), run["seconds"], delta=.5)
+        for turn in run["turns"]:
+            self.assertAlmostEqual(sum(turn["phases"].values()), turn["seconds"], delta=.7)
+        page = "import json, sys; sys.path.insert(0, '.factory'); from core import basics, dashboard; basics.refresh(); print(json.dumps(dashboard.gather()))"
+        data = json.loads(self.sh("python3", "-c", page))
+        builder = next(a for a in data["agents"] if a["name"] == "build")
+        self.assertEqual((builder["runs"], builder["timed"], sum(builder["phases"].values())), (2, 1, sum(run["phases"].values())))
+        self.assertEqual([r["phases"] for r in data["runs"]], [run["phases"], None])
+        for name in ("ai", "programs", "check"):  # one value, and an average of one: the old run isn't in it as nothing
+            graph = next(g for g in data["graphs"] if (g["of"], g["name"]) == ("request", name))
+            self.assertEqual([len(graph[size]) for size in ("month", "day", "week")], [1, 1, 1])
+            self.assertGreater(graph["day"][0]["value"], 0)
+        self.assertRegex(self.sh("env", "PYTHONPATH=.factory", ".factory/agents/improver/before"), r"Time: AI [\d.]+m \(\d+%\), programs .*testing")
+
+    def test_a_setting_for_phases_that_means_nothing_is_found_early(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace("testing  = []", 'tests = ["x"]'))
+        self.assertIn("[phases]", self.run_("agents", "--names", code=1))
 
     def test_every_copy_carries_the_license(self):
         self.assertIn("MIT License", (self.project / ".factory/LICENSE").read_text())

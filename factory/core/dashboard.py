@@ -8,7 +8,7 @@ import re
 import time
 import webbrowser
 
-from . import records, trials
+from . import phases, records, trials
 from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, web
 
 PAGE = HERE / "core/dashboard.html"
@@ -55,8 +55,10 @@ def gather():
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen),
             "agents": [about(name, setup, every, runs, undone) for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
-            "trials": trials.running(), "finished": trials.finished(),
-            "runs": [{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit")} for r in runs[::-1]]}
+            "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
+            "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks")},
+                      "turns": [{k: t.get(k) for k in ("seconds", "phases", "tokens_in", "tokens_cached", "tokens_out", "cost_usd")} for t in r.get("turns", [])]}
+                     for r in runs[::-1]]}
 
 
 def advise(worse, changes, seen):
@@ -80,9 +82,11 @@ def about(name, setup, every, runs, undone):
     mine, ever = ([r for r in rows if r["agent"] == name and not r.get("trial")] for rows in (runs, every))
     count = lambda what: sum(r["outcome"] == what for r in mine)
     behind = len(records.news(name)) if setup["when"] != "issue" and setup.get("tool") else None
+    timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
     return {"name": name, "about": setup["about"], "when": setup["when"], "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
             "landed": count("landed"), "nothing": count("nothing"), "stuck": count("stuck"), "undone": sum(r.get("commit") in undone for r in mine),
-            "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "last": ever[-1]["at"] if ever else "", "behind": behind}
+            "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "last": ever[-1]["at"] if ever else "", "behind": behind,
+            "timed": len(timed), "phases": {kind: round(sum(p.get(kind, 0) for p in timed), 1) for kind in phases.PHASES} if timed else None}
 
 
 def page(data=None):

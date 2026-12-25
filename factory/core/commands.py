@@ -2,7 +2,7 @@
 import re
 import subprocess
 
-from . import dashboard, records, trials
+from . import dashboard, phases, records, trials
 from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, base, mirror, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
@@ -25,7 +25,7 @@ def main(args, usage):
 
 def show_agents(names=""):
     """With --names it only reads the settings, which is how a changed factory is checked."""
-    settings()
+    phases.own(settings())
     runs = [] if names else (refresh(), records.runs())[1]
     told = {p.name for p in (HERE / "agents").iterdir() if p.is_dir() and not p.name.startswith("_")}
     if told ^ set(agents()):

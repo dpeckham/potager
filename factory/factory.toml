@@ -17,7 +17,11 @@ client_id = ""        # its private key is in local/github-app.pem, or where `pr
 
 [reach]               # folders outside its checkout that a build may use, such as a compiler's cache. Never one with logins in it
 read  = []
-write = []
+write = []            # {local} works here too: with "{local}/cache", and [env] telling a tool to use it, a build has a cache that isn't the person's
+
+[phases]              # this project's own commands, by what they are for, so that the dashboard can say where the time went. It knows the usual ones.
+building = []         # such as "scripts/bundle *". Written as in [[deny]] below. There is also `testing`, `editing`, `reading` and `other`
+testing  = []
 
 [env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
 MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"
@@ -103,6 +107,6 @@ tool    = "codex"
 changes = '\.factory/'
 
 [upstream]            # where this copy came from
-source  = "https://github.com/dpeckham/new-factory"
+source  = "https://github.com/dpeckham/factory"
 version = "0.3.0"
 commit  = ""          # the commit it was copied from

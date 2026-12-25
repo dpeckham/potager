@@ -10,11 +10,14 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    copy. Each folder in `skills/` goes to `.agents/skills/`. Where a tool in use here looks elsewhere, link to that copy, as in
    `.claude/skills/submit -> ../../.agents/skills/submit`.
 3. **Fill in `.factory/factory.toml`.**
-   - `base` is the branch work lands in. The project's remote `origin` must be on GitHub.
+   - `base` is the branch work lands in. The project's remote `origin` must be on GitHub. In a fork, that is the fork: the factory never
+     touches the project it was forked from. GitHub turns issues off in a new fork, and the factory takes its work from them, so have the person turn them on
+     under *Settings, General, Features*, or with `gh repo edit OWNER/FORK --enable-issues`.
    - `check` is the fast check: does it build, start and pass the quick tests? Not the whole suite. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
    - `try` runs the product for a person.
    - `full_check` is the whole test suite, `release` gives the product to customers. Leave empty what doesn't exist.
+   - `[phases]` names the project's own build and test scripts, if it has any, so that the dashboard can say where the time went.
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
 4. **Give the factory its own identity.** Everything it does on GitHub, it does as a GitHub App, so it shows up as `NAME[bot]`. It never uses a person's
    login, and does nothing until this is in place. The person does this once; the same app can serve several projects:
@@ -45,7 +48,21 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      so give the agent one, as in `model = "openrouter/some/model"`.
 9. **Run `.factory/factory check`** until it passes. It also shows whether the app can sign in. It does what a build will do, without an agent, so it shows what this machine lacks. Agents and
    checks can reach only their own checkout. If a build needs a folder outside it, such as a compiler's cache, add it under `[reach]`. Start
-   with none and add only what fails, never a folder with logins in it. Commit and push what you changed.
+   with none and add only what fails, never a folder with logins in it. Give a tool a cache of its own, not the person's: an agent that can write in that
+   one can change what the person's own builds run. For Cargo, for example:
+   ```toml
+   [reach]
+   write = ["{local}/cache"]
+
+   [env]
+   CARGO_HOME = "{local}/cache/cargo"
+   ```
+   In a Mac's sandbox some default folders can't be reached, so under `[env]`:
+   - Clang and Swift need `CLANG_MODULE_CACHE_PATH`, such as `"{local}/cache/clang"`, and `SDKROOT`, which is what `xcrun --show-sdk-path` prints. That one
+     differs between machines, so it goes under `[env]` in `.factory/local/machine.toml`.
+   - Cargo needs `XDG_CONFIG_HOME`, such as `"{local}/cache/config"`, because it reads git's settings there.
+
+   Commit and push what you changed.
 10. **Run `.factory/factory run measure`**, so there is something to compare with.
 11. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
     and keeps it going; and that `.factory/factory dashboard` shows the numbers.

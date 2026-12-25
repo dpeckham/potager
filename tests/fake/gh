@@ -3,6 +3,8 @@
 import json, os, sys
 if os.environ.get("GH_TOKEN") != "app-token":
     sys.exit("this isn't the factory's app")
+if not os.environ.get("GH_REPO", "").endswith("/remote"):
+    sys.exit("which repository?")  # in a fork, the real one can choose the wrong one
 path, args = os.environ["FAKE_GH"], sys.argv[1:]
 
 

@@ -12,6 +12,7 @@ import json
 import re
 import tempfile
 
+from . import phases
 from .basics import BASE, HERE, MACHINE, Stuck, dumps, hidden, lock, mirror, sha
 
 BRANCH, REF = "factory-records", "refs/remotes/origin/factory-records"
@@ -108,7 +109,15 @@ def values(rows):
 def measures(r):
     since = lambda key: datetime.datetime.fromisoformat(r[key]).timestamp()
     return {"minutes": r["seconds"] / 60, "cost": r.get("cost_usd"), "waited": (since("landed") - since("asked")) / 60 if r.get("asked") else None,
-            "first": 100 * bool(r.get("first_try"))}
+            "first": 100 * bool(r.get("first_try")), **split(r)}
+
+
+def split(r):
+    """The minutes of a run in the AI, in programs, and in the one program that every request waits for. A run from before this was kept has none."""
+    spent = r.get("phases")
+    if spent is None:
+        return {}
+    return {"ai": spent.get("ai", 0) / 60, "programs": phases.programs(spent) / 60, "check": spent.get("check", 0) / 60}
 
 
 def averaged(before, rows):

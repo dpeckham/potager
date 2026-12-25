@@ -11,6 +11,7 @@ import tempfile
 import threading
 
 CLIENT, TOKEN, WHO = "Iv-test", "app-token", "demo-factory[bot] <42+demo-factory[bot]@users.noreply.github.com>"
+INSTALLED = ("remote", "my.fork")  # the repositories it is on
 FOLDER = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, FOLDER)
 KEY = FOLDER / "key.pem"
@@ -42,9 +43,9 @@ class Handler(BaseHTTPRequestHandler):
             code, answer = 401, {}
         elif self.path == "/app":
             code, answer = 200, {"slug": "demo-factory"}
-        elif self.path.endswith("/remote/installation"):
+        elif self.path.split("/")[-2:] in ([name, "installation"] for name in INSTALLED):
             code, answer = 200, {"id": 5}
-        elif self.path == "/app/installations/5/access_tokens" and body == {"repositories": ["remote"]}:
+        elif self.path == "/app/installations/5/access_tokens" and body in ({"repositories": [name]} for name in INSTALLED):
             until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
             code, answer = 201, {"token": TOKEN, "expires_at": until.strftime("%Y-%m-%dT%H:%M:%SZ")}
         else:

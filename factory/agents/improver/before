@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 import sys
-from core import records, trials
+from core import phases, records, trials
 from core.basics import NOTHING, dumps
 from core.run import summary
 
@@ -26,7 +26,11 @@ To propose a trial, make a folder `.factory/trials/<short-name>` and commit it, 
 
 Change one thing only. Its work is compared with the builder's on the same jobs until the difference can't be luck.
 """)
-print("## The last runs, newest last\n")
+print("""## The last runs, newest last
+
+`AI` is time spent waiting for the model. The rest is ordinary programs: what the agent ran, by what it was for, then the fast `check`, `landing`, and the
+`rest`, which is the checkout, GitHub and scripts. A faster model doesn't help with those, and a faster build doesn't help with the AI.
+""")
 for r in runs[-60:]:
     spent = {}
     for turn in r.get("turns", []):
@@ -34,6 +38,6 @@ for r in runs[-60:]:
             spent[part["what"][:100]] = spent.get(part["what"][:100], 0) + part["seconds"]
     most = ", ".join(f"{s}s on `{w}`" for w, s in sorted(spent.items(), key=lambda x: -x[1])[:4] if s > 20)
     print(f"- {r['at']} {summary(r)}, {r['outcome']}{' in the trial ' + r['trial'] if r.get('trial') else ''}: {r.get('title') or r.get('said', '').split(chr(10))[0][:120]}"
-          + (f". Longest: {most}" if most else ""))
+          + (f". Time: {phases.told(r['phases'])}" if r.get("phases") else "") + (f". Longest: {most}" if most else ""))
 print("\n## Trials so far\n")
 print("\n".join(f"- {t['name']}: {t['hunch']} {t.get('decision', '')}" for t in trials.finished()) or "None.")
