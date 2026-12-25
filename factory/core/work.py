@@ -146,7 +146,10 @@ class Work:
         for source in (self.settings.get("reach", {}), self.machine.get("reach", {})):
             reach["confine"] = source.get("confine", reach["confine"])
             for key in ("read", "write"):
-                reach[key] += source.get(key, [])
+                reach[key] += [p.replace("{local}", str(LOCAL)) for p in source.get(key, [])]
+        for path in reach["write"]:
+            if path.startswith(str(LOCAL)):  # the sandbox leaves out a folder that isn't there
+                os.makedirs(path, exist_ok=True)
         return reach
 
     def call(self, command, env, name):

@@ -14,7 +14,7 @@ notify     = ""       # how to reach people: a script in tools/, such as slack
 
 [reach]               # folders outside its checkout that a build may use, such as a compiler's cache. Never one with logins in it
 read  = []
-write = []
+write = []             # such as "{local}/cache", with the tool told in [env] to keep its cache there. {local} is .factory/local
 
 [env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
 MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"

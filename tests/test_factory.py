@@ -323,6 +323,14 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
             self.sh("git", "remote", "set-url", "origin", address)
             self.assertEqual(self.sh(sys.executable, "-c", "from core.basics import gh; print(gh('issue', 'list'))", cwd=self.project / ".factory"), "me/my.fork")
 
+    def test_a_build_can_keep_a_cache_of_its_own(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace("write = []", 'write = ["{local}/cache"]').replace("[env] ", '[env]\nCACHE = "{local}/cache"\n# '))
+        (self.project / "check").write_text('echo kept > "$CACHE/x"\n')
+        self.commit("a cache")
+        self.run_("check")
+        self.assertEqual((self.project / ".factory/local/cache/x").read_text(), "kept\n")
+
     def test_every_copy_carries_the_license(self):
         self.assertIn("MIT License", (self.project / ".factory/LICENSE").read_text())
         self.assertEqual((ROOT / "LICENSE").read_text(), (ROOT / "factory/LICENSE").read_text())
