@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Runs a command that can reach only the folders it was given. The OS enforces it, for everything the command starts too.
+
+  shield --read PATH --write PATH ... -- COMMAND
+
+The system's own programs stay readable. People's folders, temporary folders, other disks and the sockets of running services
+don't, and nothing outside the --write folders can be changed. The project adds folders with [reach] read and write.
+"""
+import json
+import os
+from pathlib import Path
+import platform
+import pwd
+import re
+import shutil
+import sys
+
+cut = sys.argv.index("--")
+flags, command = sys.argv[1:cut], sys.argv[cut + 1:]
+reach = json.loads(os.environ.pop("FACTORY_REACH", "{}"))
+if not reach.get("confine", True):
+    os.execvp(command[0], command)
+person = pwd.getpwuid(os.getuid()).pw_dir  # not $HOME, which a tool may have been given its own of
+real = lambda p: os.path.realpath(re.sub(r"^~(?=/|$)", lambda _: person, p))
+write = [real(p) for f, p in zip(flags[::2], flags[1::2]) if f == "--write"] + [real(p) for p in reach.get("write", [])]
+read = [real(p) for f, p in zip(flags[::2], flags[1::2]) if f == "--read"] + [real(p) for p in reach.get("read", [])]
+home, mac = real("~"), platform.system() == "Darwin"
+# Programs a person installed for themselves: mise's, and the one being started.
+read.append(real(os.environ.get("MISE_DATA_DIR", "~/.local/share/mise")))
+read += [real(p) for p in os.environ.get("PATH", "").split(":") if p and real(p).startswith(home + "/")]
+program = shutil.which(command[0])
+if program:
+    read.append(os.path.dirname(real(program)))
+personal = [home, "/Users", "/Volumes", "/private/tmp", "/private/var/folders"] if mac else \
+    [home, "/home", "/root", "/tmp", "/var/tmp", "/mnt", "/media", "/srv", "/run"]
+personal += [real(p) for p in reach.get("cover", [])]
+personal = [p for p in dict.fromkeys(real(p) for p in personal) if os.path.isdir(p)]
+read, write = ([p for p in dict.fromkeys(paths) if os.path.exists(p) and p not in ("/", home)] for paths in (read, write))
+# Shortest first, so a folder inside another one keeps its own rule: the factory's logins stay hidden when .factory can be read.
+plan = sorted([*((p, "hide") for p in personal if p not in read + write), *((p, "read") for p in read if p not in write),
+               *((p, "write") for p in write)], key=lambda x: len(x[0]))
+if mac:
+    # UNTESTED on a Mac. Later rules win.
+    q = lambda paths: " ".join(f"(subpath {json.dumps(p)})" for p in paths)
+    temporary = [p for p in write if p.endswith("/tmp")]
+    if temporary:
+        os.environ["TMPDIR"] = temporary[0]
+    rules = '(version 1)(allow default)(deny file-write* (subpath "/"))(allow file-write* (subpath "/dev"))'
+    for path, how in plan:
+        rules += {"hide": "(deny file-read* file-write* {0})", "read": "(allow file-read* {0})(deny file-write* {0})",
+                  "write": "(allow file-read* file-write* {0})"}[how].format(q([path]))
+    # The folders on the way to one it was given can be passed through, not looked into.
+    above = dict.fromkeys(str(a) for p in [*read, *write] for a in Path(p).parents)
+    rules += f"(allow file-read-metadata {' '.join(f'(literal {json.dumps(a)})' for a in above)})" if above else ""
+    line = ["sandbox-exec", "-p", rules, *command]
+else:
+    os.environ["TMPDIR"] = "/tmp"
+    line = ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--dev-bind-try", "/dev/dri", "/dev/dri"]
+    for path, how in plan:
+        line += ["--tmpfs", path] if how == "hide" else ["--ro-bind" if how == "read" else "--bind", path, path]
+        if path == "/run":  # names of other computers, and NixOS's programs
+            for part in ("/run/systemd/resolve", "/run/current-system"):
+                line += ["--ro-bind-try", part, part]
+    line += ["--chdir", os.getcwd(), "--", *command]
+if not shutil.which(line[0]):
+    sys.exit(f"keeping an agent in its own folder needs {line[0]}, which isn't installed. (`confine = false` under [reach] goes without.)")
+os.execvp(line[0], line)

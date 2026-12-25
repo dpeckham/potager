@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Deterministically promotes `factory/` and `skills/` into this repo's `.factory/` and `.agents/skills/`.
+
+Preserves this repo's own `.factory/factory.toml` (updating only `[upstream].commit`),
+`.factory/agents/_shared/every-agent.md`, `.factory/probes/`, `.factory/trials/`, `.factory/sync`, and `.factory/local/`.
+"""
+import argparse
+import filecmp
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+SRC = ROOT / "factory"
+SKILLS_SRC = ROOT / "skills"
+SKILLS_DST = ROOT / ".agents/skills"
+
+sys.path.insert(0, str(HERE))
+from core.basics import with_setting  # noqa: E402
+
+
+def sync_file(src, dst, dry_run, changed):
+    if not dst.exists() or not filecmp.cmp(src, dst, shallow=False) or (src.stat().st_mode & 0o777) != (dst.stat().st_mode & 0o777):
+        changed.append(str(dst.relative_to(ROOT)))
+        if not dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
+def sync_tree(src_dir, dst_dir, dry_run, changed, skip=()):
+    src_files = {p.relative_to(src_dir) for p in src_dir.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
+    for rel in sorted(src_files):
+        if rel.as_posix() in skip:
+            continue
+        sync_file(src_dir / rel, dst_dir / rel, dry_run, changed)
+    if dst_dir.is_dir():
+        for p in sorted(dst_dir.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts:
+                rel = p.relative_to(dst_dir)
+                if rel.as_posix() not in skip and rel not in src_files:
+                    changed.append(f"remove {p.relative_to(ROOT)}")
+                    if not dry_run:
+                        p.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Promote factory/ and skills/ into .factory/ and .agents/skills/.")
+    parser.add_argument("--dry-run", "--check", dest="dry_run", action="store_true", help="Show what would change without writing.")
+    args = parser.parse_args()
+
+    changed = []
+    for name in ("factory", "LICENSE", ".gitignore"):
+        sync_file(SRC / name, HERE / name, args.dry_run, changed)
+    for folder in ("core", "tools"):
+        sync_tree(SRC / folder, HERE / folder, args.dry_run, changed)
+
+    # Sync only agents that exist in .factory/agents (so removed agents stay removed).
+    for agent_dir in sorted((HERE / "agents").iterdir()):
+        src_agent = SRC / "agents" / agent_dir.name
+        if agent_dir.is_dir() and src_agent.is_dir():
+            skip = ("every-agent.md",) if agent_dir.name == "_shared" else ()
+            sync_tree(src_agent, agent_dir, args.dry_run, changed, skip=skip)
+
+    if SKILLS_SRC.is_dir():
+        sync_tree(SKILLS_SRC, SKILLS_DST, args.dry_run, changed)
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, capture_output=True, check=True).stdout.strip()
+    toml_path = HERE / "factory.toml"
+    old_toml = toml_path.read_text()
+    new_toml = with_setting(old_toml, "upstream", "commit", head)
+    if new_toml != old_toml:
+        changed.append(str(toml_path.relative_to(ROOT)))
+        if not args.dry_run:
+            toml_path.write_text(new_toml)
+
+    if not changed:
+        print(".factory is up to date.")
+        return 0
+    prefix = "Would update" if args.dry_run else "Updated"
+    print(f"{prefix} {len(changed)} path(s):")
+    for item in changed:
+        print(f"  {item}")
+    return 1 if args.dry_run else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
