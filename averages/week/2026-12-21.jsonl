@@ -20,3 +20,5 @@
 {"of": "agent", "name": "cost", "agent": "docs", "sum": 0.5814, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "security", "sum": 10.5167, "n": 1}
 {"of": "agent", "name": "cost", "agent": "review", "sum": 0.2025, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "performance", "sum": 4.55, "n": 1}
+{"of": "agent", "name": "cost", "agent": "performance", "sum": 0.1132, "n": 1}
