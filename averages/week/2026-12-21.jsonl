@@ -26,3 +26,4 @@
 {"of": "agent", "name": "cost", "agent": "tidy", "sum": 0.3726, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "improver", "sum": 4.8167, "n": 1}
 {"of": "agent", "name": "cost", "agent": "improver", "sum": 0.1711, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "trial", "sum": 6.2667, "n": 1}
