@@ -1,0 +1,346 @@
+"""Where everything is on its way from "I want this" to `main`, and what it needs next.
+
+It is worked out from GitHub each time and kept nowhere else, so any machine can go on where another one stopped:
+
+  an issue           is asked for while the last word on it is a person's, or when the factory filed it as work
+  factory/<name>     a branch that says who is at work. While its newest commit is a claim, that run has the job. For an issue the finished work
+                     then takes the claim's place, and the pull request comes from there
+  a commit status    `factory/<agent>` on the newest commit of a pull request: what that agent made of exactly this version
+  a comment          says why. One with WAITING in it is a question, and nothing happens until a person answers
+"""
+import dataclasses
+import datetime
+import fnmatch
+import json
+import re
+import time
+
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, base, gh, hidden, machine, mirror, sha, working
+
+WAITING = "<!-- factory: waits for a person -->"
+FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
+BUILT = "<!-- factory: built -->"
+FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
+WORK, URGENT = "factory:work", "factory:urgent"  # labels. The first is on what the factory asks of itself, and people can use the second as well
+FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
+LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
+AWAY = 900  # seconds without a word from a machine before it counts as off
+FIELDS = "number,title,body,url,createdAt,comments,labels"
+PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeCommit"
+
+
+def since(at):
+    """Seconds since a time as GitHub writes it."""
+    return time.time() - datetime.datetime.fromisoformat(at).timestamp() if at else float("inf")
+
+
+def pattern(path, patterns):
+    return any(fnmatch.fnmatchcase(path, p) for p in patterns)
+
+
+class Item:
+    """An issue, with what was said about it."""
+
+    def __init__(self, data):
+        self.data = data
+        self.number, self.title, self.url, self.body = data["number"], data["title"], data["url"], data["body"] or ""
+        self.labels = {label["name"] for label in data.get("labels") or []}
+        said = [(c.get("createdAt") or "", (c.get("author") or {}).get("login", "somebody"), c["body"]) for c in data["comments"]]
+        self.said = sorted(said, key=lambda s: s[0])
+
+    @property
+    def last(self):
+        return self.said[-1][2] if self.said else self.body
+
+    @property
+    def needs(self):
+        """What a machine has to be for this, from labels such as `on:intel`."""
+        return {name[3:] for name in self.labels if name.startswith("on:")}
+
+    @property
+    def wanted(self):
+        """Is it for the factory to do? What the factory said last is waiting for an answer, unless it is work that it filed for itself."""
+        return OURS not in self.last or WORK in self.labels and not self.said
+
+
+class Pull(Item):
+    def __init__(self, data):
+        super().__init__(data)
+        self.sha, self.branch, self.state = data["headRefOid"], data["headRefName"], data.get("state", "OPEN")
+        self.elsewhere, self.draft = data.get("isCrossRepository"), data.get("isDraft") or data["baseRefName"] != base()
+        self.merged = (data.get("mergeCommit") or {}).get("oid", "")
+        # Other programs comment on pull requests too, and only a person's words are a request.
+        for word in (r for r in data.get("reviews") or [] if r["body"] or r["state"] == "CHANGES_REQUESTED"):
+            self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), word["body"] or "See what is written beside the code."))
+        machines = {(c.get("author") or {}).get("login") for c in data["comments"] if c.get("authorAssociation") == "NONE"}
+        self.said = sorted((s for s in self.said if OURS in s[2] or s[1] not in machines), key=lambda s: s[0])
+        self.results, self.others = {}, {}
+        for one in data.get("statusCheckRollup") or []:
+            name = one.get("context") or one.get("name") or ""
+            if name.startswith("factory/"):
+                self.results[name.removeprefix("factory/")] = (one["state"].lower(), one.get("startedAt") or "")
+            else:
+                state = (one.get("state") or one.get("conclusion") or "pending").lower()
+                self.others[name] = "pending" if state in ("pending", "expected", "") else "success" if state in ("success", "neutral", "skipped") else "failure"
+
+    @property
+    def issue(self):
+        """The issue it was built for."""
+        found = re.fullmatch(r"factory/issue-(\d+)", self.branch)
+        return int(found[1]) if found else None
+
+    @property
+    def agent(self):
+        """The agent that made it by itself, on its schedule."""
+        name = self.branch.removeprefix("factory/")
+        return name if name != self.branch and name in agents() else "build" if self.issue else ""
+
+    def result(self, name):
+        """What an agent made of this version, or nothing if it is to look (again)."""
+        state, at = self.results.get(name, ("", ""))
+        return "" if state in ("error", "pending") and since(at) > LATER else state
+
+    def touched(self):
+        """The files it changes. Nothing is known about a version that hasn't been fetched yet."""
+        if not sha(self.sha):
+            return []
+        return [t for t in mirror("diff", "--name-only", "--no-renames", "-z", f"{BASE}...{self.sha}").split("\0") if t]
+
+    def count(self, mark):
+        """How often something happened to it since a person last said something."""
+        times = 0
+        for _, _, text in self.said:
+            times = 0 if OURS not in text else times + (mark in text)
+        return times
+
+
+@dataclasses.dataclass
+class Now:
+    """All that is open, at one moment."""
+    issues: dict
+    pulls: list
+    merged: list
+    claims: dict
+
+
+def listed(kind, state, fields, *more):
+    return json.loads(gh(kind, "list", "--state", state, "--json", fields, *more))
+
+
+def now():
+    """Issues are read first, and what is at work last. So whatever is finished meanwhile is seen as done, or as still going, and not as new."""
+    issues = {i.number: i for i in map(Item, listed("issue", "open", FIELDS, "--limit", "100000"))}
+    pulls = [Pull(p) for p in listed("pr", "open", PULL, "--limit", "1000")]
+    return Now(issues, sorted(pulls, key=lambda p: p.number), merged() if reviewers() else [], claims(pulls))
+
+
+def merged():
+    """What was merged lately and went through the factory. GitHub knows nothing about its older ones to review, and they are left alone."""
+    found = [Pull(p) for p in listed("pr", "merged", PULL, "--search", "sort:updated-desc", "--limit", "100")]
+    return [p for p in found if p.results and not p.draft]
+
+
+def one(number):
+    return Pull(json.loads(gh("pr", "view", str(number), "--json", PULL)))
+
+
+# --- who is at work
+
+def branches():
+    """{name: (commit, seconds old, first line)} of every branch the factory made."""
+    form = "%(refname:lstrip=4)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)"
+    rows = [line.split("\0") for line in mirror("for-each-ref", f"--format={form}", "refs/remotes/origin/factory/").splitlines()]
+    return {name: (commit, time.time() - int(at), subject) for name, commit, at, subject in rows}
+
+
+def claims(pulls):
+    """{name: the machine that has it} for every job that can't be started. A pull request keeps its branch."""
+    open_, found = {p.branch for p in pulls}, {}
+    for name, (_, old, subject) in branches().items():
+        by = subject.split()
+        if by[:2] == ["factory", "claim"] and len(by) >= 4:
+            if by[2] != MACHINE or working(by[3]):
+                found[name] = by[2]
+        elif f"factory/{name}" in open_ or old < 600:  # work is there a moment before its pull request is
+            found[name] = ""
+    return found
+
+
+def for_issue(number):
+    """The name of the claim for an issue. Its branch, `factory/issue-123`, is also where the pull request comes from."""
+    return f"issue-{number}"
+
+
+def lock(what):
+    """The name of the claim for a job. Only one pull request is merged at a time, because the next one has to be checked together with it."""
+    agent = agents().get(what[0], {})
+    if agent.get("when") == "issue":
+        return for_issue(what[1])
+    return what[0] if agent.get("when") == "ready" or len(what) == 1 else "-".join(what)
+
+
+# --- the gates
+
+def reviewers():
+    return {name: setup for name, setup in agents().items() if setup["when"] == "merged"}
+
+
+def gates(pull):
+    """What has to say yes before this can be merged: {name of its result: agent}."""
+    found = {name: name for name, setup in agents().items() if setup["when"] == "pull"}
+    early = {name: setup.get("before_merge", []) for name, setup in reviewers().items()}
+    if any(early.values()):
+        touched = pull.touched()
+        found.update({name + FIRST: name for name, patterns in early.items() if any(pattern(t, patterns) for t in touched)})
+    return found
+
+
+def command(name, project):
+    """The command that a gate runs."""
+    return agents()[name].get("check") or project.get("check", "")
+
+
+@dataclasses.dataclass
+class Stage:
+    group: str  # you, moving or waiting
+    say: str
+    jobs: list = dataclasses.field(default_factory=list)  # the agents that can go on with it
+
+
+def of_kind(when):
+    return [name for name, setup in agents().items() if setup["when"] == when]
+
+
+def stage(pull, issues):
+    """What an open pull request needs next."""
+    issue = issues.get(pull.issue)
+    if pull.draft:
+        return Stage("you", "It is a draft, or meant for another branch. The factory leaves it alone")
+    if pull.issue and not issue:
+        return Stage("you", f"Issue #{pull.issue}, which asked for it, was closed. Close this too, or open that again")
+    if not sha(pull.sha):
+        return Stage("moving", "It just changed")
+    spoke = bool(pull.said and OURS not in pull.last or issue and issue.said and OURS not in issue.last)
+    if pull.said and WAITING in pull.last and not spoke:
+        return Stage("you", question(pull.last))
+    need = gates(pull)
+    results = {name: pull.result(name) for name in [*need, *of_kind("ready")]}
+    bad = [name for name, state in results.items() if state == "failure"]
+    if spoke or bad:
+        why = "Somebody asked for something more" if spoke else f"Sent back by {names(bad)}, and being fixed"
+        return Stage("moving", why, of_kind("failed")) if of_kind("failed") else Stage("you", f"Sent back by {names(bad)}, and no agent fixes what is sent back")
+    todo = [name for name in need if not results[name]]
+    if todo:
+        return Stage("moving", f"Waiting for {names(todo)}", [need[name] for name in todo])
+    troubled = [name for name, state in results.items() if state in ("error", "pending")]
+    if troubled:
+        return Stage("waiting", f"{names(troubled)} couldn't go on, and will be tried again")
+    slow = [name for name, state in pull.others.items() if state == "pending"]
+    if slow:
+        return Stage("waiting", f"Waiting for {', '.join(slow)} on GitHub")
+    return Stage("moving", "Ready to be merged", of_kind("ready")) if of_kind("ready") else Stage("you", "Ready. No agent merges, so that is up to you")
+
+
+def names(results):
+    return ", ".join(r.removesuffix(FIRST) for r in results)
+
+
+def question(text):
+    """The first thing the factory said, without the small print."""
+    plain = [line.strip("*# ") for line in re.sub(r"<!--.*?-->|<details>.*?</details>", "", text, flags=re.S).splitlines()]
+    return next((line for line in plain if line and line != "This is waiting for you."), "")[:300]
+
+
+def jobs(state, am):
+    """Everything about issues and pull requests that this machine can start now, the most pressing first: [(job, what it depends on)].
+
+    What is almost done goes first, because it takes the least and somebody is waiting. A job isn't started twice for the same reason."""
+    setups, found = agents(), []
+    here = lambda name: not setups[name].get("on") or setups[name]["on"] in am
+    order = {"ready": 0, "pull": 1, "merged": 1, "failed": 2}
+    for pull in state.pulls:
+        why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
+        found += [(order[setups[name]["when"]], pull.number, (name, str(pull.number)), why) for name in stage(pull, state.issues).jobs]
+    for issue in state.issues.values():
+        if issue.wanted and issue.needs <= am:
+            found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in of_kind("issue")]
+    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if here(what[0]) and lock(what) not in state.claims]
+
+
+def unreviewed(state, am):
+    """What was merged and not looked at yet: like `jobs`, oldest first."""
+    found = [((name, str(p.number)), (p.sha, tuple(sorted(p.results.items())))) for p in sorted(state.merged, key=lambda p: p.number)
+             for name, setup in reviewers().items() if not p.result(name) and (not setup.get("on") or setup["on"] in am)]
+    return [(what, why) for what, why in found if lock(what) not in state.claims]
+
+
+# --- saying things on GitHub
+
+def mark(commit, name, state, why=""):
+    """Says what an agent made of a version: success, failure, pending, or error for what isn't the work's fault."""
+    gh("api", f"repos/{app().repository}/statuses/{commit}", "-f", f"state={state}", "-f", f"context=factory/{name}",
+       "-f", f"description={hidden(why).splitlines()[0][:140] if why else state}", who="approver")
+
+
+def comment(kind, number, text, *more, check=True):
+    return gh(kind, "comment", str(number), "--body", f"{hidden(text)}\n\n{OURS}", *more, check=check)
+
+
+def number_in(address):
+    return int(address.rstrip("/").rsplit("/", 1)[1])
+
+
+def propose(branch, title, text):
+    return number_in(gh("pr", "create", "--head", branch, "--base", base(), "--title", hidden(title), "--body", f"{hidden(text)}\n\n{OURS}").splitlines()[-1])
+
+
+def ask(title, text, labels=()):
+    """Files an issue. With WORK among the labels the factory does it, and without it a person is being asked."""
+    about = {WORK: "Filed by the factory, for the factory to do", URGENT: "Goes before everything else"}
+    for name in labels:
+        gh("label", "create", name, "--force", "--description", about.get(name, "Used by the factory"), check=False)
+    return gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+
+
+def approve(pull):
+    """Says yes as the approver, once for each version. The builder can't: it is who made it."""
+    if app("approver") is app():
+        return
+    seen = json.loads(gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews?per_page=100", who="approver"))
+    if any(r["commit_id"] == pull.sha and r["state"] == "APPROVED" and OURS in (r["body"] or "") for r in seen):
+        return
+    gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews", "-f", "event=APPROVE", "-f", f"commit_id={pull.sha}",
+       "-f", f"body=Every check passed.\n\n{OURS}", who="approver")
+
+
+def merge(pull, title, text):
+    """One merge commit, so that `git revert -m 1` takes out exactly this. Returns it, or why GitHub didn't want to."""
+    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", "merge_method=merge",
+              "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
+    if done.returncode:
+        return "", (done.stderr or done.stdout).strip()[-600:]
+    return json.loads(done.stdout)["sha"], ""
+
+
+# --- the machines
+
+def report(running, number):
+    """Says that this machine is there, and what it does. It is a ref of its own that is replaced each time, so nothing piles up."""
+    mine, ref = {"id": number, "is": machine().get("is", []), "running": sorted(running)}, f"refs/factory-hosts/{MACHINE}"
+    was = hosts().get(MACHINE)
+    if was and was["id"] != number and was["old"] < AWAY:
+        raise Stuck(f"another machine is called {MACHINE} too, and they would take over each other's work. Give one of them a `name` in .factory/local/machine.toml. "
+                    f"(If it was this one, set up again, this passes in {AWAY // 60} minutes.)")
+    if was and {k: was[k] for k in mine} == mine and was["old"] < AWAY / 3:
+        return
+    commit = mirror("commit-tree", mirror("mktree", feed=""), "-m", json.dumps(mine))
+    mirror("push", "-q", "--force", "origin", f"{commit}:{ref}")
+    mirror("update-ref", ref, commit)
+
+
+def hosts():
+    found = {}
+    for line in mirror("for-each-ref", "--format=%(refname:lstrip=2)%00%(committerdate:unix)%00%(contents:subject)", "refs/factory-hosts/").splitlines():
+        name, at, told = line.split("\0")
+        found[name] = {**json.loads(told), "old": time.time() - int(at)}
+    return found

@@ -3,13 +3,13 @@
 """factory: people say what they want and what ships. Agents do the rest.
 
   factory                 start everything, and keep going: new issues and pull requests, and every agent when it is due
-  factory run NAME [N]    run one agent now. For build, N is the issue or pull request
+  factory run NAME [N]    run one agent now. For build, N is the issue. For gate, fix, merge and review, it is the pull request
   factory dashboard       the numbers as graphs, what is in the next release, and what the agents are doing. `factory` shows it too, while it runs.
                           Its data is at /api, for other dashboards and agents. --file PATH writes the page to a file
   factory release V       release the newest measured version as V. Without V, say what would be in it
   factory agents          every agent, when it runs, and what it last did
   factory trials          what is being tried, and what came of it
-  factory status          what is running, and what the last runs took
+  factory status          what needs you, what is moving, what is waiting and for what, and what the last runs took
   factory check           run the fast check on main as it is, to see that this machine can
   factory try             bring this folder up to date and run the product
   factory updates         is there a newer factory?

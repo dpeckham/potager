@@ -101,7 +101,7 @@ def values(rows):
         if r.get("trial"):
             continue
         for of in ["agent"] + ["request"] * bool(r["outcome"] == "landed" and r.get("asked")):
-            for name, value in measures(r).items():
+            for name, value in measures({**r, **r.get("total", {})} if of == "request" else r).items():  # a request is all the work on it
                 if value is not None and (of == "request" or name in ("minutes", "cost")):
                     yield {"of": of, "name": name, **({"agent": r["agent"]} if of == "agent" else {})}, value
 
@@ -163,6 +163,11 @@ def looked(r):
     return r.get("looked") and not r.get("trial") and r["outcome"] != "stuck"
 
 
+def maker(r):
+    """The agent whose work a run is about. What merges it is another one."""
+    return r.get("by", r["agent"])
+
+
 def last_look(name):
     """The commit an agent last looked at, or nothing."""
     seen = [r["looked"] for r in runs() if r["agent"] == name and looked(r)]
@@ -172,7 +177,7 @@ def last_look(name):
 def news(name):
     """What landed since an agent last looked, leaving out its own work."""
     since = last_look(name)
-    own = {r.get("commit") for r in runs() if r["agent"] == name}
+    own = {r.get("commit") for r in runs() if maker(r) == name}
     landed = mirror("rev-list", "--first-parent", f"{since}..{BASE}" if since else BASE).split()
     return [c for c in landed if c not in own]
 

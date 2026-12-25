@@ -8,7 +8,7 @@ import re
 import time
 import webbrowser
 
-from . import phases, records, trials
+from . import flow, phases, records, trials
 from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, web
 
 PAGE = HERE / "core/dashboard.html"
@@ -20,6 +20,11 @@ def gather():
     every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
+    try:
+        now = flow.now()
+    except Stuck:  # GitHub is away: the numbers are still worth showing
+        now = None
+    reviewed = {p.merged: all(p.result(name) == "success" for name in flow.reviewers()) for p in now.merged} if now else {}
     history = [line.split("\0") for line in mirror("log", "--first-parent", "--reverse", "--format=%H%x00%s", BASE).splitlines()]
     titles = dict(history)
     undone = set(re.findall(r"reverts commit ([0-9a-f]{40})", mirror("log", "--format=%b", BASE)))
@@ -28,7 +33,7 @@ def gather():
     after = order.index(last[1]) + 1 if last and last[1] in order else 0
     seen = {c for commits in measured.values() for c, _ in commits}
     newest = max((order.index(c) for c in seen), default=-1)
-    changes = [{"commit": c, "title": title, "agent": by_commit.get(c, {}).get("agent", ""), "url": by_commit.get(c, {}).get("url", ""),
+    changes = [{"commit": c, "title": title, "agent": records.maker(by_commit[c]) if c in by_commit else "", "reviewed": reviewed.get(c), "url": by_commit.get(c, {}).get("url", ""),
                 "measured": n <= newest, "undone": c in undone} for n, (c, title) in enumerate(history) if n >= after]
     graphs = {}
 
@@ -50,13 +55,14 @@ def gather():
     for new, old, verdict in records.compared():
         graphs[("number", new["machine"], "", new["name"])].update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
-    return {"project": PROJECT.name, "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
+    return {"project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
+            "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen),
             "agents": [about(name, setup, every, runs, undone) for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
-            "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks")},
+            "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
                       "turns": [{k: t.get(k) for k in ("seconds", "phases", "tokens_in", "tokens_cached", "tokens_out", "cost_usd")} for t in r.get("turns", [])]}
                      for r in runs[::-1]]}
 
@@ -75,16 +81,91 @@ def advise(worse, changes, seen):
         return {"say": "Needs more thought", "why": f"Worse than the last release: {names(important)}."}
     if not changes[-1]["measured"]:
         return {"say": "Can't tell yet", "why": "Nothing that counts got worse so far, but the newest changes haven't been measured."}
+    waiting = sum(c["reviewed"] is False for c in changes)
+    if waiting:
+        return {"say": "Can't tell yet", "why": f"Nothing that counts got worse, but {waiting} change{'s haven' if waiting > 1 else ' hasn'}'t been reviewed."}
     return {"say": "Thumbs up", "why": "Nothing that counts got worse since the last release."}
+
+
+def board(now):
+    """What a person wants to know about everything that is on its way, in the order they want to know it."""
+    groups = {"you": [], "moving": [], "waiting": []}
+    machines, need = flow.hosts(), lambda name: agents()[name].get("on")
+
+    def add(group, item, say, by=""):
+        groups[group].append({"number": item.number, "title": item.title, "url": item.url, "say": say, "machine": by})
+
+    for pull in now.pulls:
+        if pull.draft:
+            continue
+        stage = flow.stage(pull, now.issues)
+        at = {name: now.claims.get(flow.lock((name, str(pull.number)))) for name in stage.jobs}
+        busy = ", ".join(sorted({by for by in at.values() if by}))
+        absent = [f"{name} needs {missing}" for name in stage.jobs if not at[name] and (missing := away(need(name), machines))]
+        if absent and not busy:
+            add("waiting", pull, f"{'; '.join(absent)}.")
+        else:
+            add(stage.group, pull, f"{stage.say}{', on ' + busy if busy else ''}.", busy)
+    proposed = {p.issue for p in now.pulls}
+    for item in now.issues.values():
+        by = now.claims.get(flow.for_issue(item.number))
+        if item.number in proposed:
+            continue
+        if by:
+            silent = by in machines and machines[by]["old"] >= flow.AWAY
+            add("waiting" if silent else "moving", item, f"It was being built on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{flow.for_issue(item.number)} to let another machine start again."
+                if silent else f"Being built on {by}.", by)
+        elif not item.wanted:
+            add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
+        else:
+            absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.of_kind("issue") if need(b))})) if a]
+            add("waiting" if absent else "moving", item, f"Building it needs {', and '.join(absent)}." if absent else "Next to be built.")
+    names = {"you": "Needs you", "moving": "Moving", "waiting": "Waiting"}
+    return [{"key": key, "name": names[key], "items": items} for key, items in groups.items()]
+
+
+def ago(seconds):
+    hours = seconds / 3600
+    return f"{hours / 24:.0f} days ago" if hours >= 48 else f"{hours:.0f} hours ago" if hours >= 2 else f"{hours * 60:.0f} minutes ago"
+
+
+def away(kind, machines):
+    """What is missing, when no machine of a kind is there. Nothing, when there is one."""
+    fits = {name: m["old"] for name, m in machines.items() if kind in m["is"]}
+    if not kind or any(old < flow.AWAY for old in fits.values()):
+        return ""
+    if not fits:
+        return f"a machine that is “{kind}”, and there is none"
+    name = min(fits, key=fits.get)
+    return f"{name}, last seen {ago(fits[name])}"
+
+
+def repairs(runs, undone):
+    """How small repairs by the reviewer itself work out, beside the other ways a pull request goes. Whether they are worth having is for a person to see."""
+    ways = {"none": "Good as it was", "tidied": "Repaired by the reviewer", "fixed": "Sent back to be fixed"}
+    rows = {way: {"way": name, "pulls": 0, "reviewed": 0, "problems": 0, "serious": 0, "undone": 0, "seconds": 0, "cost": 0} for way, name in ways.items()}
+    looks = {r["pull"]: r for r in runs if r["outcome"] == "reviewed"}
+    for r in runs:
+        if r["outcome"] != "landed" or "total" not in r:
+            continue
+        done, look = r.get("repaired", []), looks.get(r["pull"], {})
+        row = rows["fixed" if "fixed" in done else "tidied" if "tidied" in done else "none"]
+        for key, value in (("pulls", 1), ("reviewed", bool(look)), ("problems", look.get("found", 0)), ("serious", look.get("serious", 0)),
+                           ("undone", r["commit"] in undone), ("seconds", r["total"]["seconds"]), ("cost", r["total"].get("cost_usd", 0))):
+            row[key] += value
+    tried = [r for r in runs if r.get("tidied")]
+    return {"ways": list(rows.values()), "kept": sum(r["tidied"] == "kept" for r in tried), "refused": sum(r["tidied"] == "refused" for r in tried),
+            "since": min((r["at"] for r in tried), default="")}
 
 
 def about(name, setup, every, runs, undone):
     mine, ever = ([r for r in rows if r["agent"] == name and not r.get("trial")] for rows in (runs, every))
     count = lambda what: sum(r["outcome"] == what for r in mine)
-    behind = len(records.news(name)) if setup["when"] != "issue" and setup.get("tool") else None
+    own = {r["commit"] for r in runs if r["outcome"] == "landed" and records.maker(r) == name and r.get("commit")}
+    behind = len(records.news(name)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
     timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
     return {"name": name, "about": setup["about"], "when": setup["when"], "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
-            "landed": count("landed"), "nothing": count("nothing"), "stuck": count("stuck"), "undone": sum(r.get("commit") in undone for r in mine),
+            "landed": len(own), "nothing": count("nothing"), "stuck": count("stuck"), "undone": len(own & undone),
             "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "last": ever[-1]["at"] if ever else "", "behind": behind,
             "timed": len(timed), "phases": {kind: round(sum(p.get(kind, 0) for p in timed), 1) for kind in phases.PHASES} if timed else None}
 

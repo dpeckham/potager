@@ -13,20 +13,35 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - `base` is the branch work lands in. The project's remote `origin` must be on GitHub. In a fork, that is the fork: the factory never
      touches the project it was forked from. GitHub turns issues off in a new fork, and the factory takes its work from them, so have the person turn them on
      under *Settings, General, Features*, or with `gh repo edit OWNER/FORK --enable-issues`.
-   - `check` is the fast check: does it build, start and pass the quick tests? Not the whole suite. It runs in a checkout of its own, from a clean
+   - `check` is the fast check, which every pull request has to pass: does it build, start and pass the quick tests? Not the whole suite. How much it does is for the
+     person to say: only compiling or linting is fine to start with. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
    - `try` runs the product for a person.
    - `full_check` is the whole test suite, `release` gives the product to customers. Leave empty what doesn't exist.
    - `[phases]` names the project's own build and test scripts, if it has any, so that the dashboard can say where the time went.
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
 4. **Give the factory its own identity.** Everything it does on GitHub, it does as a GitHub App, so it shows up as `NAME[bot]`. It never uses a person's
-   login, and does nothing until this is in place. The person does this once; the same app can serve several projects:
-   - On GitHub, under *Settings, Developer settings, GitHub Apps*, they make a new app. No webhook. Repository permissions, read and write: *Contents*,
-     *Issues*, *Pull requests*, and *Workflows* if agents may change what is in `.github/workflows`.
-   - They install it on this repository only, with *Install App*. If the base branch is protected, the app has to be allowed to push to it.
-   - They generate a private key, and move the file to `.factory/local/github-app.pem` with `chmod 600`. It never goes in the chat or in git. To keep
-     it elsewhere, `.factory/local/machine.toml` can say so: `[github]` and `private_key = "~/keys/factory.pem"`.
-   - Put the app's client ID, which isn't a secret, in `factory.toml` as `client_id` under `[github]`.
+   login, and does nothing until this is in place. There are two, because GitHub lets nobody approve their own work: a **builder**, which opens pull requests, and
+   an **approver**, which says what the gates found, approves and merges. The person does this once; the same apps can serve several projects:
+   - On GitHub, under *Settings, Developer settings, GitHub Apps*, they make the two apps, or use ones they have. No webhook. Repository permissions:
+
+     | | Builder | Approver |
+     |---|---|---|
+     | *Contents*, *Issues*, *Pull requests* | read and write | read and write |
+     | *Commit statuses* | read | read and write |
+     | *Checks* | read | read |
+     | *Workflows*, only if agents may change what is in `.github/workflows` | read and write | read and write |
+
+     When an app that is installed already gets more permissions, its owner has to accept that on the installation's page. Until then it doesn't have them.
+   - They install both on this repository only, with *Install App*.
+   - They generate a private key for each, and move the files to `.factory/local/github-app.pem` and `.factory/local/github-approver.pem` with `chmod 600`. They
+     never go in the chat or in git. To keep them elsewhere, `.factory/local/machine.toml` can say so: `[github]`, `private_key = "~/keys/builder.pem"` and
+     `approver_key = "~/keys/approver.pem"`.
+   - Put the apps' client IDs, which aren't secrets, in `factory.toml` as `client_id` and `approver` under `[github]`.
+   - It works with only the builder, which then needs *Commit statuses* read and write. Nothing is approved then, so GitHub can't hold the factory to its gates.
+   - **Protect the base branch,** if their plan has that for private repositories, and only when the factory has merged something: require a pull request with one
+     approval, the status check `factory/gate` and any other gate, and branches that are up to date. Leave merge commits allowed. Don't protect `factory/*` and
+     `factory-records`, where it works. Ask first: people can't push to that branch directly any more either.
 5. **Look through `.factory/agents`.** Each folder is an agent, with its settings under `[agents.NAME]` in `factory.toml`. Delete the ones that make
    no sense here, in both places, and set `tool` to what they have. **Write probes** for the few numbers that matter most to this product: how fast it starts or does its main job, how big it is. A probe is any
    program in `.factory/probes` that prints numbers; `.factory/agents/measure/run` says how.
@@ -46,7 +61,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Pi: they run `mkdir -p .factory/local/logins/pi && PI_CODING_AGENT_DIR="$PWD/.factory/local/logins/pi" mise exec pi -- pi`, then `/login`. Or they put the
      provider's key in `.factory/local/machine.toml`, as for Claude: `[pi]` and `env = { OPENROUTER_API_KEY = "..." }`. Pi works with many providers,
      so give the agent one, as in `model = "openrouter/some/model"`.
-9. **Run `.factory/factory check`** until it passes. It also shows whether the app can sign in. It does what a build will do, without an agent, so it shows what this machine lacks. Agents and
+9. **Run `.factory/factory check`** until it passes. It also shows whether the apps can sign in and have the permissions they need. It does what a build will do, without an agent, so it shows what this machine lacks. Agents and
    checks can reach only their own checkout. If a build needs a folder outside it, such as a compiler's cache, add it under `[reach]`. Start
    with none and add only what fails, never a folder with logins in it. Give a tool a cache of its own, not the person's: an agent that can write in that
    one can change what the person's own builds run. For Cargo, for example:
@@ -65,12 +80,36 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    Commit and push what you changed.
 10. **Run `.factory/factory run measure`**, so there is something to compare with.
 11. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
-    and keeps it going; and that `.factory/factory dashboard` shows the numbers.
+    and keeps it going; and that `.factory/factory dashboard` shows what needs them, where everything is, and the numbers. Ask whether anything should be
+    reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review]`.
 
-It needs `git`, `gh`, `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
+It needs `git` 2.38 or newer, `gh`, `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
 
 If a sandboxed command fails on a Mac and you can't find the folder it needs, `confine = false` under `[reach]` in `.factory/local/machine.toml` turns the
 sandbox off for that machine. Agents can then reach everything the person can, so say so and let them decide.
+
+## More than one machine
+
+Each needs steps 8 and 9, its own clone, and both keys. Then start `.factory/factory` on it. They share the work without knowing about each other, and no two
+do the same thing. What is only true of one machine is in its `.factory/local/machine.toml`:
+
+```toml
+name    = "mini"            # no two may have the same. Without it, the machine's own name
+is      = ["mac", "arm"]    # what it is, for agents with `on` and issues with a label such as `on:arm`. The words are yours to choose
+at_once = 2                 # how many builds and reviews at a time. 0 is for a machine that only checks and merges
+```
+
+**To check on both Intel and ARM before anything is merged,** give one gate to each kind. In `factory.toml`, put `on = "arm"` under `[agents.gate]`, and add:
+
+```toml
+[agents.gate-intel]
+about = "Runs the fast check on Intel"
+when  = "pull"
+on    = "intel"             # `check` here would be another command than the project's
+```
+
+While there is no such machine, pull requests wait for it, and the dashboard says so. Leave out `on` for whatever may run anywhere. If the base branch is
+protected, add `factory/gate-intel` to the checks it requires.
 
 ## Updating
 
@@ -79,7 +118,9 @@ sandbox off for that machine. Agents can then reach everything the person can, s
 1. Clone this repository again. You need three versions: the one they started from (the tag or commit in `[upstream]`), the project's `.factory` and
    skills, and the new one.
 2. Bring in what is new and keep what the project changed. If the new version now does the same thing itself, drop the project's.
-3. Set `version` and `commit`, run `.factory/factory check`, show the person what gets better, and commit when they agree.
+3. Older versions pushed straight to the base branch, with one app. From 0.4 everything goes through a pull request, so do step 4 again for the second app
+   and the new permissions, and take the builder off the list of who may push to the base branch.
+4. Set `version` and `commit`, run `.factory/factory check`, show the person what gets better, and commit when they agree.
 
 ## Giving back
 

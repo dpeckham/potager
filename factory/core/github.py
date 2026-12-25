@@ -25,7 +25,7 @@ class Refused(Exception):
 class App:
     def __init__(self, client_id, key, repository):
         self.client_id, self.key, self.repository = client_id, Path(key).expanduser(), repository
-        self.token, self.until, self.name, self.email = "", 0, "", ""
+        self.token, self.until, self.name, self.email, self.may = "", 0, "", "", {}
 
     def ask(self, path, bearer, body=None):
         request = urllib.request.Request(f"{API}{path}", data=None if body is None else json.dumps(body).encode(), headers={
@@ -63,10 +63,16 @@ class App:
         place = self.ask(f"/repos/{self.repository}/installation", proof)["id"]
         given = self.ask(f"/app/installations/{place}/access_tokens", proof, {"repositories": [self.repository.split("/")[1]]})
         self.token, self.until = given["token"], datetime.datetime.fromisoformat(given["expires_at"]).timestamp()
+        self.may = given.get("permissions", {})
         if not self.name:
             name = f"{self.ask('/app', proof)['slug']}[bot]"
             number = self.ask(f"/users/{urllib.parse.quote(name)}", self.token)["id"]
             self.name, self.email = name, f"{number}+{name}@users.noreply.github.com"  # how GitHub knows whose commit it is
+
+    def lacks(self, needs):
+        """Which of these permissions it wasn't given: {name: "read" or "write"}."""
+        self.sign_in()
+        return [f"{name.replace('_', ' ')} ({how})" for name, how in needs.items() if self.may.get(name) not in (how, "write")]
 
     def author(self):
         self.sign_in()

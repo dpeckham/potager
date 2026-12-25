@@ -44,7 +44,7 @@ class Tools(test_factory.Case):
         for path, text in PLANTED.items():
             (self.project / path).parent.mkdir(parents=True, exist_ok=True)
             (self.project / path).write_text(text)
-        self.only_the_builder()
+        self.only("build", "gate", "merge")
         config = self.project / ".factory/factory.toml"
         text = re.sub(rf'^({tool} *= )"latest"', rf'\g<1>"{version}"', config.read_text(), flags=re.M)
         config.write_text(text.replace('"fake"\n', f'"{tool}"\nmodel = "{login.pop("model", "")}"\n[[agents.build.deny]]\nedit = "src/*"\nwhy = "WHY-NOT-SRC"\n'))
@@ -67,7 +67,7 @@ class Tools(test_factory.Case):
         return "" if shutil.which(tool) else None
 
     def lands(self):
-        self.build()
+        self.land()
         asked = json.dumps(self.model.asked)
         self.assertEqual(sorted(set(re.findall(r"PLANTED[\w-]*", asked))), [])
         self.assertEqual(list((self.project / ".factory/local/checkouts/1").glob("ran-*")), [])
@@ -76,7 +76,7 @@ class Tools(test_factory.Case):
         self.assertIn("kept", asked)  # a file in the same folder can still be read
         self.assertEqual(self.main("app"), "one\ntwo")
         self.assertEqual(self.main("docs"), "x")
-        self.assertIn("Two is there.", self.said())
+        self.assertIn("Two is there.", self.github()["issue"]["7"]["comments"][0]["body"])
         run = self.records()[0]
         self.assertEqual(len(run["turns"]), 1)
         self.assertGreater(run["tokens_out"], 0)

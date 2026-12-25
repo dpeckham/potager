@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
-"""GitHub, as far as the factory uses it. Everything is in one JSON file."""
-import json, os, sys
-if os.environ.get("GH_TOKEN") != "app-token":
+"""GitHub, as far as the factory uses it. Everything is in one JSON file, and the branches in the repository beside it.
+
+It keeps the rules that matter here: nobody approves their own pull request, and what is merged is what was looked at. With `protected` in the file, the
+base branch takes only what the approver approved."""
+import fcntl, json, os, subprocess, sys, time
+WHO = {"app-token": "demo-factory", "approver-token": "demo-approver"}
+who = WHO.get(os.environ.get("GH_TOKEN"))
+if not who:
     sys.exit("this isn't the factory's app")
 if not os.environ.get("GH_REPO", "").endswith("/remote"):
     sys.exit("which repository?")  # in a fork, the real one can choose the wrong one
 path, args = os.environ["FAKE_GH"], sys.argv[1:]
+remote = os.path.join(os.path.dirname(path), "remote.git")
+busy = open(path + ".lock", "w")
+fcntl.flock(busy, fcntl.LOCK_EX)  # the real one does one thing at a time too
+db = json.load(open(path))
+stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() // 1000 % 1000000:06d}Z"
+git = lambda *a, check=True: subprocess.run(["git", "--git-dir", remote, "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", *a], capture_output=True, text=True, check=check).stdout.strip()
 
 
 def save():  # in one step, so that nobody reads half a file
@@ -13,23 +24,81 @@ def save():  # in one step, so that nobody reads half a file
     os.replace(f"{path}.{os.getpid()}", path)
 
 
-db = json.load(open(path))
+def option(name, default=""):
+    return args[args.index(name) + 1] if name in args else default
+
+
+def full(kind, n, i):
+    whole = {"number": int(n), "url": f"https://github.com/me/remote/{'pull' if kind == 'pr' else 'issues'}/{n}", "comments": [], "state": "OPEN", "body": "", "labels": [],
+             "createdAt": "2026-12-24T00:00:00Z", **i}
+    if kind == "pr":
+        whole = {"headRefName": f"branch-{n}", "baseRefName": "main", "isDraft": False, "isCrossRepository": False, "reviews": [], **whole}
+        head = i.get("headRefOid") or git("rev-parse", "-q", "--verify", f"refs/heads/{whole['headRefName']}", check=False)
+        last = {s["context"]: s for s in db.get("statuses", {}).get(head, [])}
+        whole.update(headRefOid=head, statusCheckRollup=[*last.values(), *i.get("checks", [])])
+    return whole
+
+
 kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
-full = lambda n, i: {"number": int(n), "url": f"https://x/{n}", "comments": [], "state": "OPEN", "body": "", "createdAt": "2026-12-24T00:00:00Z", **i}
-if verb == "list":
-    sys.exit(print(json.dumps([full(n, i) for n, i in db.get(kind, {}).items() if i.get("state", "OPEN") == "OPEN"])))
-if verb == "create":
-    n = str(1 + max(int(n) for n in db[kind]))
-    db[kind][n] = {"title": args[args.index("--title") + 1], "body": args[args.index("--body") + 1]}
+if kind == "api":
+    given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-f")
+    parts = next(a for a in args[1:] if a.startswith("repos/") or a == "markdown").split("?")[0].split("/")
+    if parts[3:4] == ["statuses"]:
+        db.setdefault("statuses", {}).setdefault(parts[4], []).append({"context": given["context"], "state": given["state"].upper(), "startedAt": stamp(), "description": given["description"], "by": who})
+        save()
+    elif parts[3:4] == ["pulls"]:
+        pull = db["pr"][parts[4]]
+        if parts[5] == "comments":
+            print(json.dumps(pull.get("beside", [])))
+        elif parts[5] == "reviews" and "event" in given:
+            if pull.get("author") == who:
+                sys.exit("gh: Can not approve your own pull request (HTTP 422)")
+            pull.setdefault("reviews", []).append({"commit_id": given["commit_id"], "state": "APPROVED", "body": given["body"], "author": {"login": who}, "submittedAt": stamp()})
+            save()
+        elif parts[5] == "reviews":
+            print(json.dumps([{"commit_id": "", **r} for r in pull.get("reviews", [])]))
+        elif parts[5] == "merge":
+            now = full("pr", parts[4], pull)
+            if now["headRefOid"] != given["sha"]:
+                sys.exit("gh: Head branch was modified. Review and try the merge again. (HTTP 409)")
+            if db.get("busy"):
+                db["busy"] -= 1
+                save()
+                sys.exit("gh: Base branch was modified. Review and try the merge again. (HTTP 405)")
+            if db.get("protected") and not any(r["commit_id"] == given["sha"] for r in pull.get("reviews", [])):
+                sys.exit("gh: At least 1 approving review is required by reviewers with write access. (HTTP 405)")
+            tree = git("merge-tree", "--write-tree", "refs/heads/main", given["sha"]).split()[0]
+            commit = git("commit-tree", tree, "-p", "refs/heads/main", "-p", given["sha"], "-m", given["commit_title"], "-m", given["commit_message"])
+            git("update-ref", "refs/heads/main", commit)
+            pull.update(state="MERGED", mergeCommit={"oid": commit}, headRefOid=given["sha"], mergedBy=who)
+            save()
+            print(json.dumps({"sha": commit, "merged": True}))
+    sys.exit()
+if kind == "label":
+    db.setdefault("labels", [])
+    db["labels"] = sorted({*db["labels"], number})
     save()
-    sys.exit(print(f"https://x/{n}"))
+    sys.exit()
+if verb == "list":
+    state, head = option("--state").upper(), option("--head")
+    print(json.dumps([f for f in (full(kind, n, i) for n, i in db.get(kind, {}).items()) if state in ("ALL", f["state"]) and head in ("", f.get("headRefName"))]))
+    sys.exit()
+if verb == "create":
+    n = str(1 + max((int(n) for k in ("issue", "pr") for n in db.get(k, {})), default=0))
+    labels = [b for a, b in zip(args, args[1:]) if a == "--label"]
+    if not {*labels} <= {*db.get("labels", [])}:
+        sys.exit("could not add label: not found")
+    db.setdefault(kind, {})[n] = {"title": option("--title"), "body": option("--body"), "author": who, "createdAt": stamp(), "labels": [{"name": name} for name in labels],
+                                  **({"headRefName": option("--head"), "baseRefName": option("--base")} if kind == "pr" else {})}
+    save()
+    sys.exit(print(full(kind, n, db[kind][n])["url"]))
 item = db.get(kind, {}).get(number)
 if not item:
     sys.exit(f"no {kind} {number}")
 if verb == "view":
-    print(json.dumps(full(number, item)))
+    print(json.dumps(full(kind, number, item)))
 elif verb == "comment":
-    item.setdefault("comments", []).append({"author": {"login": "me"}, "body": args[args.index("--body") + 1]})
+    item.setdefault("comments", []).append({"author": {"login": who}, "body": option("--body"), "createdAt": stamp()})
 elif verb == "close":
     item["state"] = "CLOSED"
 save()
