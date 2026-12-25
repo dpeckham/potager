@@ -420,6 +420,49 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
                   "l.running = {}; import core.loop; core.flow.jobs = lambda *_: []; l.look(); print(started); l.look(); print(started)")
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["[('build', '7')]"] * 2 + ["[('build', '7'), ('measure',)]"] * 2)
 
+    def test_run_now_queues_a_scheduled_agent_for_the_next_free_slot(self):
+        script = """
+import json, os, sys; sys.path.insert(0, '.factory')
+from core import basics, dashboard, loop
+basics.refresh()
+l = loop.Loop(); started = []
+def start(*what): started.append(what); l.running[what] = None
+l.start = start
+agent = lambda name: next(a for a in dashboard.gather()['agents'] if a['name'] == name)
+print(dashboard.run_now('docs')[0], agent('docs')['next']['state'], dashboard.gather()['live'])  # no factory runs here
+loop.working = lambda pid: True
+l.save()
+print(dashboard.run_now('build')[0], dashboard.run_now('nobody')[0])
+print(agent('docs')['next']['state'], agent('docs')['last'] == '', agent('build')['next']['say'], agent('measure')['schedule'])
+l.started['docs'] = ('', __import__('time').time()); l.save()  # it just ran, so it isn't due
+print(agent('docs')['next']['state'], dashboard.run_now('docs')[0], agent('docs')['next']['state'])
+l.running = {('build', '1'): None, ('build', '2'): None}; l.look(); print(started, agent('docs')['next']['state'])  # no room
+l.running = {}; l.look(); print(started[0], agent('docs')['next']['state'], loop.asked())
+"""
+        self.only("build", "docs", "measure")
+        self.commit("fewer agents")
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(), [
+            "409 due False", "404 404", "due True On new issue when something lands", "upcoming 202 queued", "[] queued", "('docs',) running []"])
+
+    def test_what_every_machine_does_for_itself_runs_now_without_waiting_for_room(self):
+        script = """
+import sys; sys.path.insert(0, '.factory')
+from core import basics, dashboard, loop, records
+basics.refresh()
+l = loop.Loop(); started = []
+def start(*what): started.append(what); l.running[what] = None
+l.start = start
+loop.working = lambda pid: True
+there = [{'agent': 'disk', 'machine': 'another', 'at': '2999-01-01T00:00:00+00:00'}]  # it just ran on another machine, which says nothing about this one
+print(loop.due_at('disk', basics.agents()['disk'], there, {})[0])
+l.started['disk'] = ('', __import__('time').time()); l.save()
+l.running = {('build', '1'): None, ('build', '2'): None}
+print(dashboard.run_now('disk')[0]); l.look(); print(started, loop.asked())
+"""
+        self.only("build", "disk")
+        self.commit("fewer agents")
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["0", "202", "[('disk',)] []"])
+
     def test_the_dashboard_is_a_page_and_an_api(self):
         self.agent("echo two >> app; keep two")
         self.land()
@@ -443,6 +486,11 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
         for path, host, code in (("/api/nothing", "localhost", 404), ("/api", "elsewhere.example", 403)):
             with self.assertRaises(urllib.error.HTTPError) as wrong:
                 get(path, host)
+            self.assertEqual(wrong.exception.code, code)
+            wrong.exception.close()
+        for headers, code in (({}, 403), ({"X-Factory": "run"}, 409), ({"X-Factory": "run", "Host": "elsewhere.example"}, 403)):  # no factory runs here
+            with self.assertRaises(urllib.error.HTTPError) as wrong:
+                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/docs", method="POST", headers={"Host": f"localhost:{port}", **headers}))
             self.assertEqual(wrong.exception.code, code)
             wrong.exception.close()
 

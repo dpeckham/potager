@@ -337,7 +337,7 @@ check = "mise exec -- make test"   # without this, the project's own
 |---|---|
 | `factory` | Start everything, and keep going |
 | `factory run NAME` | Run one agent now |
-| `factory dashboard` | A web page with what needs a person and where everything else is, the numbers as graphs, what is in the next release, and what each agent is doing. Its data is at `/api`, for other dashboards and agents |
+| `factory dashboard` | A web page with what needs a person and where everything else is, the numbers as graphs, what is in the next release, and what each agent is doing and when it runs next. A scheduled agent can be run now from it: it is queued, and starts when there is room. Its data is at `/api`, for other dashboards and agents |
 | `factory release` | What would be released. With a version, release it |
 | `factory try` | Run the product |
 | `factory clean` | Clear what nobody uses any more from this machine. With `--dry-run`, only say what |

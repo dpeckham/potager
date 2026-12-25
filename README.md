@@ -7,9 +7,9 @@ People decide what they want and what ships. Agents do the rest.
 
 **To run it:** `.factory/factory` starts everything and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest.
 
-**The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. Everything on it is also JSON, for other dashboards and agents: `/api` is all
+**The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. It lists every agent and when it runs next, and **Run now** starts a scheduled one as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all
 of it, and `/api/board`, `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. To reach it from
-other machines, say so in `.factory/local/machine.toml`. There is no password, so use an address on a private network, never a public one:
+other machines, say so in `.factory/local/machine.toml`. There is no password, and whoever can open the page can press **Run now**, so use an address on a private network, never a public one:
 
 ```toml
 [dashboard]
