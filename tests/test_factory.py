@@ -137,9 +137,12 @@ class Case(unittest.TestCase):
     def idea(self, text="one\nidea\n", file="app", title="An idea", **more):
         """A pull request that a person made while exploring."""
         self.sh("git", "checkout", "-qB", "idea", "origin/main")
-        (self.project / file).parent.mkdir(exist_ok=True)
-        (self.project / file).write_text(text)
-        self.sh("git", "add", file)
+        if text is None:  # it takes the file away
+            self.sh("git", "rm", "-q", file)
+        else:
+            (self.project / file).parent.mkdir(exist_ok=True)
+            (self.project / file).write_text(text)
+            self.sh("git", "add", file)
         self.sh("git", "commit", "-qm", "idea")
         self.sh("git", "push", "-qf", "origin", "HEAD:idea")
         self.sh("git", "checkout", "-q", "main")
