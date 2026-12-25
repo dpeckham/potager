@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.request
 
+from . import phases
 from .github import ALONE
 from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, Stuck, alive, app, as_app, base, gh, lock, machine, mirror, out, refresh,
                      settings, sha)
@@ -51,6 +52,7 @@ class Work:
         self.dir.mkdir(parents=True)
         (self.dir / "pid").write_text(str(os.getpid()))
         self.child, self.claimed, self.user, self.head, self.turns, self.texts, self.answer = None, None, None, "", [], {}, ""
+        self.checks, self.landing, self.phases = [], 0, phases.own(self.settings)
         as_app()  # signs in, or says what is missing
         self.author = app().author()
 
@@ -237,7 +239,9 @@ class Work:
             "FACTORY_MODEL": setup.get("model", ""), "FACTORY_EFFORT": setup.get("effort", ""), "FACTORY_SHIELD": str(HERE / "tools/shield")},
             f"turn-{turn}/agent", folder)
         read = lambda file: json.loads((folder / file).read_text()) if (folder / file).is_file() else {}
-        self.turns.append({"seconds": round(time.time() - before), **read("usage.json"), "spent": read("spent.json")})
+        ended = time.time()
+        self.turns.append({"seconds": round(ended - before), **read("usage.json"), "spent": read("spent.json"),
+                           "phases": phases.of_turn(folder / "trace.jsonl", before, ended, self.phases)})
         answer = folder / "result.md"
         self.answer = answer.read_text().strip() if answer.is_file() else ""
         self.texts.update({f"prompt-{turn}.md": text, f"answer-{turn}.md": self.answer})
@@ -273,30 +277,41 @@ class Work:
             if line.startswith("+") and SECRET.search(line):
                 return "A commit has what looks like a password or key in it. Take it out of the history of your commits, not only the last one."
         if ours:  # does the changed factory still start?
-            code, log = self.shielded([self.place / ".factory/factory", "agents", "--names"], "factory")
+            code, log = self.attempt([self.place / ".factory/factory", "agents", "--names"], "factory")
             if code:
                 return f"The factory doesn't start with this change:\n\n```\n{log[-3000:]}\n```"
             if len(ours) == len(touched):
                 return ""
         return self.fast_check()
 
+    def attempt(self, command, name):
+        """One go at the fast check. All of them are kept, because one that takes long or fails is worth knowing about."""
+        before = time.time()
+        code, log = self.shielded(command, name)
+        self.checks.append({"seconds": round(time.time() - before, 1), "passed": not code})
+        return code, log
+
     def fast_check(self):
         command = self.settings["project"].get("check")
         if command:
             self.say(f"checking: {command}")
-            code, log = self.shielded(command, "check")
+            code, log = self.attempt(command, "check")
             if code:
                 return f"The fast check, `{command}`, failed with {code}:\n\n```\n{log[-6000:]}\n```"
         return ""
 
     def land(self, message):
         """One merge commit, so that `git revert -m 1` takes out exactly this. Its files are exactly the ones that were checked."""
-        commit = mirror("commit-tree", f"{self.head}^{{tree}}", "-p", self.base, "-p", self.head, "-m", message)
-        with lock("mirror"):
-            done = mirror("push", "-q", "origin", f"{commit}:refs/heads/{base()}", check=False)
-            if done.returncode == 0:
-                mirror("update-ref", BASE, commit)
-                return commit
+        before = time.time()
+        try:
+            commit = mirror("commit-tree", f"{self.head}^{{tree}}", "-p", self.base, "-p", self.head, "-m", message)
+            with lock("mirror"):
+                done = mirror("push", "-q", "origin", f"{commit}:refs/heads/{base()}", check=False)
+                if done.returncode == 0:
+                    mirror("update-ref", BASE, commit)
+                    return commit
+        finally:
+            self.landing += time.time() - before
         if re.search(r"non-fast-forward|fetch first|cannot lock ref|stale", done.stderr):
             return ""
         raise Stuck(f"it is built and checked, but GitHub didn't take it: {done.stderr.strip()[-800:]}")

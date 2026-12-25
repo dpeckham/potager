@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from . import records, trials
+from . import phases, records, trials
 from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, agents, as_app, base, dumps, gh, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
@@ -169,8 +169,9 @@ class Run(Work):
         for key in ("tokens_in", "tokens_cached", "tokens_out", "cost_usd"):
             if any(key in t for t in self.turns):
                 self.record[key] = round(sum(t.get(key, 0) for t in self.turns), 4)
-        self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, said=(why or self.answer)[:4000],
+        self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, checks=self.checks, said=(why or self.answer)[:4000],
                            landed=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        self.record["phases"] = phases.of_run(self.record["seconds"], self.turns, self.checks, self.landing)
         if outcome != "done" or self.answer:
             records.add({"runs": [self.record]}, {f"{self.record['folder']}/{name}": text for name, text in self.texts.items()})
         took = summary(self.record)

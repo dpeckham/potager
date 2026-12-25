@@ -19,7 +19,7 @@ svg{display:block;width:100%;height:auto;overflow:visible;outline-offset:4px}
 svg text{fill:var(--soft);font-size:11px}
 .wide{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{text-align:left;padding:7px 14px 7px 0;border-top:1px solid var(--line);vertical-align:top}th{color:var(--soft);font-weight:500;border:0;white-space:nowrap}
-td.n,th.n{text-align:right}td:last-child,th:last-child{padding-right:0}
+td.n,th.n{text-align:right;white-space:nowrap}td:last-child,th:last-child{padding-right:0}
 details{margin:8px 0}summary{cursor:pointer;color:var(--soft)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0;max-width:90ch}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:6px;max-width:280px;font-size:12px;display:none;z-index:2}
 button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
@@ -75,6 +75,18 @@ function chart(g,name){const [size,days]=RANGES[range],points=g[size].filter(p=>
   return el("div",{className:"chart"},el("div",{},el("b",{textContent:name||g.name})),el("div",{className:"top"},el("span",{className:"now",textContent:amount(now.value,g.unit)}),
     s&&D.releases.length?el("span",{className:"verdict"},el("span",{className:"sign "+s[0]}),`${s[1]}${g.verdict=="same"?"":`, was ${num(g.was)}`}`):""),
     points.length?line(points,{unit:g.unit,was:D.releases.length?g.was:null,label:`${g.name}, ${range}`}):el("p",{className:"soft",textContent:"Nothing in this time."}))}
+// Where the time went. What has no phases is from before they were kept, and is left out: that isn't the same as no time.
+const PHASE={reading:"Reading",editing:"Editing",building:"Building",testing:"Testing",other:"Other",check:"Fast check",landing:"Landing",rest:"The rest"};
+const added=o=>Object.values(o).reduce((n,v)=>n+v,0),mins=s=>s?s<3?"< 0.1 min":(s<600?(s/60).toFixed(1):Math.round(s/60).toLocaleString("en"))+" min":"",share=(s,all)=>s?`${mins(s)} (${Math.round(100*s/all)}%)`:"";
+function split(first,rows,more=[],about=()=>[]){const timed=rows.filter(r=>r.phases),used=D.phases.filter(k=>k!="ai"&&timed.some(r=>r.phases[k]));
+  return table([first,...timed.length?["#The AI","#Programs",...used.map(k=>"#"+PHASE[k])]:[],...more],rows.map(r=>{const p=r.phases||{},all=added(p),ai=p.ai||0;
+    return[r.name,...timed.length?[share(ai,all),share(all-ai,all),...used.map(k=>mins(p[k]))]:[],...about(r)]}))}
+function timings(){const rows=D.agents.filter(a=>a.phases),old=D.agents.reduce((n,a)=>n+a.runs-a.timed,0);if(!rows.length)return"";
+  return[el("h3",{textContent:"Where the time went, last 30 days"}),split("Agent",rows),el("p",{className:"soft",textContent:"Programs are everything but the AI, and the columns after it say which. A test that has to compile first is all testing. The rest is the checkout, GitHub and the agents’ own scripts."+(old?` ${old} run${old==1?" is":"s are"} left out, from before this was kept.`:"")})]}
+function detail(r){const turns=r.turns.map((t,i)=>({...t,name:"Turn\u00a0"+(i+1)})),sum=k=>turns.reduce((n,t)=>n+(t[k]||0),0),KEYS=["tokens_in","tokens_cached","tokens_out","cost_usd"];
+  if(!r.phases&&!KEYS.some(sum))return"";const paid=KEYS.some(sum);
+  return[split("",[{...Object.fromEntries(KEYS.map(k=>[k,sum(k)])),phases:r.phases,name:"All"},...turns],paid?["#Tokens in","#Cached","#Out","#Cost"]:[],t=>paid?[num(t.tokens_in),num(t.tokens_cached),num(t.tokens_out),money(t.cost_usd)]:[]),
+    (r.checks||[]).length?el("p",{className:"soft",textContent:"Fast check: "+r.checks.map(c=>`${c.passed?"passed":"failed"} after ${c.seconds<60?c.seconds+" s":mins(c.seconds)}`).join(", then ")+"."}):""]}
 const section=(title,note,...kids)=>[el("h2",{textContent:title}),note?el("p",{className:"soft",textContent:note}):"",...kids];
 
 function page(){
@@ -96,16 +108,16 @@ return[
   section("The product",numbers.length?{month:"Every version that was measured.",day:"The average of each day.",week:"The average of each week."}[RANGES[range][0]]+(lastRelease?" The dashed line is where it was at the last release.":""):"Nothing has been measured yet. Add a probe to .factory/probes.",
     ...groups.flatMap(n=>[el("h3",{textContent:n}),el("div",{className:"charts"},numbers.filter(g=>g.group==n).map(g=>chart(g,machines.size>1?`${g.name} (${g.machine})`:g.name)))])),
   section("The factory",`${D.delivered} requests delivered in the last 30 days. Every run together took ${time(D.runs.reduce((n,r)=>n+r.seconds,0))} and ${money(paid)||"no recorded cost"}.`,
-    el("div",{className:"charts",style:"margin-top:14px"},asked("waited","From “I want this” to “I have it”","min"),asked("minutes","Work on each request","min"),asked("cost","Cost of each request","$"),asked("first","Right first time","%")),
+    el("div",{className:"charts",style:"margin-top:14px"},asked("waited","From “I want this” to “I have it”","min"),asked("minutes","Work on each request","min"),asked("ai","The AI’s part of it","min"),asked("programs","The programs’ part of it","min"),asked("check","The fast check, one of those programs","min"),asked("cost","Cost of each request","$"),asked("first","Right first time","%")),
     el("h3",{textContent:"Agents, last 30 days"}),table(["Agent","Starts","#Runs","#Landed","#Found nothing","#Stuck","#Undone","#Time","#Cost","Last run"],D.agents.map(a=>[el("span",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about})),
       ({issue:"when asked",main:"when something lands"}[a.when]||"every "+a.when)+(a.tool?`, ${a.tool} ${a.model}`:", a script"),a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost),when(a.last)||"never"])),
-    work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
+    timings(),work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
   section("Trials",D.trials.length+D.finished.length?"A change to the factory, on the same jobs as the factory as it is. It takes over only when the difference can't be luck.":"No change to the factory is being tried.",
     ...D.trials.map(t=>el("div",{},el("h3",{textContent:t.name}),el("p",{textContent:t.hunch}),el("p",{textContent:`Better on ${t.wins} jobs, worse on ${t.losses}. ${{PROVEN:"Proven better.",WORSE:"Proven worse."}[t.proof]||`Not proven yet: the evidence is ${num(t.odds)}, and 20 is needed.`}`}),
       table(["Job",`#${t.better} now`,`#${t.better} in the trial`],t.pairs.map(p=>[`#${p.number} ${p.title}`,num(p.a),p.failed?"failed":num(p.b)])))),
     ...D.finished.map(t=>el("p",{},el("b",{textContent:t.name+": "}),t.hunch+" ",el("span",{className:"soft",textContent:t.decision})))),
   section("Runs","",...D.runs.slice(0,60).map(r=>el("details",{},el("summary",{},`${when(r.at)} · ${r.agent}${r.trial?` (trial ${r.trial})`:""} · ${r.outcome} · ${time(r.seconds)}${r.cost_usd?" · "+money(r.cost_usd):""} · ${r.title||(r.said||"").split("\n")[0].slice(0,110)}`),
-    el("pre",{textContent:r.said||""}),el("p",{},r.commit?commit(r.commit,"The change"):"",r.commit?" · ":"",link("What it was told and answered",D.web&&`${D.web}/tree/factory-records/${r.folder}`)))))
+    el("pre",{textContent:r.said||""}),detail(r),el("p",{},r.commit?commit(r.commit,"The change"):"",r.commit?" · ":"",link("What it was told and answered",D.web&&`${D.web}/tree/factory-records/${r.folder}`)))))
 ].flat(3).filter(Boolean)}
 document.title=D.project+" factory";
 const draw=()=>document.getElementById("main").replaceChildren(...page());draw();

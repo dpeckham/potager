@@ -456,6 +456,57 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
             config.write_text(before.replace("write = []", f'write = ["{bad}"]'))
             self.assertIn("a folder of its own", self.sh(self.project / ".factory/factory", "check", code=1), bad)
 
+    def test_a_run_says_where_its_time_went(self):
+        """Half a second of reading, then a second of tests with a search beside them. The check fails once. A run from before this is there too."""
+        (self.project / "check").write_text("sleep 1; ! grep -q bad app\n")
+        self.commit("a slow check")
+        old = """
+import sys
+sys.path.insert(0, '.factory')
+from core import basics, records
+basics.refresh()
+at = f'{records.today()}T00:00:00Z'
+records.add({'runs': [{'run': 'old', 'agent': 'build', 'at': at, 'asked': at, 'landed': at, 'seconds': 600, 'outcome': 'landed', 'folder': 'days/x/old',
+                       'number': 1, 'title': 'Old', 'turns': [{'seconds': 500, 'tokens_out': 5}]}]})
+"""
+        self.sh("python3", "-c", old)
+        self.agent("""python3 - <<'P'
+import json, os, time
+now, file = time.time(), open(os.environ["FACTORY_RUN_DIR"] + "/trace.jsonl", "a")
+for key, tool, what, began, ended in ("1", "Read", "", 0, .5), ("2", "Bash", "cargo test | tail", .5, 1.5), ("3", "Grep", "", 1, 1.4):
+    print(json.dumps({"at": now + began, "step": key, "tool": tool, "what": what}), file=file)
+    print(json.dumps({"at": now + ended, "step": key, "seconds": round(ended - began, 1)}), file=file)
+file.write('{"at": 1')
+P
+sleep 2
+if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
+        self.build()
+        run = self.records()[-1]
+        self.assertEqual([c["passed"] for c in run["checks"]], [False, True])
+        self.assertEqual(run["phases"]["check"], round(sum(c["seconds"] for c in run["checks"]), 1))
+        self.assertGreaterEqual(run["phases"]["check"], 2)
+        self.assertGreater(run["phases"]["landing"], 0)
+        self.assertAlmostEqual(run["phases"]["reading"], 1, delta=.2)
+        self.assertAlmostEqual(run["phases"]["testing"], 2, delta=.2)
+        self.assertAlmostEqual(sum(run["phases"].values()), run["seconds"], delta=.5)
+        for turn in run["turns"]:
+            self.assertAlmostEqual(sum(turn["phases"].values()), turn["seconds"], delta=.7)
+        page = "import json, sys; sys.path.insert(0, '.factory'); from core import basics, dashboard; basics.refresh(); print(json.dumps(dashboard.gather()))"
+        data = json.loads(self.sh("python3", "-c", page))
+        builder = next(a for a in data["agents"] if a["name"] == "build")
+        self.assertEqual((builder["runs"], builder["timed"], sum(builder["phases"].values())), (2, 1, sum(run["phases"].values())))
+        self.assertEqual([r["phases"] for r in data["runs"]], [run["phases"], None])
+        for name in ("ai", "programs", "check"):  # one value, and an average of one: the old run isn't in it as nothing
+            graph = next(g for g in data["graphs"] if (g["of"], g["name"]) == ("request", name))
+            self.assertEqual([len(graph[size]) for size in ("month", "day", "week")], [1, 1, 1])
+            self.assertGreater(graph["day"][0]["value"], 0)
+        self.assertRegex(self.sh("env", "PYTHONPATH=.factory", ".factory/agents/improver/before"), r"Time: AI [\d.]+m \(\d+%\), programs .*testing")
+
+    def test_a_setting_for_phases_that_means_nothing_is_found_early(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace("testing  = []", 'tests = ["x"]'))
+        self.assertIn("[phases]", self.run_("agents", "--names", code=1))
+
     def test_every_copy_carries_the_license(self):
         self.assertIn("MIT License", (self.project / ".factory/LICENSE").read_text())
         self.assertEqual((ROOT / "LICENSE").read_text(), (ROOT / "factory/LICENSE").read_text())

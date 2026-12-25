@@ -274,6 +274,8 @@ why   = "Another agent looks after the documentation."
 - **Scripts don't call each other.** Each reads from Git and GitHub, does one job, and writes back. If one crashes, run it again.
 - **Git and GitHub hold everything**. What each run was told, did and cost, and every number measured, is in the project's repository, on a
   branch of its own, `factory-records`. On `main`, every measurement would look like something new to measure.
+- **A run says where its time went:** to the AI, or to ordinary programs, and what those were for: reading, editing, building, testing, the fast check,
+  landing. That tells whether a faster model or a faster build would help. It is worked out from the steps every launcher records anyway, in `core/phases.py`.
 - **The records don't grow for ever.** The last 30 days are kept in full, 3 months as an average for each day, and 12 months as an average for each week. Older
   than that goes, and so does the branch's history when a month ends. If this becomes unwieldy we will use a database; only
   `core/records.py` knows how it is stored.
