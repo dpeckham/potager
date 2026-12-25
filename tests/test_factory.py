@@ -93,7 +93,7 @@ class Path_(Case):
         self.assertEqual((self.project / "app").read_text(), "one\n")
 
     def test_a_failed_check_goes_back_to_the_agent(self):
-        self.agent('if [ $TURN = 1 ]; then echo bad >> app; else grep -q "fast check" "$FACTORY_RUN_DIR/prompt.md"; sed -i s/bad/good/ app; fi; keep x')
+        self.agent('if [ $TURN = 1 ]; then echo bad >> app; else grep -q "fast check" "$FACTORY_RUN_DIR/prompt.md"; sed -i.old s/bad/good/ app; rm app.old; fi; keep x')
         self.build()
         self.assertEqual(self.main("app"), "one\ngood")
 
