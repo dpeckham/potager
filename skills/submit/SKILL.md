@@ -20,7 +20,8 @@ A single sentence or screenshot can be the whole request. Don't pad it, and don'
 find out and couldn't sensibly decide. Often that is nothing.
 
 Before you send it, look through the words and pictures for passwords, keys and customers' details, and leave them out. Attach the pictures
-themselves; with the GitHub command line, 2.99 or newer, that is `--attach FILE`. Finish with one line on what you sent, and the link.
+themselves; with the GitHub command line, 2.99 or newer, that is `--attach FILE`. In a fork, name the repository of `origin` with `--repo`, or it can
+go to the one it was forked from. Finish with one line on what you sent, and the link.
 
 ## When it is about the factory
 

@@ -11,10 +11,12 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    `.claude/skills/submit -> ../../.agents/skills/submit`.
 3. **Fill in `.factory/factory.toml`.**
    - `base` is the branch work lands in. The project's remote `origin` must be on GitHub, and this machine's `gh` signed in with push access.
+     A fork starts with its issues turned off, and the factory needs them.
    - `check` is the fast check: does it build, start and pass the quick tests? Not the whole suite. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
    - `try` runs the product for a person.
    - `full_check` is the whole test suite, `release` gives the product to customers. Leave empty what doesn't exist.
+   - `[phases]` names the project's own build and test commands, so that the dashboard can say where the time went.
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
 4. **Look through `.factory/agents`.** Each folder is an agent. Delete the ones that make no sense here, and set `tool` in `agent.toml` to what
    they have. **Write probes** for the few numbers that matter most to this product: how fast it starts or does its main job, how big it is. A probe is any
@@ -32,7 +34,9 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Codex: they run `mkdir -p .factory/local/logins/codex && CODEX_HOME="$PWD/.factory/local/logins/codex" codex login`.
 8. **Run `.factory/factory check`** until it passes. It does what a build will do, without an agent, so it shows what this machine lacks. Agents and
    checks can reach only their own checkout. If a build needs a folder outside it, such as a compiler's cache, add it under `[reach]`. Start
-   with none and add only what fails, never a folder with logins in it. Commit and push what you changed.
+   with none and add only what fails, never a folder with logins in it. Give tools a cache of their own in
+   `{local}/cache`, through `[env]`, rather than the person's. On a Mac, `CLANG_MODULE_CACHE_PATH` and `SDKROOT` need setting for what uses Clang or
+   Swift, and `XDG_CONFIG_HOME` for Cargo. Commit and push what you changed.
 9. **Run `.factory/factory run measure`**, so there is something to compare with.
 10. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
     and keeps it going; and that `.factory/factory dashboard` shows the numbers.
