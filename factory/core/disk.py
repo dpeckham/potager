@@ -110,7 +110,9 @@ def kept():
 
 
 def built(number):
-    """What is known about the build kept for a checkout: its commit, and when it was last made from nothing. Nothing, if there is none."""
+    """What is known about the build kept for a checkout: its commit, and when it was last made from nothing. Nothing, if there is none, or none is wanted."""
+    if number > kept():  # one may still be there from before, until it is cleared
+        return None
     about = BUILDS / f"{number}.json"
     try:
         return json.loads(about.read_text()) if (BUILDS / str(number)).is_dir() else None
@@ -169,7 +171,8 @@ def agent(run):
 # --- keeping count
 
 def weigh(cause, by, path, what):
-    return {"at": now(), "cause": cause, "what": what, "agent": by, "gb": round(size(path) / GB, 4)}
+    what_text = what.encode(errors="backslashreplace").decode()  # a file's name needn't be text
+    return {"at": now(), "cause": cause, "what": what_text, "agent": by, "gb": round(size(path) / GB, 4)}
 
 
 def note(cause, by, path, what):
@@ -268,11 +271,24 @@ def git(place, *args, check=True):
     return out(["git", "--no-optional-locks", *SAFE, "-C", place, *args], check=check)
 
 
+def names(place, *args):
+    """What git lists with `-z`, each name exactly as it is on the disk. A space at its start or end is part of it, and taking it away names another file."""
+    done = subprocess.run(["git", "--no-optional-locks", *SAFE, "-C", str(place), *args], capture_output=True)
+    if done.returncode:
+        raise Stuck(f"`git {args[0]}` in {place} failed: {os.fsdecode(done.stderr).strip()[-1500:]}")
+    return [os.fsdecode(name) for name in done.stdout.split(b"\0")]
+
+
 def worktrees():
     """The ones somebody made beside the main one. Never the main one, this one, or one that was locked to keep it."""
-    found = git(PROJECT, "worktree", "list", "--porcelain", "-z").split("\0\0")
-    for entry in found[1:]:
-        lines = dict((line.split(" ", 1) + [""])[:2] for line in entry.strip("\0").split("\0") if line)
+    entries = [{}]
+    for line in names(PROJECT, "worktree", "list", "--porcelain", "-z"):
+        if line:
+            key, _, value = line.partition(" ")
+            entries[-1][key] = value
+        else:
+            entries.append({})
+    for lines in entries[1:]:
         place = Path(lines.get("worktree", ""))
         if lines and not {"locked", "prunable", "bare"} & set(lines) and (place / ".git").is_file() and not PROJECT.is_relative_to(place) and not place.is_relative_to(LOCAL):
             yield place.resolve()
@@ -296,25 +312,49 @@ def users():
 
 def ignored(place):
     """What git ignores in a copy, from the top: a folder with nothing else in it is one entry, and ends in a slash."""
-    return [name for name in git(place, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0") if name]
+    return [name for name in names(place, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z") if name]
+
+
+def without_repositories(folder):
+    """A folder as what can be cleared of it: all of it, or if there are git repositories somewhere in it, what is beside them. Their work may be nowhere else."""
+    try:
+        with os.scandir(folder) as found:
+            inside = list(found)
+    except OSError:  # what can't be looked into stays
+        return [], False
+    here = {e.name for e in inside}
+    if ".git" in here or {"HEAD", "objects", "refs"} <= here:  # the second is one without a checkout
+        return [], False
+    parts, whole = [], True
+    for entry in inside:
+        if entry.is_dir(follow_symlinks=False):
+            below, all_of_it = without_repositories(Path(entry.path))
+            parts, whole = parts + below, whole and all_of_it
+        elif not entry.is_symlink():
+            parts.append(Path(entry.path))
+    return ([folder], True) if whole else (parts, False)
 
 
 def output(place):
-    """The folders in a copy that a build makes again."""
+    """What is in a copy that a build makes again: its build folders, or parts of one that has a repository in it."""
     known = OUTPUT | {*settings()["project"].get("output", [])}
     for name in ignored(place):
         folder = place / name
-        if not name.endswith("/") or folder.is_symlink() or not folder.resolve().is_relative_to(place) or (folder / ".git").exists():
+        if not name.endswith("/") or folder.is_symlink() or not folder.resolve().is_relative_to(place):
             continue
         with contextlib.suppress(OSError):
             if folder.name in known or name.rstrip("/") in known or (folder / "CACHEDIR.TAG").is_file() and (folder / "CACHEDIR.TAG").read_bytes().startswith(TAG):
-                yield folder
+                yield from without_repositories(folder)[0]
 
 
 def spare(place):
     """Whether nothing would be lost with a copy: all of it is committed and on GitHub, and what git ignores is also in the main one or can be built."""
-    if git(place, "status", "--porcelain") or not git(place, "for-each-ref", "--contains", "HEAD", "--count=1", "refs/remotes"):
+    # asked in full, whatever the person's git is set to leave out
+    if git(place, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") or not git(place, "for-each-ref", "--contains", "HEAD", "--count=1", "refs/remotes"):
         return False
+    for entry in names(place, "ls-files", "-v", "-z"):  # git says nothing about changes to a file that was marked to be overlooked
+        if entry and (entry[0].islower() or entry[0] == "S") and os.path.lexists(place / entry[2:]):
+            return False
     inside = Path(git(place, "rev-parse", "--absolute-git-dir"))
     if any((inside / name).exists() for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")):
         return False
@@ -339,7 +379,7 @@ def clean(dry=False, say=print):
             say(f"couldn't clear {what}: {error}")
             continue
         found.append(seen)
-        say(f"{'would clear' if dry else 'cleared' if gone else 'could not clear all of'} {what}: {seen['gb']:.2f} GB" + (f", from {CAUSES[cause]}" if cause else ""))
+        say(f"{'would clear' if dry else 'cleared' if gone else 'could not clear all of'} {seen['what']}: {seen['gb']:.2f} GB" + (f", from {CAUSES[cause]}" if cause else ""))
     if not dry:
         for run in RUNS.glob("*/pid"):  # what they left is cleared and counted
             mine = None if working(run.read_text()) else hold(run)
@@ -380,7 +420,7 @@ def summed(found):
     there, in_main, unknown = rest()
     found = found + [{"cause": "unknown", "what": name, "agent": "", "gb": round(value / GB, 4)} for name, value in unknown]
     space = shutil.disk_usage(LOCAL)
-    return {"at": now(), "machine": MACHINE, "bloat": {cause: round(sum(f["gb"] for f in found if f["cause"] == cause), 3) for cause in CAUSES},
+    return {"at": now(), "machine": MACHINE, "bloat": {cause: round(sum(f["gb"] for f in found if f["cause"] == cause), 4) for cause in CAUSES},
             "found": [{k: f[k] for k in ("cause", "what", "agent", "gb")} for f in sorted(found, key=lambda f: -f["gb"])[:20]],
             "rest": there, "main_output": in_main, "free": round(space.free / GB, 1), "size": round(space.total / GB, 1)}
 
@@ -398,6 +438,6 @@ def keeps_coming(rows, since):
     for cause in CAUSES:
         last = [r for r in rows if r["at"] > since.get(cause, "")][-3:]
         days = [datetime.date.fromisoformat(r["at"][:10]) for r in last]
-        if len(last) == 3 and (days[-1] - days[0]).days == 2 and all(r["bloat"].get(cause, 0) >= .1 for r in last):
+        if len(last) == 3 and (days[-1] - days[0]).days == 2 and all(r["bloat"].get(cause, 0) > 0 for r in last):
             found.append(cause)
     return found

@@ -138,6 +138,7 @@ class Disk(test_factory.Case):
         self.assertEqual(sorted(p.name for p in (self.local / "main-build").iterdir()), ["1", "1.json"])
         config = self.project / ".factory/factory.toml"
         config.write_text(config.read_text().replace("keep_main_build = true", "keep_main_build = false"))
+        self.assertEqual(self.python("from core import disk; print(disk.built(1))").strip(), "None")  # also before it is cleared
         self.run_("clean")
         self.assertEqual(list((self.local / "main-build").iterdir()), [])
         self.assertIn("nothing to build", self.run_("run", "prebuild", code=10))
@@ -194,6 +195,43 @@ class Disk(test_factory.Case):
         self.assertFalse(place.exists())
         self.assertIn("idea", self.sh("git", "branch"))
 
+    def test_a_copy_stays_when_git_is_set_to_overlook_its_changes(self):
+        untracked, assumed, skipped = self.lab("untracked"), self.lab("assumed"), self.lab("skipped")
+        self.sh("git", "config", "status.showUntrackedFiles", "no")
+        for place in (untracked, assumed, skipped):
+            for file in ("mine/notes", ".env"):
+                (place / file).unlink()
+            self.sh("git", "push", "-q", "origin", place.name, cwd=place)
+        (untracked / "notes").write_text("only here\n")
+        for place, mark in ((assumed, "--assume-unchanged"), (skipped, "--skip-worktree")):
+            self.sh("git", "update-index", mark, "app", cwd=place)
+            (place / "app").write_text("only here\n")
+        self.clean(30)
+        self.assertTrue((untracked / "notes").exists())
+        self.assertEqual([(p / "app").read_text() for p in (assumed, skipped)], ["only here\n"] * 2)
+
+    def test_a_space_in_a_name_is_part_of_it(self):
+        place = self.lab()
+        (place / ".gitignore").write_text("\\ target/\n")
+        for folder in ("target", " target"):
+            (place / folder).mkdir(exist_ok=True)
+            (place / folder / "file").write_text("x" * 300000)
+        (place / " target/CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55")
+        self.sh("git", "add", "-f", "target/file", cwd=place)
+        (place / "target/file").write_text("edited")
+        self.clean(3)
+        self.assertEqual(((place / "target/file").read_text(), (place / " target").exists()), ("edited", False))
+
+    def test_a_repository_inside_a_build_folder_stays(self):
+        place = self.lab()
+        for repository in ("target/lib", "target/deep/er/bare.git"):
+            self.sh("git", "init", "-q", *(["--bare"] if repository.endswith(".git") else []), place / repository)
+        (place / "target/lib/work").write_text("only here")
+        self.clean(30)
+        self.assertEqual((place / "target/lib/work").read_text(), "only here")
+        self.assertTrue((place / "target/lib/.git/HEAD").exists() and (place / "target/deep/er/bare.git/HEAD").exists())
+        self.assertFalse((place / "target/x").exists())
+
     def test_a_copy_that_is_broken_does_not_stop_the_rest(self):
         broken, place = self.lab("a-broken"), self.lab("idea")
         (broken / ".git").write_text("gitdir: /nowhere\n")
@@ -246,7 +284,7 @@ for back in (2, 1):
         self.assertIn("| build | 5.00 |", self.github()["issue"]["8"]["body"])
         self.assertEqual(self.left(), [])
         self.assertEqual([d["bloat"]["unclean"] for d in self.records("disk")], [5, 5, 5])
-        rows = [{"at": f"2026-01-0{n}T00:00:00Z", "bloat": {"unclean": 1}} for n in (1, 2, 3)]
+        rows = [{"at": f"2026-01-0{n}T00:00:00Z", "bloat": {"unclean": .09}} for n in (1, 2, 3)]
         ask = f"from core import disk; r = {rows}; print(disk.keeps_coming(r, {{}}), disk.keeps_coming(r, {{'unclean': '2026-01-01T09:00:00Z'}}), disk.keeps_coming(r[:2], {{}}))"
         self.assertEqual(self.python(ask), "['unclean'] [] []")
 
