@@ -28,6 +28,7 @@ LOGS, IDLE, GONE = 14 * DAY, 2 * DAY, 14 * DAY  # how long logs are kept, and ho
 WEEK = 7 * DAY  # then the build of the base starts from nothing again, because most tools never take out what they no longer use
 # Folders that a build makes again. They count only where git ignores them. A project adds its own with `output`.
 OUTPUT = {"target", "node_modules", "build", "dist", ".build", "DerivedData", ".next", ".gradle", ".dart_tool", "__pycache__"}
+RUN = re.compile(r"\d{8}-\d{6}-(.+?)-\d+(-\d+)?")  # how a run is named, with its agent in it
 TAG = b"Signature: 8a477f597d28d172789f06886806bc55"  # what CACHEDIR.TAG starts with, https://bford.info/cachedir
 
 
@@ -164,8 +165,13 @@ def whose(held):
 
 
 def agent(run):
-    found = re.fullmatch(r"\d{8}-\d{6}-(.+?)-\d+(-\d+)?", run)
+    found = RUN.fullmatch(run)
     return found[1] if found else ""
+
+
+def is_run(path):
+    """Whether something in the runs folder is a run's own folder. A link is not, wherever it leads, and neither is what a run isn't named like."""
+    return bool(RUN.fullmatch(path.name)) and path.is_dir() and not path.is_symlink()
 
 
 # --- keeping count
@@ -245,6 +251,9 @@ def builds():
 
 def runs():
     for run in sorted(RUNS.glob("*")):
+        if not is_run(run):
+            yield "unknown", "", run, f"runs/{run.name}", None
+            continue
         pid = run / "pid"
         if pid.exists():
             mine = None if working(pid.read_text()) else hold(pid)
@@ -253,7 +262,9 @@ def runs():
             mine.close()
         died = pid.exists()
         for part in ("tmp", "no-login"):
-            if os.path.lexists(run / part):
+            if (run / part).is_symlink():
+                yield "unknown", "", run / part, f"{part} of {run.name}", None
+            elif os.path.lexists(run / part):
                 yield "crashed" if died else "unclean", agent(run.name), run / part, f"{part} of {run.name}", remove
         if time.time() - run.stat().st_mtime > LOGS:
             yield None, "", run, f"the log of {run.name}", remove
@@ -401,7 +412,8 @@ def spare(place):
         path, same = place / name, PROJECT / name
         if not name or any(p in can_go for p in (path, *path.parents)):
             continue
-        if path.is_symlink() or not path.is_file() or not same.is_file() or path.read_bytes() != same.read_bytes():
+        # the project's has to be a file of its own. Through a link it may be this very one, or one that goes with another copy
+        if path.is_symlink() or not path.is_file() or same.resolve() != PROJECT.resolve() / name or not same.is_file() or path.read_bytes() != same.read_bytes():
             return False
     return True
 
@@ -423,6 +435,8 @@ def clean(dry=False, say=print):
         say(f"{'would clear' if dry else 'cleared' if gone else 'could not clear all of'} {seen['what']}: {seen['gb']:.2f} GB" + (f", from {CAUSES[cause]}" if cause else ""))
     if not dry:
         for run in RUNS.glob("*/pid"):  # what they left is cleared and counted
+            if not is_run(run.parent):
+                continue
             mine = None if working(run.read_text()) else hold(run)
             if mine and time.time() - run.parent.stat().st_mtime >= 60:
                 run.unlink(missing_ok=True)

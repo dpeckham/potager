@@ -217,6 +217,14 @@ class Disk(Case):
         self.assertFalse(place.exists())
         self.assertIn("idea", self.sh("git", "branch"))
 
+    def test_a_link_in_the_project_is_not_another_copy(self):
+        place = self.lab()
+        (place / "mine/notes").unlink()
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        (self.project / ".env").symlink_to(place / ".env")
+        self.assertIn("left alone, for a person to decide: idea", self.clean(30))
+        self.assertEqual((self.project / ".env").read_text(), "x" * 300000)
+
     def test_a_copy_stays_when_git_is_set_to_overlook_its_changes(self):
         untracked, assumed, skipped = self.lab("untracked"), self.lab("assumed"), self.lab("skipped")
         self.sh("git", "config", "status.showUntrackedFiles", "no")
@@ -333,6 +341,25 @@ class Disk(Case):
         self.assertEqual([f.read_text() for f in mine], ["mine"] * 3)
         day = self.records("disk")[0]
         self.assertEqual(sorted(f["what"] for f in day["found"] if f["cause"] == "unknown"), ["checkouts/notes", "checkouts/notes.lock", "main-build/notes"])
+        self.assertEqual(self.left(), [])
+
+    def test_only_the_folders_of_runs_are_cleared_in_the_runs_folder(self):
+        runs, run = self.local / "runs", "20260101-000000-build-1"
+        mine = [self.project / "tmp/mine", self.project / "no-login/mine", self.project / "pid", runs / "notes/tmp/mine", runs / "notes/pid", self.at / "outside/mine"]
+        for file in mine:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("999999999")
+        (runs / "link").symlink_to(self.project)
+        (runs / "20260101-000000-build-2").symlink_to(self.project)
+        (runs / run).mkdir()
+        (runs / run / "tmp").symlink_to(self.at / "outside")
+        said = self.clean(0)
+        for what in ("runs/link", "runs/notes", "runs/20260101-000000-build-2", f"tmp of {run}"):
+            self.assertIn(f"left alone, for a person to decide: {what}:", said)
+        self.assertTrue((runs / run / "tmp").is_symlink())
+        self.clean(30)
+        self.assertEqual([f.read_text() for f in mine], ["999999999"] * len(mine))
+        self.assertTrue((runs / "link").is_symlink() and (runs / "20260101-000000-build-2").is_symlink())
         self.assertEqual(self.left(), [])
 
     def test_something_small_counts_too(self):
