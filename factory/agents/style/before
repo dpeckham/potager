@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Is there a style guide yet? If there is none, the agent writes one. If there is, this looks through the UI files that changed lately for colours and fonts
+written out by hand. It reads what is committed, from the mirror, so nothing in the work can run."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from core import records
+from core.basics import BASE, NOTHING, agents, mirror
+
+SHOWN = 200  # findings the agent is told about. It hears how many there are
+EXTENSIONS = [".css", ".scss", ".sass", ".less", ".html", ".vue", ".svelte", ".tsx", ".jsx", ".dart", ".rs", ".swift", ".kt"]
+ELSEWHERE = re.compile(r"(^|/)(node_modules|vendor|third_party|dist|build|target)/|^\.(factory|agents)/|\.min\.\w+$")
+HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
+NOT_A_COLOR = re.compile(r"""(href\s*=\s*\{?\s*["']?|url\(\s*["']?|&|(querySelector(All)?|getElementById|\$)\(\s*["'])$""")
+VALUES = [re.compile(p) for p in (
+    r"(?<![\w.-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(\s*[+-]?\.?\d[^)]*\)?",
+    r"\b(?:UI|NS)?Color\(\s*(?:0x[0-9a-fA-F]{6,8}|(?:red|hue|white):\s*[\d.]+)",
+    r"\bColor(?:32)?::(?:from_)?rgba?\w*\(\s*\d[^)]*\)?",
+    r"""\bfont-family\s*:(?!\s*["']?(?:var\(|inherit|initial|unset|revert|\$))[^;}{]+""",
+    r"""\bfont\s*:[^;}{]*["'][^;}{]*""",
+    r"""\bfontFamily\s*[:=]\s*\{?\s*(?!["'`](?:var\(|inherit))["'`][^"'`]+["'`]""",
+    r"""(?:\.custom\(|\b(?:UI|NS)Font\(name:)\s*"[^"]+\"""")]
+
+
+def literals(path, line):
+    """The colours and fonts that are written out on a line."""
+    for found in HEX.finditer(line):
+        before, value = line[:found.start()], found[0]
+        selector = path.endswith((".css", ".scss", ".sass", ".less", ".vue", ".svelte", ".html")) and ":" not in before and "{" in line[found.end():]
+        number = len(value) < 6 and value[1:].isdigit() and not re.search("[:=]", before)  # such as issue #123
+        if not (selector or number or NOT_A_COLOR.search(before)):
+            yield value
+    for pattern in VALUES:
+        yield from (found[0].strip() for found in pattern.finditer(line))
+
+
+def listed(*command):
+    return [p for p in mirror(*command).split("\0") if p]
+
+
+setup = agents()[os.environ["FACTORY_AGENT"]]
+guide = setup.get("guide_dir", "docs/style-guide").strip("/")
+allow = setup.get("allow_comment", "look-and-feel: allow")
+tokens = setup.get("token_paths", [f"{guide}/tokens/"])
+extensions = tuple(setup.get("ui_extensions", EXTENSIONS))
+pull = os.environ.get("FACTORY_COMMIT", "")  # set when it judges a pull request
+ref = pull or BASE
+exists = f"{guide}/BRAND_AND_STYLE_GUIDE.md" in listed("ls-tree", "-r", "-z", "--name-only", BASE, "--", guide)
+since = "" if pull else records.last_look(os.environ["FACTORY_AGENT"])
+
+
+def token(path):
+    return any(path.startswith(t) if t.endswith("/") else path == t or path.endswith("/" + t) for t in tokens)
+
+
+if pull:
+    changed = listed("diff", "--name-only", "--no-renames", "-z", "--diff-filter=d", f"{BASE}...{pull}")
+    if not exists:
+        print("there is no style guide to hold it to")
+        sys.exit(NOTHING)
+    if not any(p.endswith(extensions) or p.startswith(guide + "/") or token(p) for p in changed):
+        print("it changes nothing that the style guide is about")
+        sys.exit(NOTHING)
+else:
+    if since and not records.news(os.environ["FACTORY_AGENT"]):
+        print("nothing new since it last looked")
+        sys.exit(NOTHING)
+    changed = listed("diff", "--name-only", "--no-renames", "-z", "--diff-filter=d", since, BASE) if since else listed("ls-tree", "-r", "-z", "--name-only", BASE)
+
+scan = {"mode": "AUDIT" if exists else "BOOTSTRAP", "guide_dir": guide}
+if exists:
+    files = [p for p in changed if p.endswith(extensions) and not ELSEWHERE.search(p) and not p.startswith(guide + "/") and not token(p)]
+    found = []
+    for path in files:
+        try:
+            text = mirror("show", f"{ref}:{path}", check=False).stdout  # as it is, so that the line numbers are right
+        except UnicodeDecodeError:
+            continue
+        found += [{"file": path, "line": n, "value": value[:80]} for n, line in enumerate(text.split("\n"), 1) if allow not in line
+                  for value in literals(path, line)]
+    scan.update(allow_comment=allow, files_scanned=len(files), total=len(found), findings=found[:SHOWN])
+(Path(os.environ["FACTORY_RUN_DIR"]) / "scan.json").write_text(json.dumps(scan, indent=1))
+
+print(f"This is {scan['mode']}. The guide's folder is `{guide}`.")
+if setup.get("sources"):
+    print("Outside sources for the brand: " + ", ".join(setup["sources"]))
+if exists:
+    print(f"A comment with `{allow}` allows a value on its line.\n\n`scan.json`:\n\n```json\n{json.dumps(scan, ensure_ascii=False)}\n```")

@@ -68,7 +68,8 @@ class Run(Work):
         path = self.folder / name
         if not path.is_file():
             return None
-        env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
+        env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name,
+               "FACTORY_START": getattr(self, "start", "")}
         if self.pull:
             env.update(FACTORY_PULL=str(self.pull.number), FACTORY_COMMIT=self.pull.sha)
         self.child = subprocess.Popen([str(path), *args], cwd=PROJECT, env=env, text=True, stdout=subprocess.PIPE,
@@ -262,7 +263,14 @@ class Run(Work):
         """Whether this may be merged, as far as this gate is concerned. A script or the project's check says so, or an agent that reviews."""
         self.due()
         if self.setup.get("tool"):
-            return self.review_first(self.name)
+            try:
+                extra = self.script("before")
+            except SystemExit as done:  # its script sees nothing here for it to judge
+                if done.code != NOTHING:
+                    raise
+                flow.mark(self.pull.sha, self.name, "success", "Nothing here for it to look at")
+                return self.done("passed")
+            return self.review_first(self.name, extra)
         self.checkout(self.pull.sha)
         try:
             if (self.folder / "run").is_file():
@@ -441,7 +449,7 @@ class Run(Work):
             raise Stuck(f"the reviewer gave no answer that a script can read: {self.answer[-600:]}")
         return problems
 
-    def review_first(self, name):
+    def review_first(self, name, extra=None):
         """Before merging, for what can't wait. A small repair it can make itself, and scripts say what is small."""
         pull, most = self.pull, self.setup.get("fix_lines", 20)
         may = self.setup.get("may_fix", "never") == "trivial" and not pull.elsewhere and not any(flow.TIDIED in said and OURS in said for _, _, said in pull.said)
@@ -455,7 +463,7 @@ class Run(Work):
             where += f" It conflicts with `{BASE}`." + (" If what both sides meant is clear, merge that, settle it and commit. Otherwise it is a problem, and you say so." if may else " That is a problem.")
         where += (f" If all that is wrong is small, at most {most} lines in files it already changes and no tests, repair it and commit, and leave it out of the problems."
                   if may else " Change nothing.")
-        problems = self.verdict(self.setup, where)
+        problems = self.verdict(self.setup, f"{where}\n\n{extra}" if extra else where)
         wrong = "\n\n".join(f"{p['title']}\n\n{p['what']}" for p in problems)
         if clash and self.unchanged(start) and not wrong:
             wrong = f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."

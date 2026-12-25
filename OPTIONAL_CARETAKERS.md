@@ -4,6 +4,16 @@ The factory ships with a small set of scheduled agents in [`factory/factory.toml
 
 Below are optional caretakers that apply to almost any software project. Paste any prompt into an agent in your project—the [`add-agent`](skills/add-agent/SKILL.md) skill handles the setup in `.factory`. Start light, and delete what stops pulling its weight.
 
+## Brand and style guide
+
+Without a style guide, writes one in `docs/style-guide/` from what the product already looks like. With one, reports where the product has drifted from it. It comes with the factory, switched off.
+
+**Suggested schedule:** Weekly (`1w`), or `pull` to check every pull request against the guide.
+
+```text
+Turn on the `style` agent in the factory: take the comment marks off `[agents.style]` in `.factory/factory.toml`.
+```
+
 ## Upgrades and backwards compatibility
 
 Checks migrations, saved state, config files, public APIs, CLI flags, and file formats against the last release so upgrades don't break existing users.
