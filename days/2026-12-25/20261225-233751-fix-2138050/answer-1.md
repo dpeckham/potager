@@ -1,0 +1,3 @@
+Cleanup no longer deletes an old worktree when your project only links to its `.env` or other ignored file, rather than having its own copy. In the runs folder it now leaves links and anything that isn't one of its own run folders untouched, and reports them for you to decide; the cleanup tests and quick tests pass.
+
+I assumed any such link in your project should count as "no other copy", even one pointing to a safe place elsewhere. If you keep secrets that way, old worktrees holding them will stay until you remove them yourself, and may show up as an issue for you after three days.
