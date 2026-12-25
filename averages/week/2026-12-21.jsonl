@@ -2,4 +2,4 @@
 {"of": "number", "name": "tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 81.0, "n": 1}
 {"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 2408.0, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "measure", "sum": 0.1167, "n": 1}
-{"of": "agent", "name": "minutes", "agent": "gate", "sum": 0.1, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "gate", "sum": 4.25, "n": 2}
