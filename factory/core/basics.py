@@ -100,7 +100,9 @@ def sha(ref):
 
 
 def gh(*args, check=True):
-    return out(["gh", *args], PROJECT, check=check)
+    """GitHub, on the repository `origin` names. In a fork, gh can choose the one it was forked from by itself."""
+    found = re.search(r"github\.com[:/](.+?)(?:\.git)?/?$", out(["git", "remote", "get-url", "origin"], PROJECT))
+    return out(["gh", *args], PROJECT, env={**os.environ, "GH_REPO": found[1]} if found else None, check=check)
 
 
 def web():

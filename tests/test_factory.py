@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -311,6 +312,16 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
         (self.project / "app").write_text("bad\n")
         self.commit("break it")
         self.assertIn("failed with 1", self.sh(self.project / ".factory/factory", "check", code=1))
+
+    def test_in_a_fork_github_is_the_repository_of_origin(self):
+        (self.at / "bin").mkdir()
+        gh = self.at / "bin/gh"
+        gh.write_text('#!/bin/sh\necho "$GH_REPO"\n')
+        gh.chmod(0o755)
+        self.env["PATH"] = f"{self.at}/bin:{self.env['PATH']}"
+        for address in ("https://github.com/me/my.fork", "https://github.com/me/my.fork.git", "git@github.com:me/my.fork.git"):
+            self.sh("git", "remote", "set-url", "origin", address)
+            self.assertEqual(self.sh(sys.executable, "-c", "from core.basics import gh; print(gh('issue', 'list'))", cwd=self.project / ".factory"), "me/my.fork")
 
     def test_every_copy_carries_the_license(self):
         self.assertIn("MIT License", (self.project / ".factory/LICENSE").read_text())
