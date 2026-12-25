@@ -1,0 +1,3 @@
+You no longer need to start a title with `Factory:`: the factory now tells from the files a change touches. It turns down a change that alters both the factory and the product, and reviews any factory change before merging it.
+
+I left this project's own running factory and its copy of the submit instructions alone, so here the old title rule still applies until you update the factory to this version. In a setup with no review agent, factory changes merge without that review.
