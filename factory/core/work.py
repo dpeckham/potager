@@ -299,6 +299,13 @@ class Work:
                 return ""
         return self.fast_check(command)
 
+    def full_check(self):
+        """All the tests, on what is checked out. Returns what is wrong, in words for the agent. What they leave behind is cleared away."""
+        wrong = self.fast_check(self.settings["project"]["full_check"], "`full_check`")
+        self.git("checkout", "-q", "-f", "--detach", self.start)
+        self.git("clean", "-qfd")
+        return wrong
+
     def attempt(self, command, name):
         """One go at the fast check. All of them are kept, because one that takes long or fails is worth knowing about."""
         before = time.time()
@@ -306,13 +313,13 @@ class Work:
         self.checks.append({"seconds": round(time.time() - before, 1), "passed": not code})
         return code, log
 
-    def fast_check(self, command=None):
+    def fast_check(self, command=None, what="The fast check"):
         command = self.settings["project"].get("check") if command is None else command
         if command:
             self.say(f"checking: {command}")
             code, log = self.attempt(command, "check")
             if code:
-                return f"The fast check, `{command}`, failed with {code}:\n\n```\n{last(log, 6000)}\n```"
+                return f"{what}, `{command}`, failed with {code}:\n\n```\n{last(log, 6000)}\n```"
         return ""
 
     # --- where it goes

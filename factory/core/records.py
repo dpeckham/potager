@@ -1,9 +1,10 @@
 """What happened, kept in git on a branch of its own, `factory-records`. Every machine adds to it and nothing else is needed to know it all.
 
-  days/<day>/         the last 30 days, in full: runs.jsonl, numbers.jsonl, and a folder for each run with what the agent was told and answered
+  days/<day>/         the last 30 days, in full: runs.jsonl, numbers.jsonl, passed.jsonl, and a folder for each run with what the agent was told and answered
   averages/day/       one average a day for every number, for the last 3 months
   averages/week/      one average a week, for the last 12 months
-  kept/               the few older lines still needed: the last release's numbers, and where each agent last looked
+  kept/               the few older lines still needed: the last release's numbers, where each agent last looked,
+                      and the last commit that all the tests passed on
 
 It doesn't grow for ever. What is older than that is taken out, and each month the branch starts a new history.
 """
@@ -11,6 +12,7 @@ import datetime
 import json
 import re
 import tempfile
+import time
 
 from . import phases
 from .basics import BASE, HERE, MACHINE, Stuck, dumps, hidden, last, lock, mirror, sha
@@ -164,11 +166,20 @@ def kept(parent, gone, rows):
         if r["commit"] == release:
             commits.add((r["machine"], release))
     commits |= set() if release else set(first.items())
-    return {"kept/runs.jsonl": [r for r in leaving["runs"] if r["run"] in need],
+    passes = sorted(lines(parent, [p for p in paths(parent) if p == "kept/passed.jsonl" or p in gone and p.endswith("/passed.jsonl")]), key=lambda r: r["at"])
+    return {"kept/passed.jsonl": passes[-1:], "kept/runs.jsonl": [r for r in leaving["runs"] if r["run"] in need],
             "kept/numbers.jsonl": [r for r in leaving["numbers"] if (r["machine"], r["commit"]) in commits]}
 
 
 # --- what the records say
+
+def passed(commit, command):
+    """Whether all the tests, run with this command, have passed on exactly this commit, on any machine."""
+    return any(r["commit"] == commit and r["command"] == command for r in read("passed"))
+
+
+def note_pass(commit, command):
+    add({"passed": [{"commit": commit, "command": command, "machine": MACHINE, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]})
 
 def looked(r):
     return r.get("looked") and not r.get("trial") and r["outcome"] != "stuck"

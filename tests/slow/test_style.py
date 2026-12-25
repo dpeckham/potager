@@ -1,8 +1,11 @@
 """The style agent, on the whole path with a fake GitHub and a fake agent."""
+from pathlib import Path
 import shutil
+import sys
 import unittest
 
-from test_factory import ROOT, Case
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from case import ROOT, Case
 
 GUIDE = "docs/style-guide/BRAND_AND_STYLE_GUIDE.md"
 BUILD = ("from pathlib import Path\\nhere = Path(__file__).resolve().parent.parent\\n(here / 'dist').mkdir(exist_ok=True)\\n"

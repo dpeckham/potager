@@ -150,6 +150,9 @@ They are **many independent agents, each on its own schedule**. They don't know 
 a short prompt that says what to care about. It works on `main`, and its repairs take the same path as everything else. It doesn't start if there
 is nothing new to look at.
 
+Long tests need no judgement while they pass. The factory runs `full_check` itself and notes the commit it passed on, and the `tests` agent
+is only woken when it fails.
+
 Adding one is a few lines in `factory.toml` and a folder with its name. Removing it is deleting both.
 
 ## Measuring
@@ -174,8 +177,10 @@ This is the person's one real decision about what customers get. The dashboard s
 - what changed since the last release
 - what got better and what got worse
 - what hasn't been measured or reviewed yet
+- whether the latest commit has passed `full_check`
 
-It may suggest an answer. It never blocks one. `factory try` runs the product, and `factory release VERSION` releases it.
+It may suggest an answer. It never blocks one. `factory try` runs the product, and `factory release VERSION` releases it. The one thing a release
+has to have is a pass of `full_check`, if there is one: on a commit that hasn't passed yet, it is run first.
 
 ## The factory improves itself
 

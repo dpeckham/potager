@@ -1,4 +1,4 @@
-"""The whole path with a fake GitHub and a fake agent, so it costs nothing. Run: python3 -m unittest discover tests"""
+"""The longer ways along the whole path, and what can go wrong on them. Run: python3 -m unittest discover tests/slow"""
 import json
 import os
 from pathlib import Path
@@ -7,166 +7,16 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 import urllib.error
 import urllib.request
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tests/fake"))
-import github_app
-
-
-def _can_confine():
-    if sys.platform == "darwin":
-        return True
-    bwrap = shutil.which("bwrap")
-    return bool(bwrap and subprocess.run([bwrap, "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
-
-
-CAN_CONFINE = _can_confine()
-
-
-class Case(unittest.TestCase):
-    def setUp(self):
-        self.at = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.at)
-        self.remote, self.project = self.at / "remote.git", self.at / "demo"
-        (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
-        self.env = dict(os.environ, FAKE_GH=str(self.at / "gh.json"), PATH=f"{ROOT}/tests/fake:{os.environ['PATH']}", GH_TOKEN="write-token",
-                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at.parent}", PYTHONDONTWRITEBYTECODE="1")
-        self.sh("git", "init", "-q", "--bare", "-b", "main", self.remote, cwd=self.at)
-        self.sh("git", "clone", "-q", self.remote, self.project, cwd=self.at)
-        shutil.copytree(ROOT / "factory", self.project / ".factory")
-        (self.project / ".factory/local").mkdir()
-        for key in ("github-app.pem", "github-approver.pem"):
-            shutil.copy(github_app.KEY, self.project / ".factory/local" / key)
-        config = self.project / ".factory/factory.toml"
-        config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
-        config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
-        if not CAN_CONFINE:
-            config.write_text(config.read_text().replace("[reach]", "[reach]\nconfine = false", 1))
-        (self.project / "check").write_text("! grep -q bad app\n")
-        (self.project / "app").write_text("one\n")
-        self.commit("start")
-        self.github(issue={"7": {"title": "Add two"}}, protected=True)
-
-    def sh(self, *args, cwd=None, code=0):
-        done = subprocess.run([str(a) for a in args], cwd=cwd or self.project, env=self.env, capture_output=True, text=True)
-        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
-        return (done.stdout + done.stderr).strip()
-
-    def commit(self, message, branch="main"):
-        self.sh("git", "add", "-A")
-        self.sh("git", "commit", "-qm", message)
-        self.sh("git", "push", "-q", "origin", f"HEAD:{branch}")
-
-    def github(self, **new):
-        path = self.at / "gh.json"
-        if new:
-            path.write_text(json.dumps(new))
-        return json.loads(path.read_text())
-
-    def person_says(self, text, number="7", kind="issue"):
-        data = self.github()
-        said = data[kind][number].setdefault("comments", [])
-        said.append({"author": {"login": "dana"}, "body": text, "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() // 1000 % 1000000:06d}Z"})
-        self.github(**data)
-
-    def agent(self, script, reviewer="""say '{"problems": []}'"""):
-        """The fake agent: a script run in the checkout. TURN says how often it has been called. When it is asked to review, it is `reviewer` instead."""
-        path = self.project / ".factory/tools/fake"
-        path.write_text(f'#!/bin/bash\nset -eu\ncd "$FACTORY_WORKDIR"\nTURN=${{FACTORY_RUN_DIR##*-}}\nsay() {{ echo "$*" > "$FACTORY_RUN_DIR/result.md"; }}\n'
-                        f'keep() {{ git add -A; git commit -qm "$1"; }}\nsay done\n'
-                        f'if grep -q "`take_out` is for" "$FACTORY_RUN_DIR/prompt.md"; then\n{reviewer}\nexit 0; fi\n{script}\n'.replace("`", "\\`"))
-        path.chmod(0o755)
-
-    def only(self, *names):
-        """Takes out every agent but these."""
-        config = self.project / ".factory/factory.toml"
-        config.write_text(re.sub(rf"^\[agents\.(?!({'|'.join(names)})\]).*?(?=^\[)", "", config.read_text(), flags=re.S | re.M))
-        for folder in (self.project / ".factory/agents").iterdir():
-            if folder.name not in (*names, "_shared"):
-                shutil.rmtree(folder)
-
-    def build(self, number=7, code=0):
-        return self.sh(self.project / ".factory/factory", "run", "build", number, code=code)
-
-    def jobs(self, where=None):
-        """What a machine would do now about issues and pull requests, and then about what was merged."""
-        script = ("import json, sys; sys.path.insert(0, '.factory'); from core import basics, flow; basics.refresh(); n = flow.now(); am = {*basics.machine().get('is', [])}\n"
-                  "print(json.dumps([[*w] for w, _ in flow.jobs(n, am) + flow.unreviewed(n, am)]))")
-        return json.loads(self.sh("python3", "-c", script, cwd=where).splitlines()[-1])
-
-    def go_on(self, where=None, but=()):
-        """Does all of it, one after another, until there is nothing left. Returns what was done, and all that was said."""
-        did, said = [], ""
-        for _ in range(40):
-            job = next((j for j in self.jobs(where) if j[0] not in but), None)
-            if not job:
-                return did, said
-            done = subprocess.run([str((where or self.project) / ".factory/factory"), "run", *job], cwd=where or self.project, env=self.env, capture_output=True, text=True)
-            did.append(job[0])
-            said += done.stdout + done.stderr
-        self.fail(f"it never ends: {did}\n{said}")
-
-    def land(self, number=7):
-        """From an issue to the base branch, without the review after it."""
-        said = self.build(number)
-        return said + self.go_on(but=("review", "build"))[1]
-
-    def run_(self, *args, code=0):
-        return self.sh(self.project / ".factory/factory", *args, code=code)
-
-    def records(self, name="runs"):
-        git = lambda *a: self.sh("git", "--git-dir", self.remote, *a).splitlines()
-        return [json.loads(line) for p in git("ls-tree", "-r", "--name-only", "factory-records") if p.startswith("days/") and p.endswith(f"/{name}.jsonl")
-                for line in git("show", f"factory-records:{p}")]
-
-    def main(self, file):
-        return self.sh("git", "--git-dir", self.remote, "show", f"main:{file}")
-
-    def said(self, number="7", kind="issue"):
-        return self.github()[kind][number]["comments"][-1]["body"]
-
-    def branches(self):
-        return self.sh("git", "--git-dir", self.remote, "branch", "--format=%(refname:short)").split()
-
-    def idea(self, text="one\nidea\n", file="app", title="An idea", **more):
-        """A pull request that a person made while exploring."""
-        self.sh("git", "checkout", "-qB", "idea", "origin/main")
-        if text is None:  # it takes the file away
-            self.sh("git", "rm", "-q", file)
-        else:
-            (self.project / file).parent.mkdir(exist_ok=True)
-            (self.project / file).write_text(text)
-            self.sh("git", "add", file)
-        self.sh("git", "commit", "-qm", "idea")
-        self.sh("git", "push", "-qf", "origin", "HEAD:idea")
-        self.sh("git", "checkout", "-q", "main")
-        self.github(protected=True, pr={"9": {"title": title, "headRefName": "idea", "author": "dana", **more}})
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from case import CAN_CONFINE, ROOT, Case, github_app
 
 
 class Path_(Case):
-    def test_an_issue_lands_and_is_recorded(self):
-        self.agent('echo two >> app; keep two; say "Two is there."; echo \'{"cost_usd": 0.5}\' > "$FACTORY_RUN_DIR/usage.json"')
-        self.land()
-        self.assertEqual(self.main("app"), "one\ntwo")
-        self.assertEqual(self.github()["issue"]["7"]["state"], "CLOSED")
-        self.assertEqual(self.github()["pr"]["8"]["headRefName"], "factory/issue-7")
-        self.assertIn("Two is there.", self.github()["issue"]["7"]["comments"][0]["body"])
-        self.assertIn("Landed on `main`", self.said())
-        built, landed = self.records()
-        self.assertEqual((built["outcome"], built["cost_usd"], landed["outcome"], landed["by"]), ("proposed", 0.5, "landed", "build"))
-        self.assertEqual((landed["total"]["cost_usd"], landed["total"]["first_try"]), (0.5, True))
-        self.assertEqual(self.branches(), ["factory-records", "main"])
-        self.assertIn("landed", self.sh(self.project / ".factory/factory", "status"))
-        self.sh("git", "pull", "-q", "origin", "main")
-        self.sh("git", "revert", "-m", "1", "--no-edit", "HEAD")  # one change comes out in one go
-        self.assertEqual((self.project / "app").read_text(), "one\n")
-
     def test_a_failed_check_goes_back_to_the_agent(self):
         self.agent('if [ $TURN = 1 ]; then echo bad >> app; else grep -q "fast check" "$FACTORY_RUN_DIR/prompt.md"; sed s/bad/good/ app > new; mv new app; fi; keep x')
         self.land()
@@ -333,6 +183,7 @@ run('credential', 'fill', feed='protocol=https\\nhost=github.com\\n\\n')
         script = """
 import sys
 from pathlib import Path
+import re
 sys.path.insert(0, '.factory')
 from core.basics import gh
 from core.work import with_pictures
@@ -411,6 +262,56 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
         page = self.at / "page.html"
         self.run_("dashboard", "--file", page)
         self.assertIn("Made it small again", page.read_text())
+
+    def full_check(self, script="! grep -q broken app"):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('full_check = ""', 'full_check = "sh full"'))
+        (self.project / "full").write_text(f"{script}\n")
+        self.commit("long tests")
+
+    def test_long_tests_that_pass_wake_no_agent(self):
+        self.full_check("echo left > behind; ! grep -q broken app")
+        self.agent("exit 1")
+        self.run_("run", "tests")
+        run, = self.records()
+        self.assertEqual((run["outcome"], run["turns"], run["tool"]), ("passed", [], ""))
+        head = self.sh("git", "rev-parse", "HEAD")
+        self.assertEqual([r["commit"] for r in self.records("passed")], [head])
+        self.assertIn("nothing new", self.run_("run", "tests", code=10))
+
+    def test_long_tests_that_fail_wake_an_agent_to_repair_them(self):
+        self.full_check()
+        self.grow("broken\n")
+        self.agent('grep -q "`full_check`, `sh full`, failed" "$FACTORY_RUN_DIR/prompt.md"; echo mended > app; keep mend; say "Mended"')
+        self.run_("run", "tests")
+        self.assertEqual(self.records()[-1]["outcome"], "proposed")
+        self.assertEqual(self.records("passed"), [])
+        self.go_on(but=("review",))
+        self.assertEqual(self.main("app"), "mended")
+        self.run_("run", "tests")  # its own repair is run too, and costs nothing
+        self.assertEqual(self.records()[-1]["outcome"], "passed")
+
+    def test_nothing_is_released_that_the_long_tests_have_not_passed_on(self):
+        self.probe("""echo '{"name":"size","value":1}'""")
+        self.full_check()
+        self.grow("broken\n")
+        self.run_("run", "measure")
+        said = self.run_("release")
+        self.assertIn("hasn't passed on the latest commit", said)
+        self.assertIn("so it is run first", said)
+        self.assertIn("nothing was released", self.run_("release", "1", code=1))
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "tag"), "")
+        self.grow("fine\n")
+        self.run_("run", "measure")
+        self.assertIn("released v1", self.run_("release", "1"))
+        self.assertNotIn("full_check", self.run_("release"))
+
+    def test_a_commit_that_passed_is_not_tested_again_for_a_release(self):
+        self.probe("""echo '{"name":"size","value":1}'""")
+        self.full_check()
+        self.run_("run", "measure")
+        self.run_("run", "tests")
+        self.assertNotIn("sh full", self.run_("release", "1"))
 
     def test_an_agent_with_nothing_new_to_look_at_does_not_start(self):
         self.agent('say "All fine"')
@@ -545,11 +446,6 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
                 get(path, host)
             self.assertEqual(wrong.exception.code, code)
             wrong.exception.close()
-
-    def test_every_agent_is_in_the_settings(self):
-        self.assertIn("security", self.run_("agents", "--names"))
-        (self.project / ".factory/agents/stray").mkdir()
-        self.assertIn("missing for: stray", self.run_("agents", "--names", code=1))
 
     def test_a_trial_cannot_change_what_an_agent_may_do(self):
         script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build', 'free')"

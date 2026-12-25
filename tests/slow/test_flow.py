@@ -8,13 +8,13 @@ import sys
 import time
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_factory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import case
 
 PROBLEM = '{"problems": [{"title": "Two is counted twice", "what": "In app, two is there twice. See it with cat app.", "serious": %s}]}'
 
 
-class Flow(test_factory.Case):
+class Flow(case.Case):
     def setting(self, *pairs, commit="settings"):
         config = self.project / ".factory/factory.toml"
         text = config.read_text()
@@ -63,14 +63,6 @@ class Flow(test_factory.Case):
         return {s["context"].removeprefix("factory/"): s["state"] for s in data.get("statuses", {}).get(head, [])}
 
     # --- gates and repairs
-
-    def test_what_a_gate_refuses_is_repaired_and_then_lands(self):
-        self.idea("one\nbad\n")
-        self.agent('grep -q "fast check" "$FACTORY_RUN_DIR/prompt.md"; grep -q "An idea" "$FACTORY_RUN_DIR/prompt.md"; echo good > app; keep good; say "Made it good."')
-        self.assertEqual(self.go_on(but=("review",))[0], ["gate", "fix", "merge"])
-        self.assertEqual(self.main("app"), "good")
-        landed = self.records()[-1]
-        self.assertEqual((landed["repaired"], landed["total"]["first_try"], landed["by"]), (["fixed"], False, ""))
 
     def test_after_two_repairs_a_person_is_asked_and_the_answer_goes_on(self):
         """The gate here checks more than the project's own check, so what satisfies the one that repairs isn't enough."""
@@ -193,14 +185,14 @@ class Flow(test_factory.Case):
         self.assertEqual(self.python(script), "[('build', '7')]")
 
     def test_one_app_is_enough_where_nothing_has_to_be_approved(self):
-        self.setting((f'approver  = "{test_factory.github_app.APPROVER}"', 'approver  = ""'))
+        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
         self.github(issue={"7": {"title": "Add two"}})
         self.agent("echo two >> app; keep two")
         self.land()
         self.assertEqual((self.pull()["mergedBy"], self.pull().get("reviews")), ("demo-factory", None))
 
     def test_a_merge_that_github_refuses_is_said_and_tried_later(self):
-        self.setting((f'approver  = "{test_factory.github_app.APPROVER}"', 'approver  = ""'))
+        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
         self.assertEqual((self.results()["merge"], self.jobs()), ("PENDING", []))

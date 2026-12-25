@@ -109,10 +109,14 @@ def release(version=""):
         for c in data["changes"]:
             print(f"  {c['commit'][:9]} {c['title']}{'' if c['measured'] else '   (not measured yet)'}{'   (not reviewed yet)' if c['reviewed'] is False else ''}")
         print(f"\n`factory release VERSION` releases {ready[:9] or 'nothing: no version has been measured yet'}.")
+        full = settings()["project"].get("full_check")
+        if full and ready and not records.passed(ready, full):
+            print(f"`full_check` hasn't passed on {ready[:9]}, so it is run first, and nothing is released if it fails.")
         return 0
     if not ready:
         raise Stuck("no version has been measured yet; `factory run measure` does that")
     tag = "v" + version.lstrip("v")
+    test_first(ready)
     command = settings()["project"].get("release")
     if command:
         work = Work("release")
@@ -126,6 +130,22 @@ def release(version=""):
     mirror("tag", "-a", tag, ready, "-m", f"Release {tag}")
     mirror("push", "-q", "origin", f"refs/tags/{tag}")
     print(f"released {tag} from {ready[:9]}")
+
+
+def test_first(commit):
+    """Nothing is released that `full_check` hasn't passed on."""
+    command = settings()["project"].get("full_check")
+    if not command or records.passed(commit, command):
+        return
+    work = Work("release")
+    try:
+        work.checkout(commit)
+        wrong = work.full_check()
+    finally:
+        work.close()
+    if wrong:
+        raise Stuck(f"{wrong}\n\nSo nothing was released")
+    records.note_pass(commit, command)
 
 
 def show_trials():

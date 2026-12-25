@@ -17,7 +17,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      person to say: only compiling or linting is fine to start with. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
    - `try` runs the product for a person.
-   - `full_check` is the whole test suite, `release` gives the product to customers. Leave empty what doesn't exist.
+   - `full_check` is the whole test suite, `release` gives the product to customers. Leave empty what doesn't exist. Nothing is released that
+     `full_check` hasn't passed on.
    - `[phases]` names the project's own build and test scripts, if it has any, so that the dashboard can say where the time went.
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
 4. **Give the factory its own identity.** Everything it does on GitHub, it does as a GitHub App, so it shows up as `NAME[bot]`. It never uses a person's
