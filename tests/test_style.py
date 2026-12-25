@@ -79,6 +79,22 @@ class Style(Case):
             self.assertIn(f'"value": "{value}"', said)
         self.assertIn('"total": 6', said)
 
+    def test_it_finds_numeric_colors_in_css_inside_other_files(self):
+        self.enable()
+        self.guide()
+        gradient = ".a { background: linear-gradient(\n  red,\n  #000\n); }\n"
+        (self.project / "ui.vue").write_text(f"<style scoped>\n{gradient}</style>\n<p>\n  #456\n</p>\n")
+        (self.project / "ui.svelte").write_text("<style>\n.b { box-shadow: 0 0 1px\n  #111\n}\n/* see #457 */\n</style>\n")
+        (self.project / "ui.html").write_text('<div style="background: linear-gradient(red,\n  #222\n)"></div>\n<p>\n  #458\n</p>\n')
+        (self.project / "ui.tsx").write_text("const a = `linear-gradient(rgb(1, 2, 3),\n  #333\n)`\n  #459\n")
+        self.commit("ui")
+        self.agent('say "Some."')
+        self.run_("run", "style")
+        said = self.prompt()
+        for value in ("#000", "#111", "#222", "#333", "rgb(1, 2, 3)"):
+            self.assertIn(f'"value": "{value}"', said)
+        self.assertIn('"total": 5', said)
+
     def test_as_a_gate_it_passes_what_has_no_ui_and_judges_what_has(self):
         self.enable("pull")
         self.guide()
