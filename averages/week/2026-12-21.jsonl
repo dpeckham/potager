@@ -3,16 +3,16 @@
 {"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 7234.0, "n": 3}
 {"of": "agent", "name": "minutes", "agent": "measure", "sum": 0.2667, "n": 2}
 {"of": "agent", "name": "minutes", "agent": "gate", "sum": 11.8333, "n": 4}
-{"of": "agent", "name": "minutes", "agent": "merge", "sum": 0.4333, "n": 3}
-{"of": "request", "name": "minutes", "sum": 53.9166, "n": 3}
-{"of": "request", "name": "waited", "sum": 252.1, "n": 3}
-{"of": "request", "name": "first", "sum": 300, "n": 3}
-{"of": "request", "name": "ai", "sum": 2.9567, "n": 3}
-{"of": "request", "name": "programs", "sum": 50.96, "n": 3}
-{"of": "request", "name": "check", "sum": 15.535, "n": 3}
+{"of": "agent", "name": "minutes", "agent": "merge", "sum": 0.5833, "n": 4}
+{"of": "request", "name": "minutes", "sum": 66.0333, "n": 4}
+{"of": "request", "name": "waited", "sum": 264.95, "n": 4}
+{"of": "request", "name": "first", "sum": 400, "n": 4}
+{"of": "request", "name": "ai", "sum": 3.3384, "n": 4}
+{"of": "request", "name": "programs", "sum": 62.695, "n": 4}
+{"of": "request", "name": "check", "sum": 23.0067, "n": 4}
 {"of": "agent", "name": "minutes", "agent": "fix", "sum": 18.5167, "n": 3}
 {"of": "agent", "name": "cost", "agent": "fix", "sum": 0.3743, "n": 2}
 {"of": "agent", "name": "minutes", "agent": "review", "sum": 4.4833, "n": 4}
 {"of": "agent", "name": "minutes", "agent": "build", "sum": 53.7166, "n": 3}
 {"of": "agent", "name": "cost", "agent": "build", "sum": 1.0318, "n": 3}
-{"of": "request", "name": "cost", "sum": 0.9187, "n": 2}
+{"of": "request", "name": "cost", "sum": 1.0318, "n": 3}
