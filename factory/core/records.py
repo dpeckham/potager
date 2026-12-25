@@ -108,7 +108,15 @@ def values(rows):
 def measures(r):
     since = lambda key: datetime.datetime.fromisoformat(r[key]).timestamp()
     return {"minutes": r["seconds"] / 60, "cost": r.get("cost_usd"), "waited": (since("landed") - since("asked")) / 60 if r.get("asked") else None,
-            "first": 100 * bool(r.get("first_try"))}
+            "first": 100 * bool(r.get("first_try")), **split(r)}
+
+
+def split(r):
+    """Minutes of a run in the AI, in ordinary programs, and in the fast check, which is one of those programs."""
+    spent = r.get("phases")
+    if not spent:  # it is from before this was kept
+        return {}
+    return {"model": spent.get("model", 0) / 60, "programs": sum(v for k, v in spent.items() if k != "model") / 60, "checking": spent.get("checking", 0) / 60}
 
 
 def averaged(before, rows):

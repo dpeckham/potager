@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import records
+from . import phases, records
 from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, base, dumps, gh, out, read_toml, refresh, sha, tell
 from .work import Work, with_pictures
 
@@ -136,7 +136,9 @@ class Run(Work):
                 if self.again:
                     self.answer = first
                     return self.done("compared")
+                before = time.time()
                 commit = self.land(self.message(first))
+                self.landing += time.time() - before
                 if commit:
                     break
                 self.say(f"{base()} moved on meanwhile, so it is checked again")
@@ -164,8 +166,9 @@ class Run(Work):
         for key in ("tokens_in", "tokens_cached", "tokens_out", "cost_usd"):
             if any(key in t for t in self.turns):
                 self.record[key] = round(sum(t.get(key, 0) for t in self.turns), 4)
-        self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, said=(why or self.answer)[:4000],
-                           landed=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, checks=self.checks,
+                           landing=round(self.landing, 1), said=(why or self.answer)[:4000], landed=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        self.record["phases"] = phases.of_run(self.record)
         if outcome != "done" or self.answer:
             records.add({"runs": [self.record]}, {f"{self.record['folder']}/{name}": text for name, text in self.texts.items()})
         took = summary(self.record)

@@ -33,6 +33,7 @@ for r in runs[-60:]:
             spent[part["what"][:100]] = spent.get(part["what"][:100], 0) + part["seconds"]
     most = ", ".join(f"{s}s on `{w}`" for w, s in sorted(spent.items(), key=lambda x: -x[1])[:4] if s > 20)
     print(f"- {r['at']} {summary(r)}, {r['outcome']}{' in the trial ' + r['trial'] if r.get('trial') else ''}: {r.get('title') or r.get('said', '').split(chr(10))[0][:120]}"
-          + (f". Longest: {most}" if most else ""))
+          + (f". Longest: {most}" if most else "")
+          + (". Where the time went: " + ", ".join(f"{k} {v:.0f}s" for k, v in r["phases"].items()) if r.get("phases") else ""))
 print("\n## Trials so far\n")
 print("\n".join(f"- {t['name']}: {t['hunch']} {t.get('decision', '')}" for t in trials.finished()) or "None.")

@@ -69,6 +69,10 @@ class Case(unittest.TestCase):
         return [json.loads(line) for p in git("ls-tree", "-r", "--name-only", "factory-records") if p.startswith("days/") and p.endswith(f"/{name}.jsonl")
                 for line in git("show", f"factory-records:{p}")]
 
+    def averages(self, size):
+        git = lambda *a: self.sh("git", "--git-dir", self.remote, *a).splitlines()
+        return [json.loads(line) for p in git("ls-tree", "-r", "--name-only", "factory-records", f"averages/{size}/") for line in git("show", f"factory-records:{p}")]
+
     def main(self, file):
         return self.sh("git", "--git-dir", self.remote, "show", f"main:{file}")
 
@@ -312,6 +316,41 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
         (self.project / "app").write_text("bad\n")
         self.commit("break it")
         self.assertIn("failed with 1", self.sh(self.project / ".factory/factory", "check", code=1))
+
+    def test_a_run_says_where_its_time_went(self):
+        """Half a second of reading, then a second of tests with a search beside them, and a check that fails once."""
+        (self.project / "check").write_text("sleep 1; ! grep -q bad app\n")
+        self.commit("a slow check")
+        self.agent("""python3 - <<'P'
+import json, os, time
+now, file = time.time(), open(os.environ["FACTORY_RUN_DIR"] + "/trace.jsonl", "a")
+for key, tool, what, began, ended in ("1", "Read", "", 0, .5), ("2", "Bash", "cargo test | tail", .5, 1.5), ("3", "Grep", "", 1, 1.4):
+    print(json.dumps({"at": now + began, "step": key, "tool": tool, "what": what}), file=file)
+    print(json.dumps({"at": now + ended, "step": key, "seconds": ended - began}), file=file)
+file.write('{"at": 1')  # stopped while it wrote
+P
+sleep 2.5
+if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
+        self.build()
+        run = self.records()[0]
+        self.assertEqual([c["passed"] for c in run["checks"]], [False, True])
+        self.assertAlmostEqual(run["phases"]["reading"], 1, delta=.1)
+        self.assertAlmostEqual(run["phases"]["testing"], 2, delta=.1)
+        self.assertGreaterEqual(run["phases"]["checking"], 2)
+        self.assertGreater(run["phases"]["model"], 1)
+        self.assertAlmostEqual(sum(run["phases"].values()), run["seconds"], delta=1)
+        names = {row["name"] for row in self.averages("day") if row["of"] == "request"}
+        self.assertLessEqual({"model", "programs", "checking"}, names)
+
+    def test_what_a_command_is_for(self):
+        ask = "import json, sys; from core.phases import of_command; print(json.dumps([of_command(c, {'testing': 'scripts/smoke'}) for c in json.load(sys.stdin)]))"
+        want = {"cargo test -p a | tail -5": "testing", "cargo test --no-run": "building", "cd /x && A=1 mise exec -- cargo build 2>&1 | tail": "building",
+                "grep -rn 'cargo test' .": "reading", "cat > a <<'E'\ncargo test; it's\nE": "editing", "cat > a <<E && cargo test\nx\nE": "testing",
+                "bash -lc 'npm run test'": "testing", "for c in a b; do timeout 60 pytest $c; done": "testing", "# don't run cargo test\nls": "reading",
+                "sed -n 1,5p a": "reading", "sed -i s/a/b/ a": "editing", "ls 2>/dev/null": "reading", "cargo build > log 2>&1": "building",
+                "/x/scripts/smoke --all": "testing", "cat scripts/smoke": "reading", "git commit -m 'cargo test; now'": "other", "echo 'unclosed": "other", "": "other"}
+        done = subprocess.run([sys.executable, "-c", ask], cwd=self.project / ".factory", env=self.env, input=json.dumps(list(want)), capture_output=True, text=True, check=True)
+        self.assertEqual(dict(zip(want, json.loads(done.stdout))), want)
 
     def test_in_a_fork_github_is_the_repository_of_origin(self):
         (self.at / "bin").mkdir()

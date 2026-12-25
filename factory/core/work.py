@@ -11,6 +11,7 @@ import subprocess
 import time
 import urllib.request
 
+from . import phases
 from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, Stuck, alive, base, gh, lock, machine, mirror, out, refresh,
                      settings, sha)
 
@@ -48,6 +49,7 @@ class Work:
         self.dir.mkdir(parents=True)
         (self.dir / "pid").write_text(str(os.getpid()))
         self.child, self.claimed, self.user, self.turns, self.texts, self.answer = None, None, None, [], {}, ""
+        self.checks, self.landing = [], 0
 
     def say(self, text):
         print(f"[{time.time() - self.started:5.0f}s] {text}", flush=True)
@@ -184,7 +186,9 @@ class Work:
             "FACTORY_MODEL": setup.get("model", ""), "FACTORY_EFFORT": setup.get("effort", ""), "FACTORY_SHIELD": str(HERE / "tools/shield")},
             f"turn-{turn}/agent")
         read = lambda file: json.loads((folder / file).read_text()) if (folder / file).is_file() else {}
-        self.turns.append({"seconds": round(time.time() - before), **read("usage.json"), "spent": read("spent.json")})
+        after = time.time()
+        self.turns.append({"seconds": round(after - before), **read("usage.json"), "spent": read("spent.json"),
+                           "phases": phases.of_turn(folder / "trace.jsonl", before, after, self.settings.get("phases"))})
         answer = folder / "result.md"
         self.answer = answer.read_text().strip() if answer.is_file() else ""
         self.texts.update({f"prompt-{turn}.md": text, f"answer-{turn}.md": self.answer})
@@ -228,7 +232,9 @@ class Work:
         command = self.settings["project"].get("check")
         if command:
             self.say(f"checking: {command}")
+            before = time.time()
             code, log = self.shielded(command, "check")
+            self.checks.append({"seconds": round(time.time() - before, 1), "passed": not code})
             if code:
                 return f"The fast check, `{command}`, failed with {code}:\n\n```\n{log[-6000:]}\n```"
         return ""

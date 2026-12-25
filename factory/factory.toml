@@ -12,6 +12,9 @@ notify     = ""       # how to reach people: a script in tools/, such as slack
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
 # "open a roadbook" = "critical"
 
+[phases]              # this project's own commands, by what they do: reading, editing, building or testing. core/phases.py knows the common ones
+# testing = '(\S*/)?scripts/smoke\b'
+
 [reach]               # folders outside its checkout that a build may use, such as a compiler's cache. Never one with logins in it
 read  = []
 write = []             # such as "{local}/cache", with the tool told in [env] to keep its cache there. {local} is .factory/local

@@ -8,7 +8,7 @@ import re
 import time
 import webbrowser
 
-from . import records, trials
+from . import phases, records, trials
 from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, web
 
 PAGE = HERE / "core/dashboard.html"
@@ -55,8 +55,9 @@ def gather():
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen),
             "agents": [about(name, setup, every, runs, undone) for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
-            "trials": trials.running(), "finished": trials.finished(),
-            "runs": [{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit")} for r in runs[::-1]]}
+            "phases": phases.ORDER, "trials": trials.running(), "finished": trials.finished(),
+            "runs": [{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks")}
+                     | {"turns": [{k: t.get(k) for k in ("seconds", "phases", "cost_usd", "tokens_in", "tokens_cached", "tokens_out")} for t in r.get("turns", [])]} for r in runs[::-1]]}
 
 
 def advise(worse, changes, seen):
