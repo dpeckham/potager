@@ -30,7 +30,7 @@ testing  = []
 [env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
 MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"
 
-[tools]               # the version of each agent tool, which mise gets and runs. "latest", or a number to stay on. "" is the one on this machine's PATH
+[tools]               # the version of each agent tool, which mise gets and runs. "latest", or a number to stay on. Never the ones that people here use themselves
 claude = "latest"
 codex  = "latest"
 pi     = "latest"

@@ -29,18 +29,24 @@ def reach():
 
 
 def program(name):
-    """Where a tool is. mise gets and finds it, in the version that factory.toml asks for.
+    """Where a tool is. mise gets and finds it, in the version that factory.toml asks for. Never the person's own: the factory has its own.
 
     This isn't in the sandbox yet, and mise runs what a mise.toml tells it to. So it never looks from the checkout, where an agent could have written one."""
     version = os.environ.get("FACTORY_TOOL_VERSION", "latest")
-    if not version:
-        found = shutil.which(name)
-        return found or finish(1, "", error=f"{name} isn't on the PATH. With a version under [tools] in factory.toml, mise gets it")
+    if not re.fullmatch(r"latest|\d[\w.+-]*", version):  # for mise, "system" and "path:..." are the person's own
+        finish(1, "", error=f'{name} = "{version}" under [tools] in factory.toml has to be "latest" or a number')
     if not shutil.which("mise"):
-        finish(1, "", error=f'mise isn\'t installed, and it is what gets {name}. (`{name} = ""` under [tools] in factory.toml uses the one on the PATH)')
+        finish(1, "", error=f'mise isn\'t installed, and it is what gets {name}')
     done = subprocess.run(["mise", "exec", f"{name}@{version}", "--", "sh", "-c", 'command -v "$0"', name], cwd="/", text=True, capture_output=True,
                           env={**os.environ, "MISE_ACTIVATE_AGGRESSIVE": "1"})  # or another one that is earlier on the PATH is found
-    return done.stdout.strip() if done.returncode == 0 else finish(1, "", error=f"mise couldn't get {name} {version}: {done.stderr.strip()[-1500:]}")
+    if done.returncode:
+        finish(1, "", error=f"mise couldn't get {name} {version}: {done.stderr.strip()[-1500:]}")
+    # Without the tool, mise can still go on, and then this finds the person's own.
+    found = done.stdout.strip()
+    where = subprocess.run(["mise", "where", f"{name}@{version}"], cwd="/", text=True, capture_output=True)
+    if where.returncode or not Path(found).resolve().is_relative_to(Path(where.stdout.strip()).resolve()):
+        finish(1, "", error=f"mise doesn't have {name} {version}, and {found or 'nothing'} is what would run instead. `mise install {name}@{version}` gets it. {done.stderr.strip()[-1500:]}")
+    return found
 
 
 def temporary():

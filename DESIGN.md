@@ -361,7 +361,7 @@ check = "mise exec -- make test"   # without this, the project's own
   than that goes, and so does the branch's history when a month ends. If this becomes unwieldy we will use a database; only
   `core/records.py` knows how it is stored.
 - **One small launcher for each agent tool** is all that knows how to call it. Changing the agent for a job is changing a word.
-  mise gets the tools, in the versions that `factory.toml` names.
+  mise gets the tools, in the versions that `factory.toml` names. The factory never uses the ones that a person has: if mise can't get a tool, the job stops.
 - **An agent is told only what is in the factory.** Not the instructions, skills, hooks or settings that the project or the person has for the same
   tool, and nothing that an earlier agent left behind. So what an agent does follows from `.factory`, and a trial compares what it says it compares.
 - **A rule means the same in every tool.** Each one asks `tools/_policy.py` before each step. If that can't answer, the step isn't done. It steers an

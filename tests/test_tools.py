@@ -1,5 +1,6 @@
 """The real tools with a model that is played, so it costs nothing. One that isn't installed is skipped. Run: python3 -m unittest discover tests"""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -40,7 +41,7 @@ class Tools(test_factory.Case):
         """Has the builder use a tool, with a login that leads to the played model."""
         version = self.installed(tool)
         if version is None:
-            self.skipTest(f"{tool} isn't installed")
+            self.skipTest(f"mise has no {tool}. `mise install {tool}` gets it")
         for path, text in PLANTED.items():
             (self.project / path).parent.mkdir(parents=True, exist_ok=True)
             (self.project / path).write_text(text)
@@ -60,12 +61,12 @@ class Tools(test_factory.Case):
         (self.project / ".factory/local/machine.toml").write_text(f"[{tool}]\nenv = {{ {values} }}\n")
 
     def installed(self, tool):
-        """The version mise has, so that a test never downloads one, or "" for one that is only on the PATH."""
+        """The version mise has, so that a test never downloads one. Never the person's own, because the factory doesn't use that either."""
         if shutil.which("mise"):
             found = json.loads(subprocess.run(["mise", "ls", "--installed", "--json", tool], cwd="/", capture_output=True, text=True).stdout or "[]")
             if found:
                 return found[-1]["version"]
-        return "" if shutil.which(tool) else None
+        return None
 
     def lands(self):
         self.land()
@@ -88,18 +89,17 @@ class Tools(test_factory.Case):
 
     def codex(self):
         self.give("codex", {})
-        real = shutil.which("codex")
-        if "/shims/" in real:  # mise's stand-in would find the one below, and that one the stand-in
-            real = shutil.which("codex", path=":".join(p for p in self.env["PATH"].split(":") if not p.endswith("/shims")))
-            if not real:
-                self.skipTest("codex is only there through mise's shim")
-        config = self.project / ".factory/factory.toml"
-        config.write_text(re.sub(r'^(codex *= )".*?"', r'\1""', config.read_text(), flags=re.M))
+        real = subprocess.run(["mise", "exec", f"codex@{self.installed('codex')}", "--", "sh", "-c", "command -v codex"], cwd="/", capture_output=True, text=True,
+                              check=True, env={**os.environ, "MISE_ACTIVATE_AGGRESSIVE": "1"}).stdout.strip()
+        where = subprocess.run(["mise", "where", f"codex@{self.installed('codex')}"], cwd="/", capture_output=True, text=True, check=True).stdout.strip()
+        self.assertTrue(Path(real).resolve().is_relative_to(Path(where).resolve()), real)
         place = self.at / "bin"  # Codex is told where the model is on its command line, because the factory has it ignore its settings
         place.mkdir()
         provider = f'model_providers.played={{name="played", base_url="{self.model.url}/v1", wire_api="responses"}}'
-        (place / "codex").write_text(f"#!/bin/sh\nexec '{real}' -c 'model_provider=\"played\"' -c '{provider}' \"$@\"\n")
-        (place / "codex").chmod(0o755)
+        (place / "codex").write_text(f"#!/bin/sh\nshift\nexec '{real}' exec -c 'model_provider=\"played\"' -c '{provider}' \"$@\"\n")
+        (place / "mise").write_text(f'#!/bin/sh\n[ "$1" = exec ] && echo "{place}/codex" || echo "{place}"\n')  # so it is this one that mise has
+        for name in ("codex", "mise"):
+            (place / name).chmod(0o755)
         self.env["PATH"] = f"{place}:{self.env['PATH']}"
 
     def test_pi(self):
@@ -114,6 +114,26 @@ class Tools(test_factory.Case):
     def test_codex(self):
         self.codex()
         self.lands()
+
+    def test_the_persons_own_tool_is_never_used_instead(self):
+        """mise goes on without a tool that it couldn't get, and then the first one on the PATH would run."""
+        self.only("build")
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('"fake"', '"claude"'))
+        self.commit("claude")
+        places = self.at / "own"
+        places.mkdir()
+        for name, does in (("claude", f"touch {self.at}/ran"), ("mise", f'case $1 in exec) echo "{places}/claude";; *) echo "not installed" >&2; exit 1;; esac')):
+            (places / name).write_text(f"#!/bin/sh\n{does}\n")
+            (places / name).chmod(0o755)
+        self.env["PATH"] = f"{places}:{self.env['PATH']}"
+        self.assertIn("mise doesn't have claude latest", self.build(code=1))
+        for version in ("", "system", f"path:{places}"):
+            with self.subTest(version):
+                config.write_text(re.sub(r'^(claude *= ).*', lambda m: f'{m[1]}"{version}"', config.read_text(), flags=re.M))
+                self.commit("another version")
+                self.assertIn('has to be "latest" or a number', self.build(code=1))
+        self.assertFalse((self.at / "ran").exists())
 
     def test_a_login_cannot_carry_instructions(self):
         """An agent can write in the login folder, so it could leave something there for the ones after it."""
