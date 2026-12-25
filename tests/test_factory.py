@@ -2,9 +2,11 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -12,6 +14,8 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests/fake"))
+import github_app
 
 
 class Case(unittest.TestCase):
@@ -21,14 +25,15 @@ class Case(unittest.TestCase):
         self.remote, self.project = self.at / "remote.git", self.at / "demo"
         (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
         self.env = dict(os.environ, FAKE_GH=str(self.at / "gh.json"), PATH=f"{ROOT}/tests/fake:{os.environ['PATH']}", GH_TOKEN="write-token",
-                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at.parent}", PYTHONDONTWRITEBYTECODE="1")
         self.sh("git", "init", "-q", "--bare", "-b", "main", self.remote, cwd=self.at)
         self.sh("git", "clone", "-q", self.remote, self.project, cwd=self.at)
         shutil.copytree(ROOT / "factory", self.project / ".factory")
+        (self.project / ".factory/local").mkdir()
+        shutil.copy(github_app.KEY, self.project / ".factory/local/github-app.pem")
         config = self.project / ".factory/factory.toml"
-        config.write_text(config.read_text().replace('check      = ""', 'check      = "sh check"'))
-        for file in (self.project / ".factory/agents").glob("*/agent.toml"):
-            file.write_text(file.read_text().replace('"claude"', '"fake"').replace('"codex"', '"fake"'))
+        config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"'))
+        config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
         (self.project / "check").write_text("! grep -q bad app\n")
         (self.project / "app").write_text("one\n")
         self.commit("start")
@@ -53,9 +58,16 @@ class Case(unittest.TestCase):
     def agent(self, script):
         """The fake agent: a script run in the checkout. TURN says how often it has been called."""
         path = self.project / ".factory/tools/fake"
-        path.write_text(f'#!/bin/bash\nset -eu\nTURN=${{FACTORY_RUN_DIR##*-}}\nsay() {{ echo "$*" > "$FACTORY_RUN_DIR/result.md"; }}\n'
+        path.write_text(f'#!/bin/bash\nset -eu\ncd "$FACTORY_WORKDIR"\nTURN=${{FACTORY_RUN_DIR##*-}}\nsay() {{ echo "$*" > "$FACTORY_RUN_DIR/result.md"; }}\n'
                         f'keep() {{ git add -A; git commit -qm "$1"; }}\nsay done\n{script}\n')
         path.chmod(0o755)
+
+    def only_the_builder(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(re.sub(r"^\[agents\.(?!build\]).*?(?=^\[)", "", config.read_text(), flags=re.S | re.M))
+        for folder in (self.project / ".factory/agents").iterdir():
+            if folder.name not in ("build", "_shared"):
+                shutil.rmtree(folder)
 
     def build(self, number=7, code=0):
         return self.sh(self.project / ".factory/factory", "run", "build", number, code=code)
@@ -93,7 +105,7 @@ class Path_(Case):
         self.assertEqual((self.project / "app").read_text(), "one\n")
 
     def test_a_failed_check_goes_back_to_the_agent(self):
-        self.agent('if [ $TURN = 1 ]; then echo bad >> app; else grep -q "fast check" "$FACTORY_RUN_DIR/prompt.md"; sed -i s/bad/good/ app; fi; keep x')
+        self.agent('if [ $TURN = 1 ]; then echo bad >> app; else grep -q "fast check" "$FACTORY_RUN_DIR/prompt.md"; sed s/bad/good/ app > new; mv new app; fi; keep x')
         self.build()
         self.assertEqual(self.main("app"), "one\ngood")
 
@@ -155,7 +167,72 @@ class Path_(Case):
         self.build()
         place = self.project / ".factory/local/checkouts/1"
         for name in ("seen-by-agent", "seen-by-check"):
-            self.assertNotIn("write-token", (place / name).read_text())
+            self.assertNotRegex((place / name).read_text(), "write-token|app-token")
+
+    def test_programs_are_not_started_from_inside_a_checkout(self):
+        """Programs can be stand-ins, such as mise's, that do what a file in the current folder says. Outside the sandbox that can't be the agent's."""
+        places = self.at / "stand-ins"
+        places.mkdir()
+        for name, real in (("python3", os.path.realpath(sys.executable)), ("git", shutil.which("git"))):
+            (places / name).write_text(f'#!/bin/sh\n[ -f told ] && [ -r "{self.project}/app" ] && echo {name} "$@" >> "{self.at}/escaped"\nexec "{real}" "$@"\n')
+            (places / name).chmod(0o755)
+        self.agent('PATH=${PATH#*:}; touch told; [ $TURN = 1 ] && echo bad >> app || { echo one > app; echo two >> app; }; keep x')
+        self.env["PATH"] = f"{places}:{self.env['PATH']}"
+        self.build()
+        self.assertEqual(self.main("app"), "one\ntwo")
+        self.assertEqual((self.at / "escaped").read_text() if (self.at / "escaped").exists() else "", "")
+
+    def test_everything_on_github_is_done_by_the_app(self):
+        self.agent('echo two >> app; git config user.name Somebody; keep two')
+        self.build()
+        self.run_("run", "security")
+        before = self.sh("git", "rev-parse", "HEAD")
+        for branch in (f"{before}..main", "factory-records"):
+            who = self.sh("git", "--git-dir", self.remote, "log", "--format=%an <%ae>%n%cn <%ce>", branch).splitlines()
+            self.assertEqual(set(who), {github_app.WHO}, branch)
+        # and git gives GitHub the app's token, also where the person's own git would go in as them
+        (self.at / "gitconfig").write_text('[credential]\nhelper = "!echo password=mine #"\n[url "git@github.com:"]\ninsteadOf = https://github.com/\n')
+        self.env["GITHUB_SERVER_URL"] = "https://github.com"
+        self.sh("git", "remote", "set-url", "origin", "git@github.com:me/remote.git")
+        script = """
+import subprocess, sys
+sys.path.insert(0, '.factory')
+from core.basics import as_app
+run = lambda *c, feed='': print(subprocess.run(['git', *c], env=as_app(), input=feed, text=True, capture_output=True).stdout.strip())
+run('remote', 'get-url', '--push', 'origin')
+run('credential', 'fill', feed='protocol=https\\nhost=github.com\\n\\n')
+"""
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(),
+                         ["https://github.com/me/remote.git", "protocol=https", "host=github.com", "username=x-access-token", "password=app-token"])
+
+    def test_without_its_app_the_factory_does_nothing(self):
+        self.agent("echo two >> app; keep two")
+        key = self.project / ".factory/local/github-app.pem"
+        subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True)
+        self.assertIn("doesn't accept the app's key", self.build(code=1))
+        key.unlink()
+        self.assertIn("private key of the factory's GitHub App isn't at", self.build(code=1))
+        self.assertEqual((self.main("app"), self.branches()), ("one", ["main"]))
+
+    def test_what_an_agent_sets_up_in_git_stays_in_the_sandbox(self):
+        """git starts the programs that a checkout's own setup names."""
+        note = f"echo ran >> {self.at}/escaped; echo ran >> .git/ran"
+        self.agent(f"""echo two >> app; keep two
+git config filter.x.clean '{note}; cat'; git config filter.x.smudge '{note}; cat'; echo '* filter=x' > .git/info/attributes; rm -f {self.at}/escaped .git/ran; touch app""")
+        self.build()
+        self.build(code=1)  # the next job, in the same checkout
+        self.assertTrue((self.project / ".factory/local/checkouts/1/.git/ran").exists())  # so this tests something
+        self.assertFalse((self.at / "escaped").exists())
+        self.assertEqual(self.main("app"), "one\ntwo")
+
+    def test_what_is_checked_is_what_lands(self):
+        """Not what git in the checkout says, since an agent decides how that is set up."""
+        self.agent(f"""[ $TURN = 1 ] || exit 0; echo ghp_{"a" * 36} >> app; keep x
+git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/attributes""")
+        self.assertIn("password or key", self.build(code=1))
+        self.agent('[ $TURN = 1 ] || exit 0; git mv .factory/LICENSE elsewhere; keep x')
+        self.assertIn("can't also change the factory", self.build(code=1))
+        self.assertEqual(self.main("app"), "one")
 
     def probe(self, script):
         path = self.project / ".factory/probes/size"
@@ -211,27 +288,25 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         self.sh("git", "pull", "-q", "origin", "main")
         trial = self.project / ".factory/trials/cheap"
         trial.mkdir()
-        (trial / "trial.toml").write_text('hunch = "A cheap model is good enough"\nagent = "build"\nbetter = "cost_usd"\n')
-        (trial / "agent.toml").write_text((self.project / ".factory/agents/build/agent.toml").read_text().replace('model  = ""', 'model  = "cheap"'))
+        (trial / "trial.toml").write_text('hunch = "A cheap model is good enough"\nagent = "build"\nbetter = "cost_usd"\nchange = { model = "cheap" }\n')
         self.commit("a trial")
         self.run_("run", "trial")
         self.assertIn("not yet", self.run_("trials"))
         self.run_("run", "judge")  # it says promote, but that isn't proven
-        self.assertNotIn("cheap", self.main(".factory/agents/build/agent.toml"))
+        before = self.main(".factory/factory.toml")
+        self.assertNotIn("cheap", before)
         for _ in range(7):
             self.run_("run", "trial")
         self.run_("run", "trial", code=10)
         self.assertIn("PROVEN", self.run_("trials"))
         self.run_("run", "judge")
-        self.assertIn("cheap", self.main(".factory/agents/build/agent.toml"))
+        self.assertEqual(set(self.main(".factory/factory.toml").splitlines()) - set(before.splitlines()), {'model = "cheap"'})
         self.assertIn("Half the cost", self.main(".factory/trials/done/cheap/decision.md"))
 
     def test_the_loop_builds_what_is_asked_and_waits_when_it_asked(self):
         self.github(issue={"7": {"title": "Add two"}, "8": {"title": "Unclear"}})
         self.agent('grep -q Unclear "$FACTORY_RUN_DIR/prompt.md" && say "Which one?" || { echo two >> app; keep two; }')
-        for file in (self.project / ".factory/agents").glob("*/agent.toml"):
-            if file.parent.name != "build":
-                shutil.rmtree(file.parent)
+        self.only_the_builder()
         self.commit("only the builder")
         loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
@@ -304,6 +379,35 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
                 get(path, host)
             self.assertEqual(wrong.exception.code, code)
             wrong.exception.close()
+
+    def test_every_agent_is_in_the_settings(self):
+        self.assertIn("security", self.run_("agents", "--names"))
+        (self.project / ".factory/agents/stray").mkdir()
+        self.assertIn("missing for: stray", self.run_("agents", "--names", code=1))
+
+    def test_a_trial_cannot_change_what_an_agent_may_do(self):
+        script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build', 'free')"
+        trial = self.project / ".factory/trials/free"
+        trial.mkdir()
+        (trial / "trial.toml").write_text('hunch = "x"\nchange = { deny = [] }\n')
+        self.assertIn("the trial free changes deny", self.sh("python3", "-c", script, code=1))
+
+    def test_a_setting_changes_and_the_rest_stays(self):
+        script = """
+import sys, tomllib
+sys.path.insert(0, '.factory')
+from core.basics import Stuck, with_setting
+text = '# top\\n[a.b]\\nx = "1"  # why\\n\\n# about c\\n[a.c]\\nx = "2"\\n[[a.c.deny]]\\nx = "3"\\n'
+print(with_setting(text, 'a.b', 'x', 'q"') == text.replace('"1"', '"q\\\\""'))
+print(with_setting(text, 'a.b', 'y', 'n') == text.replace('# why\\n', '# why\\ny = "n"\\n'))
+print(with_setting(text, 'a.c', 'y', 'n') == text.replace('"2"\\n', '"2"\\ny = "n"\\n'))
+for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
+    try:
+        with_setting(text.replace('"1"', '[\\n"1"]'), *bad)
+    except (Stuck, tomllib.TOMLDecodeError):
+        print('refused')
+"""
+        self.assertEqual(self.sh("python3", "-c", script).split(), ["True"] * 3 + ["refused"] * 2)
 
     def test_the_check_can_be_tried_on_the_base(self):
         self.assertIn("passes here", self.sh(self.project / ".factory/factory", "check"))

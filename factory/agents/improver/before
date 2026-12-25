@@ -14,14 +14,15 @@ if not runs or not records.news("improver"):
 if trials.running():
     print("a trial is still running")
     sys.exit(NOTHING)
-print("""The factory is `.factory`: each agent is a folder in `.factory/agents`, and `.factory/agents/_shared` is what they are all told.
+print("""The factory is `.factory`: `factory.toml` has every setting, each agent has a folder in `.factory/agents` with what it is told, and
+`.factory/agents/_shared` is what they are all told.
 
-To propose a trial, make a folder `.factory/trials/<short-name>` and commit it. In it goes the builder's `agent.toml` or `prompt.md` as you would
-have it, whole, and a `trial.toml`:
+To propose a trial, make a folder `.factory/trials/<short-name>` and commit it, with a `trial.toml` in it:
 
     hunch  = "What you think will be better, and why"
     agent  = "build"       # the only one that can be tried for now
     better = "cost_usd"    # the number that should fall: cost_usd, seconds or tokens_out
+    change = { model = "..." }  # `tool`, `model` or `effort`. To try another prompt, leave this out and put the whole `prompt.md` beside it
 
 Change one thing only. Its work is compared with the builder's on the same jobs until the difference can't be luck.
 """)

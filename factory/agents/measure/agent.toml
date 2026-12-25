@@ -1,3 +1,0 @@
-about  = "Runs every probe on what just landed. A script, with no agent"
-when   = "main"
-alone  = true       # nothing else runs on this machine meanwhile. Beside a build, everything seems slow

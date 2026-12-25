@@ -1,5 +1,5 @@
 # The factory for this project. This file and everything beside it is the project's own copy: change what you like.
-# Each agent has a folder of its own in agents/. Logins don't belong here: they go in local/machine.toml, which git ignores.
+# Every setting is here. Logins aren't: they go in local/machine.toml, which git ignores.
 
 [project]
 base       = "main"   # the branch work lands in
@@ -8,6 +8,9 @@ full_check = ""       # every test, however long it takes. The `tests` agent run
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
+
+[github]              # the factory's own GitHub App. All it does there is done by this app, as its [bot], and never by a person
+client_id = ""        # its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
 
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
 # "open a roadbook" = "critical"
@@ -18,6 +21,86 @@ write = []
 
 [env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
 MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"
+
+[tools]               # the version of each agent tool, which mise gets and runs. "latest", or a number to stay on. "" is the one on this machine's PATH
+claude = "latest"
+codex  = "latest"
+pi     = "latest"
+
+# What no agent may do, whichever tool runs it. An agent can have more of these, as [[agents.NAME.deny]], but not fewer.
+#   run  = "git push *"   a command. `*` stands for anything, also nothing
+#   edit = "docs/*"       files, from the top of the checkout. `*` goes into folders too
+#   why  = "..."          what the agent is told, so it does something else instead
+# This steers an agent early. What holds one that wants around it is the sandbox, and the check before its work lands.
+
+[[deny]]
+run = "git push *"
+why = "Don't push. Commit your work, and a script checks it and lands it after you."
+
+# The agents. What each is told is in agents/NAME/prompt.md, after which comes agents/_shared. A script beside it called `before` says whether there is
+# anything to do, `after` acts on the answer and prints what to commit it with, and `run` does the job without an agent.
+#   when    = "issue", "main" (when something lands), or a time: 30m, 6h, 1d, 1w
+#   tool    = one of the launchers in tools/: claude, codex or pi
+#   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
+#   on      = "intel": only on a machine that says it `is` this in local/machine.toml
+#   alone   = true: nothing else runs on the machine meanwhile
+#   changes = a pattern for the only files it may change
+
+[agents.build]
+about = "Builds what an issue asks for. A pull request is already built, so it is only checked and landed"
+when  = "issue"
+tool  = "claude"
+
+[agents.docs]
+about = "Keeps the documentation true"
+when  = "1d"
+tool  = "claude"
+
+[agents.packaging]
+about = "Keeps the product installable on everything it supports"
+when  = "1d"
+tool  = "claude"
+
+[agents.security]
+about = "Finds and repairs security problems"
+when  = "1d"
+tool  = "codex"
+
+[agents.tests]
+about = "Runs the whole test suite, which is too slow for the path to main, and repairs what broke"
+when  = "1d"
+tool  = "claude"
+
+[agents.tidy]
+about = "Clears up after fast work"
+when  = "1w"
+tool  = "claude"
+
+[agents.measure]
+about = "Runs every probe on what just landed. A script, with no agent"
+when  = "main"
+alone = true          # beside a build, everything seems slow
+
+[agents.performance]
+about = "Wins back what got slower, bigger or hungrier. Runs only when a number got worse"
+when  = "main"
+tool  = "claude"
+
+[agents.improver]
+about   = "Looks for ways to make the factory better, and proposes a trial"
+when    = "1w"
+tool    = "claude"
+changes = '\.factory/trials/'
+
+[agents.trial]
+about = "Does a finished job again with a trial's setup, to compare. A script that starts the builder"
+when  = "main"
+
+[agents.judge]
+about   = "Decides which trials become the factory"
+when    = "1d"
+tool    = "codex"
+changes = '\.factory/'
 
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/new-factory"

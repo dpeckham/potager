@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -24,6 +26,44 @@ def prompt():
 def reach():
     """What the project adds to what an agent can reach."""
     return json.loads(os.environ.get("FACTORY_REACH", "{}"))
+
+
+def program(name):
+    """Where a tool is. mise gets and finds it, in the version that factory.toml asks for.
+
+    This isn't in the sandbox yet, and mise runs what a mise.toml tells it to. So it never looks from the checkout, where an agent could have written one."""
+    version = os.environ.get("FACTORY_TOOL_VERSION", "latest")
+    if not version:
+        found = shutil.which(name)
+        return found or finish(1, "", error=f"{name} isn't on the PATH. With a version under [tools] in factory.toml, mise gets it")
+    if not shutil.which("mise"):
+        finish(1, "", error=f'mise isn\'t installed, and it is what gets {name}. (`{name} = ""` under [tools] in factory.toml uses the one on the PATH)')
+    done = subprocess.run(["mise", "exec", f"{name}@{version}", "--", "sh", "-c", 'command -v "$0"', name], cwd="/", text=True, capture_output=True,
+                          env={**os.environ, "MISE_ACTIVATE_AGGRESSIVE": "1"})  # or another one that is earlier on the PATH is found
+    return done.stdout.strip() if done.returncode == 0 else finish(1, "", error=f"mise couldn't get {name} {version}: {done.stderr.strip()[-1500:]}")
+
+
+def temporary():
+    """For what a tool keeps meanwhile: in the checkout, where git doesn't see it, not in the folder everyone shares."""
+    folder = Path(WORKDIR) / ".git/tmp"
+    folder.mkdir(exist_ok=True)
+    return str(folder)
+
+
+def may_i():
+    """The command that a tool asks before each step, as one line of shell. All it needs is in this run's folder, which an agent can't change."""
+    shutil.copy(Path(__file__).resolve().parent / "_policy.py", RUN / "policy.py")
+    ask = RUN / "may-i"
+    ask.write_text("#!/bin/sh\n" + shlex.join([sys.executable, "-I", str(RUN / "policy.py"), str(RUN / "policy.json"), WORKDIR]) + " || exit 2\n")
+    ask.chmod(0o755)
+    return shlex.quote(str(ask))
+
+
+def nothing_in_login(*names):
+    """A login folder is kept between runs. What would steer every agent after this one doesn't belong in it."""
+    found = [str(Path(HOME) / name) for name in names if (Path(HOME) / name).exists()]
+    if found:
+        finish(1, "", error=f"The factory's agents are only told what is in the factory, but this would be read too: {', '.join(found)}. Take it out.")
 
 
 class Watch:
@@ -78,12 +118,14 @@ def same(command):
 
 
 def launch(command, text, env, shield=True, login=HOME, read=lambda event: ()):
-    """Starts the AI tool where it can reach only its checkout, its own login and what this run gave it to read."""
+    """Starts the AI tool where it can reach only its checkout, its own login and what this run gave it to read.
+
+    One that brings its own sandbox isn't in one yet when it starts, so it starts outside the checkout and has to be told where that is."""
     if shield:
-        command = [os.environ["FACTORY_SHIELD"], "--read", str(RUN), "--write", WORKDIR, "--write", login,
+        command = [sys.executable, os.environ["FACTORY_SHIELD"], "--read", str(RUN), "--write", WORKDIR, "--write", login,
                    "--", *command]
     watch, lines, errors = Watch(read), [], []
-    child = subprocess.Popen(command, env={**os.environ, **env}, cwd=WORKDIR, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    child = subprocess.Popen(command, env={**os.environ, **env}, cwd=WORKDIR if shield else RUN, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
 
     def feed():

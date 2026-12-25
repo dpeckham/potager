@@ -1,6 +1,7 @@
 """What everything here shares: this project, its settings, git and GitHub."""
 import contextlib
 import fcntl
+import functools
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import re
 import socket
 import subprocess
 import tomllib
+
+from .github import ALONE, SERVER, App, Refused
 
 HERE = Path(__file__).resolve().parent.parent
 PROJECT, LOCAL = HERE.parent, HERE / "local"
@@ -49,8 +52,34 @@ def machine():
 
 
 def agents():
-    """Every agent: its name and its agent.toml."""
-    return {p.parent.name: read_toml(p) for p in sorted((HERE / "agents").glob("*/agent.toml"))}
+    """Every agent: its name and its settings."""
+    return settings().get("agents", {})
+
+
+def with_setting(text, table, key, value):
+    """The text of a TOML file with one setting changed, and everything a person wrote around it kept."""
+    lines = text.splitlines()
+    header = lambda line: re.match(r"\s*\[+\s*([^\]]+?)\s*\]", line)
+    start = next((i for i, line in enumerate(lines) if header(line) and header(line)[1] == table), None)
+    if start is None:
+        raise Stuck(f"there is no [{table}]")
+    end = next((i for i in range(start + 1, len(lines)) if header(lines[i])), len(lines))
+    setting = re.compile(rf"""(\s*{re.escape(key)}\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s#]+)(.*)""")
+    at = next((i for i in range(start + 1, end) if setting.fullmatch(lines[i])), None)
+    if at is not None:
+        before, _, after = setting.fullmatch(lines[at]).groups()
+        lines[at] = before + dumps(value) + after
+    else:
+        last = max(i for i in range(start, end) if lines[i].strip() and not lines[i].lstrip().startswith("#"))
+        lines.insert(last + 1, f"{key} = {dumps(value)}")
+    new, meant = "\n".join(lines) + "\n", tomllib.loads(text)
+    inner = meant
+    for part in table.split("."):
+        inner = inner[part]
+    inner[key] = value
+    if tomllib.loads(new) != meant:  # it is written in a way this doesn't know
+        raise Stuck(f"couldn't change `{key}` in [{table}] without changing something else")
+    return new
 
 
 def base():
@@ -58,6 +87,27 @@ def base():
 
 
 BASE = "refs/remotes/origin/" + settings()["project"]["base"]
+
+
+def origin():
+    """Where the project is, as this folder was told, without what the person's git makes of it."""
+    return out(["git", "config", "--get", "remote.origin.url"], PROJECT)
+
+
+@functools.cache
+def app():
+    found = re.search(r"([^/:]+/[^/:]+?)(?:\.git)?/?$", origin())
+    if not found:
+        raise Stuck(f"the remote `origin` isn't on GitHub: {origin()}")
+    return App(settings().get("github", {}).get("client_id", ""), machine().get("github", {}).get("private_key") or LOCAL / "github-app.pem", found[1])
+
+
+def as_app():
+    """The environment for whatever the factory does on GitHub."""
+    try:
+        return app().env()
+    except Refused as refused:
+        raise Stuck(str(refused))
 
 
 @contextlib.contextmanager
@@ -79,16 +129,16 @@ def alive(pid):
 
 
 def mirror(*args, check=True, feed=None, env=None):
-    """git with the person's login. It never runs inside a checkout, where an agent could have changed git's setup."""
-    return out(["git", *SAFE, *args], MIRROR, env={**os.environ, **env} if env else None, check=check, feed=feed)
+    """git as the factory's app. It never runs inside a checkout, where an agent could have changed git's setup."""
+    own = as_app() if args[0] in ("push", "fetch", "commit-tree", "tag") else {**os.environ, **ALONE}
+    return out(["git", *SAFE, *args], MIRROR, env={**own, **(env or {})}, check=check, feed=feed)
 
 
 def refresh():
     with lock("mirror"):
         if not MIRROR.is_dir():
-            address = out(["git", "remote", "get-url", "origin"], PROJECT)
             out(["git", "init", "-q", "--bare", MIRROR])
-            mirror("remote", "add", "origin", address)
+        mirror("config", "remote.origin.url", f"{SERVER}/{app().repository}.git")
         mirror("fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*")
     if mirror("rev-parse", "-q", "--verify", BASE, check=False).returncode:
         raise Stuck(f"there is no branch `{base()}` on GitHub; `base` in factory.toml should name the one work lands in")
@@ -100,7 +150,7 @@ def sha(ref):
 
 
 def gh(*args, check=True):
-    return out(["gh", *args], PROJECT, check=check)
+    return out(["gh", *args], PROJECT, as_app(), check)
 
 
 def web():

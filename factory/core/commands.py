@@ -1,10 +1,9 @@
 """The commands people type."""
-import os
 import re
 import subprocess
 
 from . import dashboard, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, base, mirror, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, base, mirror, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -28,12 +27,15 @@ def show_agents(names=""):
     """With --names it only reads the settings, which is how a changed factory is checked."""
     settings()
     runs = [] if names else (refresh(), records.runs())[1]
+    told = {p.name for p in (HERE / "agents").iterdir() if p.is_dir() and not p.name.startswith("_")}
+    if told ^ set(agents()):
+        raise Stuck(f"every agent needs [agents.NAME] in factory.toml and a folder agents/NAME. One is missing for: {', '.join(sorted(told ^ set(agents())))}")
     for name, setup in agents().items():
         for key in ("about", "when"):
             if key not in setup:
-                raise Stuck(f"agents/{name}/agent.toml has no `{key}`")
+                raise Stuck(f"[agents.{name}] in factory.toml has no `{key}`")
         if not re.fullmatch(r"issue|main|\d+(\.\d+)?[mhdw]", setup["when"]):
-            raise Stuck(f"agents/{name}/agent.toml: `when` is issue, main, or a time such as 1d")
+            raise Stuck(f"[agents.{name}] in factory.toml: `when` is issue, main, or a time such as 1d")
         last = next((r for r in reversed(runs) if r["agent"] == name), None)
         print(f"{name:<12} {setup['when']:<6} {setup.get('tool') or 'script':<7} {setup['about']}" + (f"\n{'':<12} last: {last['at']} {last['outcome']}" if last else ""))
 
@@ -61,7 +63,7 @@ def check():
 
 def try_it():
     project = settings()["project"]
-    out(["git", "pull", "--ff-only", "-q", "origin", project["base"]], PROJECT)
+    out(["git", "pull", "--ff-only", "-q", "origin", project["base"]], PROJECT, as_app())
     return subprocess.call(project["try"], shell=True, cwd=PROJECT)
 
 
@@ -84,7 +86,7 @@ def release(version=""):
         work = Work("release")
         try:
             work.checkout(ready)
-            code = subprocess.call(command, shell=True, cwd=work.place, env={**os.environ, "VERSION": version.lstrip("v")})
+            code = subprocess.call(command, shell=True, cwd=work.place, env={**as_app(), "VERSION": version.lstrip("v")})
         finally:
             work.close()
         if code:

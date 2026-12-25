@@ -1,4 +1,0 @@
-about  = "Builds what an issue asks for. A pull request is already built, so it is only checked and landed"
-when   = "issue"
-tool   = "claude"
-model  = ""         # empty means the tool's own choice

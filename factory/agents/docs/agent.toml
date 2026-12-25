@@ -1,4 +1,0 @@
-about  = "Keeps the documentation true"
-when   = "1d"
-tool   = "claude"
-model  = ""         # empty means the tool's own choice

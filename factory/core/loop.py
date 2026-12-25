@@ -11,7 +11,7 @@ import sys
 import time
 
 from . import records
-from .basics import BASE, HERE, LOCAL, NOTHING, OURS, PROJECT, Stuck, agents, base, gh, lock, machine, mirror, out, refresh, sha, tell
+from .basics import BASE, HERE, LOCAL, NOTHING, OURS, PROJECT, Stuck, agents, as_app, base, gh, lock, machine, mirror, out, refresh, sha, tell
 
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
@@ -108,7 +108,7 @@ class Loop:
         """The factory itself changes on the base branch too. This folder follows it, unless somebody is working in it."""
         if out(["git", "branch", "--show-current"], PROJECT) == base() and not out(["git", "status", "--porcelain", "--untracked-files=no"], PROJECT):
             before = out(["git", "rev-parse", "HEAD:.factory"], PROJECT)
-            out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, check=False)
+            out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, as_app(), check=False)
             if out(["git", "rev-parse", "HEAD:.factory"], PROJECT) != before:
                 print("the factory changed; the next runs use the new one", flush=True)
                 self.show()

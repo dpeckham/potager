@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Claude Code, without anything of the person's: its own login folder, no user settings, no memory."""
+"""Claude Code, with its own login folder and without anything of the person's or the project's: no settings, instructions, skills or memory."""
 import json
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _tool import EFFORT, HOME, MODEL, RUN, WORKDIR, finish, launch, prompt
+from _tool import EFFORT, HOME, MODEL, RUN, finish, launch, may_i, program, prompt, temporary
 
-settings = {"permissions": {"deny": ["Bash(git push *)", "Bash(git push)"]}, "autoMemoryEnabled": False}
-# Claude Code reads CLAUDE.md in every folder above the checkout. Those belong to the person.
-above = [str(p / name) for p in Path(WORKDIR).resolve().parents
-         for name in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")]
-settings["claudeMdExcludes"] = [*above, str(Path(HOME) / "CLAUDE.md")]
+settings = {"autoMemoryEnabled": False,
+            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": may_i()}]}]},
+            "pluginConfigs": {"cc-plugin-agents-md@builtin": {"options": {"instructionFiles": "managed-only"}}}}  # no AGENTS.md
 (RUN / "claude-settings.json").write_text(json.dumps(settings, indent=2))
 
-command = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
-           "--setting-sources", "project", "--settings", str(RUN / "claude-settings.json"), "--add-dir", str(RUN),
-           "--permission-mode", "bypassPermissions"]  # the sandbox is what holds it; the deny rules above still count
+command = [program("claude"), "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config",
+           "--setting-sources", "", "--disable-slash-commands", "--settings", str(RUN / "claude-settings.json"), "--add-dir", str(RUN),
+           "--permission-mode", "bypassPermissions"]  # the sandbox is what holds it; the hook above is still asked
 if MODEL:
     command += ["--model", MODEL]
 if EFFORT:
@@ -32,7 +30,8 @@ def steps(event):
             yield "end", part["tool_use_id"]
 
 
-env = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+env = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+       "CLAUDE_CODE_TMPDIR": temporary()}  # on a Mac it would use /tmp, which the sandbox hides
 if Path(HOME) != Path.home() / ".claude":
     env["CLAUDE_CONFIG_DIR"] = HOME
 done = launch(command, prompt(), env, read=steps)

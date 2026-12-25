@@ -1,7 +1,6 @@
 """One run of one agent: its `before` script, the agent, its `after` script, the check, landing, and the record of it all."""
 import hashlib
 import json
-import os
 import re
 import shutil
 import signal
@@ -9,8 +8,8 @@ import subprocess
 import sys
 import time
 
-from . import records
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, base, dumps, gh, out, read_toml, refresh, sha, tell
+from . import records, trials
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, agents, as_app, base, dumps, gh, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -26,8 +25,8 @@ class Run(Work):
 
     def __init__(self, name, number=None, trial=None, again=None):
         self.folder = HERE / "agents" / name
-        if not (self.folder / "agent.toml").is_file():
-            raise Stuck(f"there is no agent called {name}. There are: {', '.join(p.parent.name for p in (HERE / 'agents').glob('*/agent.toml'))}")
+        if name not in agents():
+            raise Stuck(f"there is no agent called {name}. There are: {', '.join(agents())}")
         super().__init__(name)
         self.name, self.number, self.trial, self.again, self.item = name, number, trial, again, None
         self.setup, self.prompt, mark = self.told(name, trial)
@@ -39,18 +38,21 @@ class Run(Work):
     @staticmethod
     def told(name, trial=None):
         """An agent's settings and prompt, with a trial's in their place, and a mark that changes when either does."""
-        file = lambda f: next((p for p in (HERE / "trials" / (trial or "-") / f, HERE / "agents" / name / f) if p.is_file()), None)
-        setup, prompt = read_toml(file("agent.toml")), file("prompt.md")
+        setup = {**agents()[name], **(trials.change(trial) if trial else {})}
+        prompt = next((p for p in (HERE / "trials" / (trial or "-") / "prompt.md", HERE / "agents" / name / "prompt.md") if p.is_file()), None)
         text = prompt.read_text().strip() if prompt else ""
-        return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent")).encode()).hexdigest()[:10]
+        rules = dumps(settings().get("deny", []))
+        return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent") + rules).encode()).hexdigest()[:10]
 
     def script(self, name, *args):
-        """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the person's logins."""
+        """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the factory's login.
+
+        The checkout is in FACTORY_PLACE. It doesn't start there, for the reason that `call` gives."""
         path = self.folder / name
         if not path.is_file():
             return None
-        env = {**os.environ, "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
-        self.child = subprocess.Popen([str(path), *args], cwd=getattr(self, "place", PROJECT), env=env, text=True, stdout=subprocess.PIPE,
+        env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
+        self.child = subprocess.Popen([str(path), *args], cwd=PROJECT, env=env, text=True, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, start_new_session=True)
         said, wrong = self.child.communicate()
         code, self.child = self.child.returncode, None
@@ -120,7 +122,10 @@ class Run(Work):
         built = self.item and self.is_pull
         if not built:
             self.agent(self.setup, f"{self.prompt}\n\n{rules}\n\n---\n\n{asked}\n")
-            self.script("after")
+            did = self.script("after")
+            if did and self.git("status", "--porcelain"):
+                self.git("add", "-A")
+                self.git("commit", "-qm", did)
         first = self.answer
         if not built and self.git("rev-parse", "HEAD") == self.start and not self.git("status", "--porcelain"):
             if self.item:
@@ -184,6 +189,9 @@ class Run(Work):
         body = f"{body.strip()}\n\n<sub>{took}. What the agent was told and what it answered: `{self.record['folder']}` on the branch `{records.BRANCH}`.</sub>\n\n{OURS}"
         shown = [a for p in self.pictures() for a in ("--attach", str(p))]
         if not shown or gh(kind, "comment", number, "--body", body, *shown, check=False).returncode:
+            if shown:  # GitHub lets only some apps upload
+                self.say(f"the pictures couldn't be added to #{number}. They are in {self.dir}")
+                body = body.replace("\n\n<sub>", f"\n\n(It made pictures, but GitHub didn't take them from this app. They are on {MACHINE}, in `{self.dir}`.)\n\n<sub>", 1)
             gh(kind, "comment", number, "--body", body)
         if outcome == "landed" and not self.is_pull:  # GitHub marks a pull request merged by itself, once its commits are in the base
             gh("issue", "close", number)
@@ -193,6 +201,8 @@ class Run(Work):
     def pictures(self):
         """The ones the agent made of its work. It keeps them out of the commits."""
         shown = getattr(self, "place", self.dir) / ".git/show"
+        if shown.resolve() != shown:  # an agent led it somewhere else
+            return []
         found = [p for p in sorted(shown.glob("*")) if p.suffix in (".png", ".jpg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]
         return [shutil.copy(p, self.dir) for p in found if p.stat().st_mtime > self.started]
 
