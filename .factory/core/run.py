@@ -1,0 +1,585 @@
+"""One run of one agent, from the claim to the record of it all. What kind of job it is follows from the agent's `when`.
+
+  issue    builds what was asked for, and opens a pull request
+  pull     a gate: says whether a pull request may be merged
+  failed   repairs a pull request that was sent back
+  ready    merges one that every gate said yes to
+  merged   reviews one afterwards. What it finds becomes an issue
+  others   look after one thing on the base branch, and open a pull request with what they repaired
+"""
+import hashlib
+import json
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+from . import flow, phases, records, trials
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, mirror, out, refresh, settings, sha, tell
+from .work import Work, with_pictures
+
+
+FACTORY = r"\.factory/|\.agents/|\.claude/|\.github/|AGENTS\.md|CLAUDE\.md"  # what a request about the factory may change
+
+
+class Refused(Exception):
+    """A script looked at a pull request, and it isn't good enough. The message says why."""
+
+
+def shared(name):
+    return (HERE / "agents/_shared" / f"{name}.md").read_text().strip()
+
+
+def folder(name):
+    """Where an agent's prompt and scripts are. Two agents can share one, such as the same job on two kinds of machine."""
+    return HERE / "agents" / agents()[name].get("folder", name)
+
+
+class Run(Work):
+    """`again` is the record of a finished build to do once more with a trial's setup. Its work is compared, and never lands."""
+
+    def __init__(self, name, number=None, trial=None, again=None):
+        if name not in agents():
+            raise Stuck(f"there is no agent called {name}. There are: {', '.join(agents())}")
+        super().__init__(name)
+        self.folder = folder(name)
+        self.name, self.number, self.trial, self.again, self.item, self.pull = name, number, trial, again, None, None
+        self.setup, self.prompt, mark = self.told(name, trial)
+        self.record = {"run": self.id, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "agent": name, "machine": MACHINE, "folder": f"days/{records.today()}/{self.id}",
+                       "tool": self.setup.get("tool", ""), "model": self.setup.get("model", ""),
+                       "setup": mark,
+                       "factory": out(["git", "log", "-1", "--format=%h", "--", ".factory"], PROJECT)}
+
+    @staticmethod
+    def told(name, trial=None):
+        """An agent's settings and prompt, with a trial's in their place, and a mark that changes when either does."""
+        setup = {**agents()[name], **(trials.change(trial) if trial else {})}
+        prompt = next((p for p in (HERE / "trials" / (trial or "-") / "prompt.md", folder(name) / "prompt.md") if p.is_file()), None)
+        text = prompt.read_text().strip() if prompt else ""
+        rules = dumps(settings().get("deny", []))
+        return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent") + rules).encode()).hexdigest()[:10]
+
+    def script(self, name, *args):
+        """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the factory's login.
+
+        The checkout is in FACTORY_PLACE. It doesn't start there, for the reason that `call` gives."""
+        path = self.folder / name
+        if not path.is_file():
+            return None
+        env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
+        if self.pull:
+            env.update(FACTORY_PULL=str(self.pull.number), FACTORY_COMMIT=self.pull.sha)
+        self.child = subprocess.Popen([str(path), *args], cwd=PROJECT, env=env, text=True, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, start_new_session=True)
+        said, wrong = self.child.communicate()
+        code, self.child = self.child.returncode, None
+        if code == NOTHING:
+            self.say(said.strip() or "nothing to do")
+            raise SystemExit(NOTHING)
+        if code == REFUSED and self.pull:
+            raise Refused(said.strip() or f"{self.name} said no, and not why")
+        if code:
+            raise Stuck(f"{self.name}/{name} failed: {(wrong or said).strip()[-1500:]}")
+        return said.strip()
+
+    # --- what is asked
+
+    def conversation(self, item):
+        """An issue or a pull request in words, with its pictures."""
+        text = f"# {item.title} (#{item.number})\n\n{plain(item.body)}"
+        for _, who, said in item.said:
+            text += f"\n\n## {'The factory' if OURS in said else who} said\n\n{plain(said)}"
+        return with_pictures(text, self.dir / "pictures")
+
+    def issue(self, number):
+        """An issue, open or closed, or nothing if there is none."""
+        done = gh("issue", "view", str(number), "--json", flow.FIELDS + ",state", check=False)
+        return flow.Item(json.loads(done.stdout)) if done.returncode == 0 else None
+
+    def about(self, item):
+        """What the record says this run was for."""
+        self.item = item
+        self.record.update(number=item.number, title=item.title, url=item.url)
+        if not self.pull or not self.pull.agent or self.pull.issue:  # what an agent does by itself, nobody asked for
+            self.record["asked"] = item.data["createdAt"]
+        self.say(f"#{item.number}: {item.title}")
+
+    def due(self):
+        """Reads the pull request again now that this run has it, and stops if it no longer needs this."""
+        if not self.number:
+            raise SystemExit(f"which pull request? `factory run {self.name} NUMBER`")
+        self.pull = flow.one(self.number)
+        if not sha(self.pull.sha):
+            refresh()
+        asked = self.issue(self.pull.issue) if self.pull.issue else None
+        self.asked_in = asked
+        self.record["pull"] = self.pull.number
+        self.about(asked or self.pull)
+        if self.pull.state == "OPEN":
+            stage = flow.stage(self.pull, {asked.number: asked} if asked and asked.data["state"] == "OPEN" else {})
+            if self.name in stage.jobs:
+                return
+            self.say(f"there is nothing for {self.name} to do here: {stage.say}")
+        elif self.setup["when"] == "merged" and self.pull.state == "MERGED" and not self.pull.result(self.name):
+            return
+        else:
+            self.say(f"it is {self.pull.state.lower()}, so there is nothing to do")
+        raise SystemExit(NOTHING)
+
+    def whole_story(self):
+        """What a pull request is for, and what was said about it since."""
+        if self.asked_in:
+            return f"{self.conversation(self.asked_in)}\n\n---\n\nThe pull request for it:\n\n{self.conversation(self.pull)}"
+        return self.conversation(self.pull)
+
+    def scope(self):
+        """A pattern for the only files that this work may change. Nothing means: everything but the factory."""
+        by = self.pull.agent if self.pull else self.name
+        if by in agents() and agents()[by].get("changes"):
+            return agents()[by]["changes"]
+        title = self.pull.title if self.pull else self.item.title if self.item else ""
+        return FACTORY if title.lower().startswith("factory:") else ""
+
+    def errand(self):
+        """What an agent that looks after something is told: where it is, and what is new since it last looked."""
+        extra, since, new = self.script("before"), records.last_look(self.name), records.news(self.name)
+        if extra is None and not new:
+            self.say("nothing new since it last looked")
+            raise SystemExit(NOTHING)
+        where = f"You are in a checkout of `{base()}`."
+        if since:
+            where += f" You last looked at {since[:12]}. `git diff {since[:12]} HEAD` shows what changed since: {len(new)} pieces of work by others."
+        else:
+            where += " This is the first time you look at it."
+        return "\n\n".join(p for p in (where, extra) if p)
+
+    # --- the work
+
+    def work(self):
+        refresh()
+        kind = self.setup["when"]
+        if self.again:
+            return self.compare()
+        if kind in ("issue", "pull", "failed", "ready", "merged") and not self.number:
+            raise SystemExit(f"which one? `factory run {self.name} NUMBER`")
+        self.claim(flow.lock((self.name, *([str(self.number)] if self.number else []))))
+        {"issue": self.build, "pull": self.gate, "failed": self.fix, "ready": self.merge, "merged": self.review}.get(kind, self.look_after)()
+
+    def make(self, asked, rules):
+        """The agent does what it was asked, and goes on until nothing is wrong. Returns whether there is anything to show for it."""
+        self.texts["asked.md"] = asked
+        self.record["start"] = self.start
+        self.agent(self.setup, f"{self.prompt}\n\n{rules}\n\n---\n\n{asked}\n")
+        did = self.script("after")
+        if did and self.git("status", "--porcelain"):
+            self.git("add", "-A")
+            self.git("commit", "-qm", did)
+        if self.unchanged(self.start):
+            return False
+        self.finish(asked, rules)
+        return True
+
+    def unchanged(self, since):
+        return self.git("rev-parse", "HEAD") == since and not self.git("status", "--porcelain")
+
+    def finish(self, asked, rules):
+        """Sends the work back to the agent for as long as something is wrong with it. What it says about it stays what it said first."""
+        first = self.answer
+        while True:
+            wrong = self.problem(self.scope())
+            if not wrong:
+                break
+            self.say("not right yet: " + wrong.splitlines()[0])
+            before = self.git("rev-parse", "HEAD")
+            self.agent(self.setup, f"{shared('sent-back')}\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
+            if self.git("rev-parse", "HEAD") == before:  # it has nothing more to try, so going round again won't help
+                raise Stuck(f"{self.answer}\n\nWhat is still wrong: {wrong}")
+        self.record["first_try"] = len(self.turns) <= 1
+        self.answer = first or self.answer
+
+    def compare(self):
+        """A finished build once more, with a trial's setup."""
+        self.item = flow.Item({"number": self.again["number"], "title": self.again["title"], "url": self.again.get("url", ""), "body": "", "comments": []})
+        self.record.update({k: self.again[k] for k in ("number", "title", "url") if k in self.again}, trial=self.trial, again=self.again["run"])
+        self.claim(f"trial-{self.trial}-{self.again['number']}")
+        self.say(f"#{self.item.number}: {self.item.title}")
+        self.checkout(self.again["start"], alone=True)
+        if not self.make(self.again["asked_text"], shared("every-agent")):
+            raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
+        self.done("compared")
+
+    def build(self):
+        item = self.issue(self.number)
+        if not item or "/pull/" in item.url:
+            raise SystemExit(f"#{self.number} isn't an issue. A pull request goes through the gates by itself")
+        if item.data["state"] != "OPEN":
+            raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
+        self.about(item)
+        asked = self.conversation(item)
+        self.checkout(BASE)
+        if not self.make(asked, shared("every-agent")):
+            raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
+        self.open(item.title, f"{self.answer}\n\nCloses #{item.number}.")
+
+    def look_after(self):
+        """An agent that starts by itself."""
+        if (self.folder / "run").is_file():  # a job for a script alone
+            self.answer = self.script("run") or ""
+            return self.done("done")
+        asked = self.errand()
+        self.record["looked"] = sha(BASE)
+        self.checkout(BASE)
+        if not self.make(asked, shared("scheduled-agents") + "\n" + shared("every-agent")):
+            return self.done("nothing")
+        line = re.sub(r"[*#`]", "", self.answer.splitlines()[0]).strip().rstrip(".") if self.answer else "work"
+        self.open(f"{self.name}: {line}", self.answer)
+
+    def open(self, title, text):
+        """The work takes the place of the claim on its branch, and a pull request is opened from there."""
+        branch, claim = self.claimed
+        commit = self.deliver(branch, claim)
+        self.claimed = (branch, commit)  # so that it goes away again if there is no pull request for it
+        self.vouch(commit)
+        if self.item:  # before there is a pull request, or this issue would seem to have something new to say about it
+            self.tell_issue(f"{self.answer}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number, self.pictures())
+        self.record["pull"] = flow.propose(branch, title, f"{text}\n\n{self.small_print()}")
+        self.claimed = None
+        self.done("proposed")
+
+    def vouch(self, commit):
+        """The check just passed here on exactly this version, so a gate that would do the same on such a machine needn't."""
+        project, am = self.settings["project"], {*self.machine.get("is", [])}
+        for name in flow.of_kind("pull"):
+            setup = agents()[name]
+            if not setup.get("tool") and not (folder(name) / "run").is_file() and flow.command(name, project) == project.get("check", "") and (not setup.get("on") or setup["on"] in am):
+                flow.mark(commit, name, "success", f"Passed on {MACHINE}, where it was made")
+
+    # --- a pull request on its way
+
+    def gate(self):
+        """Whether this may be merged, as far as this gate is concerned. A script or the project's check says so, or an agent that reviews."""
+        self.due()
+        if self.setup.get("tool"):
+            return self.review_first(self.name)
+        self.checkout(self.pull.sha)
+        try:
+            if (self.folder / "run").is_file():
+                self.answer = self.script("run") or ""
+                wrong = ""
+            else:
+                wrong = self.problem(self.scope(), flow.command(self.name, self.settings["project"]))
+        except Refused as refused:
+            wrong = str(refused)
+        if wrong:
+            self.send_back(self.name, wrong)
+        else:
+            flow.mark(self.pull.sha, self.name, "success", f"Passed on {MACHINE}")
+        self.done("sent back" if wrong else "passed", wrong)
+
+    def send_back(self, name, wrong):
+        """The comment is for whoever fixes it, on whichever machine. It is there before the result is, so that nobody starts without it."""
+        self.say("sent back: " + wrong.splitlines()[0])
+        flow.comment("pr", self.pull.number, f"**Not ready yet**, says {name.removesuffix(flow.FIRST)}: {wrong.splitlines()[0]}\n\n<details><summary>All of it</summary>\n\n{wrong}\n\n</details>\n\n{sent_back(name, self.pull.sha)}")
+        flow.mark(self.pull.sha, name, "failure", wrong)
+
+    def fix(self):
+        """Repairs what was sent back, or does what a person said about the pull request."""
+        self.due()
+        pull, asked_in = self.pull, self.asked_in
+        spoke = OURS not in pull.last and bool(pull.said) or bool(asked_in and asked_in.said and OURS not in asked_in.last)
+        bad = [name for name, (state, _) in pull.results.items() if state == "failure"]
+        wrong = "\n\n".join(next((w for _, _, w in reversed(pull.said) if sent_back(name, pull.sha) in w), f"{name} said no.") for name in bad)
+        wrong = re.sub(r"</?details>|<summary>.*?</summary>|<!--.*?-->", "", wrong, flags=re.S).strip()
+        tries = self.setup.get("tries", 2)
+        if not spoke and pull.count(flow.FIXED) >= tries:
+            raise Stuck(f"It was repaired {tries} times, and still isn't right.\n\n{wrong}")
+        if pull.elsewhere:
+            raise Stuck(f"It comes from another repository, where the factory can't change it.\n\n{wrong}")
+        asked, rules = self.whole_story(), shared("every-agent")
+        if spoke:
+            beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in json.loads(gh("api", f"repos/{app().repository}/pulls/{pull.number}/comments?per_page=100"))]
+            wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + "\n".join(beside) if beside else "")) if w)
+        self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
+        self.checkout(pull.sha)
+        self.record["start"] = self.start
+        self.agent(self.setup, f"{self.prompt}\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
+        if self.unchanged(self.start):
+            if not (spoke and not bad and re.match(r"\W*go on\b", self.answer, re.I)):
+                raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
+            self.reply("Then it goes on as it is.", spoke)
+            return self.done("nothing")
+        self.finish(asked, rules)
+        commit = self.deliver(pull.branch, pull.sha)
+        self.vouch(commit)
+        self.reply(f"{self.answer}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
+        self.done("fixed")
+
+    def reply(self, text, spoke):
+        flow.comment("pr", self.pull.number, text)
+        if spoke and self.asked_in and self.asked_in.said and OURS not in self.asked_in.last:
+            flow.comment("issue", self.asked_in.number, plain(text))
+
+    def merge(self):
+        """No agent, and no judgement: every gate said yes to exactly these files. If the base moved on they are put together first, and looked at again."""
+        self.due()
+        pull = self.pull
+        if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
+            return self.catch_up()
+        flow.approve(pull)
+        told = plain(pull.body.split("<sub>")[0])
+        for wait in (3, 6, 0):  # GitHub needs a moment after something changed, and says no until then
+            commit, why = flow.merge(pull, f"{pull.title} (#{pull.number})", f"{told}\n\nAgent: {pull.agent or 'a person'}\nRun: {self.id}")
+            if commit or not wait:
+                break
+            time.sleep(wait)
+            refresh()
+            if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
+                return self.catch_up()
+        if not commit:
+            failing = [name for name, state in pull.others.items() if state == "failure"]
+            if failing:
+                self.send_back(self.name, f"{', '.join(failing)} failed on GitHub, and it doesn't merge this: {why}")
+            else:
+                flow.mark(pull.sha, self.name, "pending", f"GitHub doesn't merge it yet: {why}")
+            self.say(f"GitHub didn't merge it: {why}")
+            raise SystemExit(NOTHING)
+        refresh()
+        self.landed(commit)
+
+    def catch_up(self):
+        """Merges the newest base into the pull request. git does it alone, in the mirror, so nothing in the work can run. The gates then look at the result."""
+        pull = self.pull
+        done = mirror("merge-tree", "--write-tree", "--name-only", "--no-messages", BASE, pull.sha, check=False)
+        lines = [line for line in done.stdout.splitlines() if line]
+        if done.returncode == 1 and lines:
+            self.send_back(self.name, f"It conflicts with work that landed meanwhile, in {', '.join(lines[1:])}. Merge `{BASE}`, keep what both sides meant to do, and commit.")
+            return self.done("sent back", "It conflicts with work that landed meanwhile")
+        if done.returncode:
+            raise Stuck(f"git couldn't merge it: {(done.stderr or done.stdout).strip()[-600:]}")
+        if pull.elsewhere:
+            raise Stuck("it comes from another repository and is behind, and the factory can't change it there")
+        self.head = mirror("commit-tree", lines[0], "-p", pull.sha, "-p", BASE, "-m", f"Merge {base()} into {pull.branch}")
+        commit = self.deliver(pull.branch, pull.sha)
+        for name, agent in flow.gates(pull).items():
+            if agents()[agent].get("tool") and pull.result(name) == "success":  # a reviewer read the same change; only what is under it is new
+                flow.mark(commit, name, "success", "The same change, with newer work under it")
+        self.say(f"{base()} moved on meanwhile, so it is checked again together with that")
+        raise SystemExit(NOTHING)
+
+    def landed(self, commit):
+        """The end of the way. The record is of all the work on it, not only of this last step."""
+        pull = self.pull
+        mine = [r for r in records.runs() if r.get("pull") == pull.number and not r.get("trial")]
+        spent = {}
+        for r in mine:
+            for kind, seconds in (r.get("phases") or {}).items():
+                spent[kind] = round(spent.get(kind, 0) + seconds, 1)
+        seconds, cost = sum(r["seconds"] for r in mine), sum(r.get("cost_usd", 0) for r in mine)
+        repaired = [how for how, mark in (("fixed", flow.FIXED), ("tidied", flow.TIDIED)) if any(mark in said and OURS in said for _, _, said in pull.said)]
+        self.record.update(commit=commit, by=pull.agent, repaired=repaired, total={
+            "seconds": seconds, "phases": spent, "first_try": not repaired and all(r.get("first_try", True) for r in mine), **({"cost_usd": round(cost, 4)} if cost else {})})
+        for name in flow.reviewers():
+            if pull.result(name + flow.FIRST) == "success" and "tidied" not in repaired:
+                flow.mark(pull.sha, name, "success", "Reviewed before it was merged")
+        self.done("landed")
+        if pull.branch.startswith("factory/"):
+            self.push(pull.branch, pull.sha, "")
+        if self.asked_in:
+            self.tell_issue(f"Landed on `{base()}` in {commit}.", self.asked_in.number)
+            gh("issue", "close", str(self.asked_in.number))
+        if pull.branch.startswith("factory/take-out-"):  # not before now, or it would be built on top of what is broken
+            flow.ask(f"Build again: {pull.title.split('out: ', 1)[-1]}", f"This broke `{base()}`, so it was taken out. Build it again, so that the check passes with it. `git show` still has the commit.\n\n"
+                     f"{pull.body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT))
+
+    # --- reviews
+
+    def review(self):
+        """Afterwards, so that nobody waits for it. It repairs nothing: what it finds is an issue, which is built like any other."""
+        self.due()
+        if self.pull.state == "OPEN":
+            return self.review_first(self.name + flow.FIRST)
+        pull = self.pull
+        own = any(flow.TIDIED in said and OURS in said for _, _, said in pull.said)
+        setup = {**self.setup, **(self.setup.get("recheck", {}) if own else {})}
+        self.checkout(pull.merged)
+        where = f"This was merged as {pull.merged[:12]}. `git diff {pull.merged}^1 {pull.merged}` shows it. Change nothing: what you find is built by another agent."
+        if own:
+            repairs = [c for _, _, said in pull.said if flow.TIDIED in said for c in re.findall(r"\b[0-9a-f]{40}\b", said)]
+            where += f" A reviewer made a small repair to it, and nobody has looked at that. Look at it first: `git show {' '.join(repairs)}`."
+        problems = self.verdict(setup, where)
+        story = self.asked_in or pull
+        depth = 1 + max((int(n) for n in flow.FOUND.findall(story.body)), default=0)
+        filed = [self.file(p, depth, story) for p in problems]
+        self.record.update(found=len(problems), serious=sum(bool(p.get("serious")) for p in problems))
+        if filed:
+            flow.comment("pr", pull.number, "A review found something:\n\n" + "\n".join(f"- {url}" for url in filed))
+        flow.mark(pull.sha, self.name, "success", f"Found {len(problems)}" if problems else "Nothing wrong")
+        self.done("reviewed")
+
+    def file(self, problem, depth, story):
+        """Makes an issue of a problem. It has to stand by itself, because whoever builds it has seen none of this."""
+        pull, asks = self.pull, depth > 2  # a repair of a repair that is wrong again: more of the same won't help
+        text = (f"{problem['what']}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
+                f"That was for #{story.number}, {story.title}:\n\n{quoted(plain(story.body))}\n\n<!-- factory: found {depth} -->")
+        if asks:
+            text += "\n\nThis is the third time in a row that a repair needed a repair, so the factory stops here. Answer in a comment, and it goes on."
+        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([flow.URGENT] if problem.get("serious") else [])))
+        if asks:
+            tell(f"*A repair keeps going wrong:* {problem['title']}\n{url}")
+        return url
+
+    def verdict(self, setup, where):
+        """The reviewer's answer, as a list of problems."""
+        asked = self.whole_story()
+        self.texts["asked.md"] = asked
+        self.agent(setup, f"{self.prompt}\n\n{where}\n\n{shared('reviewer')}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
+        found = last_json(self.answer)
+        problems = found.get("problems") if found else None
+        if not isinstance(problems, list) or not all(isinstance(p, dict) and all(isinstance(p.get(k), str) and p[k].strip() for k in ("title", "what")) for p in problems):
+            raise Stuck(f"the reviewer gave no answer that a script can read: {self.answer[-600:]}")
+        return problems
+
+    def review_first(self, name):
+        """Before merging, for what can't wait. A small repair it can make itself, and scripts say what is small."""
+        pull, most = self.pull, self.setup.get("fix_lines", 20)
+        may = self.setup.get("may_fix", "never") == "trivial" and not pull.elsewhere and not any(flow.TIDIED in said and OURS in said for _, _, said in pull.said)
+        self.checkout(pull.sha)
+        clash = self.git("merge", "-q", "--no-edit", self.base, check=False).returncode
+        if clash:
+            self.git("merge", "--abort", check=False)
+        start = self.git("rev-parse", "HEAD")
+        where = f"This is about to be merged. `git diff {BASE}...HEAD` shows it."
+        if clash:
+            where += f" It conflicts with `{BASE}`." + (" If what both sides meant is clear, merge that, settle it and commit. Otherwise it is a problem, and you say so." if may else " That is a problem.")
+        where += (f" If all that is wrong is small, at most {most} lines in files it already changes and no tests, repair it and commit, and leave it out of the problems."
+                  if may else " Change nothing.")
+        problems = self.verdict(self.setup, where)
+        wrong = "\n\n".join(f"{p['title']}\n\n{p['what']}" for p in problems)
+        if clash and self.unchanged(start) and not wrong:
+            wrong = f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."
+        if not wrong and not self.unchanged(start):
+            wrong = self.problem(self.scope()) if may else "The reviewer changed something, and isn't meant to."
+            if may and not wrong:
+                wrong = self.beyond(pull, most)
+            self.record["tidied"] = "refused" if wrong else "kept"
+            if wrong:
+                change = self.git("diff", start, "--", ".")[:6000]
+                wrong = f"The reviewer's own repair wasn't taken: {wrong}\n\nThis is what it wanted to change:\n\n```diff\n{change}\n```"
+            else:
+                commit = self.deliver(pull.branch, pull.sha)
+                self.vouch(commit)
+                flow.comment("pr", pull.number, f"The reviewer made a small repair itself, in {commit}.\n\n{self.small_print()}\n\n{flow.TIDIED}")
+                flow.mark(commit, name, "success", "Good, after a small repair by the reviewer")
+                return self.done("passed")
+        if wrong:
+            self.send_back(name, wrong)
+        else:
+            flow.mark(pull.sha, name, "success", "Nothing wrong")
+        self.done("sent back" if wrong else "passed", wrong)
+
+    # --- telling and recording
+
+    def small_print(self):
+        seconds = round(time.time() - self.started)
+        return (f"<sub>{summary({**self.record, 'seconds': seconds, 'turns': self.turns, 'cost_usd': sum(t.get('cost_usd', 0) for t in self.turns)})}. "
+                f"What the agent was told and what it answered: `{self.record['folder']}` on the branch `{records.BRANCH}`.</sub>")
+
+    def done(self, outcome, why=""):
+        for key in ("tokens_in", "tokens_cached", "tokens_out", "cost_usd"):
+            if any(key in t for t in self.turns):
+                self.record[key] = round(sum(t.get(key, 0) for t in self.turns), 4)
+        self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, checks=self.checks, said=(why or self.answer)[:4000],
+                           landed=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        self.record["phases"] = phases.of_run(self.record["seconds"], self.turns, self.checks, self.landing)
+        if outcome == "landed":
+            total, own = self.record["total"], self.record["phases"]
+            total["seconds"] += self.record["seconds"]
+            total["phases"] = {k: round(total["phases"].get(k, 0) + own.get(k, 0), 1) for k in {**total["phases"], **own}}
+        if outcome != "done" or self.answer:
+            records.add({"runs": [self.record]}, {f"{self.record['folder']}/{name}": text for name, text in self.texts.items()})
+        self.say(f"{outcome}. {summary(self.record)}")
+        need = re.search(r"^\W*Needs a person:\W*(.+)", self.answer, re.M | re.S)
+        if need and not self.item:
+            text = need[1].strip()
+            url = flow.ask(f"{self.name} asks: {text.splitlines()[0][:120]}", f"{text}\n\nAnswer in a comment, and the factory goes on.")
+            tell(f"*The {self.name} agent needs you:* {text}\n{url}")
+
+    def tell_issue(self, text, number, pictures=()):
+        text = f"{text.strip()}\n\n{self.small_print()}"
+        shown = [a for p in pictures for a in ("--attach", str(p))]
+        if not shown or flow.comment("issue", number, text, *shown, check=False).returncode:
+            if shown:  # GitHub lets only some apps upload
+                self.say(f"the pictures couldn't be added to #{number}. They are in {self.dir}")
+                text = text.replace("\n\n<sub>", f"\n\n(It made pictures, but GitHub didn't take them from this app. They are on {MACHINE}, in `{self.dir}`.)\n\n<sub>", 1)
+            flow.comment("issue", number, text)
+
+    def stuck(self, why):
+        """Says so where it is seen: to the person who asked, or for what is nobody's fault, only in the result."""
+        kind = self.setup["when"]
+        if not self.again and self.item and kind == "issue":
+            self.tell_issue(f"**This didn't land.**\n\n{why}", self.item.number)
+            tell(f"*#{self.item.number} {self.item.title}* needs you: {why[:1500]}\n{self.item.url}")
+        elif self.pull and kind == "failed":
+            flow.comment("pr", self.pull.number, f"**This is waiting for you.**\n\n{why}\n\nAnswer in a comment, and the factory goes on.\n\n{self.small_print()}\n\n{flow.WAITING}")
+            tell(f"*#{self.pull.number} {self.pull.title}* needs you: {why[:1500]}\n{self.pull.url}")
+        elif self.pull:
+            early = kind == "merged" and self.pull.state == "OPEN"
+            flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", why)
+
+    def pictures(self):
+        """The ones the agent made of its work. It keeps them out of the commits."""
+        shown = getattr(self, "place", self.dir) / ".git/show"
+        if shown.resolve() != shown:  # an agent led it somewhere else
+            return []
+        found = [p for p in sorted(shown.glob("*")) if p.suffix in (".png", ".jpg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]
+        return [shutil.copy(p, self.dir) for p in found if p.stat().st_mtime > self.started]
+
+    def execute(self):
+        for number in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(number, lambda *_: sys.exit("stopped"))
+        try:
+            self.work()
+            return 0
+        except Stuck as stuck:
+            print(stuck, file=sys.stderr)
+            if not self.item and self.number:  # it didn't get as far as knowing what this is about
+                return 1
+            self.done("stuck", str(stuck))
+            self.stuck(str(stuck))
+            return 1
+        finally:
+            self.close()
+
+
+def plain(text):
+    """What was said, without the small print and what only the factory reads."""
+    return re.sub(r"<!--.*?-->|<sub>.*?</sub>|<details>.*?</details>", "", text or "", flags=re.S).strip()
+
+
+def quoted(text):
+    return "\n".join(f"> {line}" for line in text.splitlines())
+
+
+def sent_back(name, commit):
+    return f"<!-- factory: sent back {name} {commit} -->"
+
+
+def last_json(text):
+    """The last JSON object in an answer."""
+    reader, found, at = json.JSONDecoder(), None, text.find("{")
+    while at >= 0:
+        try:
+            value, end = reader.raw_decode(text, at)
+            found, at = value, text.find("{", end)
+        except ValueError:
+            at = text.find("{", at + 1)
+    return found
+
+
+def summary(record):
+    minutes, seconds = divmod(record["seconds"], 60)
+    cost = f", ${record['cost_usd']:.2f}" if record.get("cost_usd") else ""
+    turns = f", {len(record['turns'])} turn{'s' * (len(record['turns']) != 1)}" if record.get("turns") else ""
+    return f"{record['agent']}: {minutes}m {seconds}s{turns}{cost}"
