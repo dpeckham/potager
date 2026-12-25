@@ -72,7 +72,7 @@ def gather():
 def advise(worse, changes, seen, untested=""):
     """A suggestion with its reason. It never blocks a release. `untested` is the latest commit, if `full_check` hasn't passed on it."""
     advice = judged(worse, changes, seen)
-    if untested and changes:
+    if untested:
         if advice["say"] == "Thumbs up":
             advice["say"] = "Can't tell yet"
         advice["why"] += f" `full_check` hasn't passed on the latest commit, {untested}, yet."
