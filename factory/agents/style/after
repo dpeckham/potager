@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from core.basics import HERE, LOCAL, PROJECT, SAFE, machine, settings
+from core.basics import HERE, LOCAL, PROJECT, SAFE, machine, last, settings
 from core.github import ALONE
 from core.work import PLAIN
 
@@ -26,7 +26,7 @@ def shielded(*command):
 def git(*args):
     done = shielded("git", *SAFE, *args)
     if done.returncode:
-        sys.exit(f"`git {args[0]}` failed: {done.stderr.strip()[-800:]}")
+        sys.exit(f"`git {args[0]}` failed: {last(done.stderr, 800)}")
 
 
 if scan["mode"] == "AUDIT":
@@ -38,7 +38,7 @@ guide, wrong = scan["guide_dir"], ""
 if (place / guide / "scripts/build_site.py").is_file():
     built = shielded("python3", "-B", f"{guide}/scripts/build_site.py")
     if built.returncode:
-        wrong = f"\n\nIts page couldn't be built:\n\n{(built.stderr or built.stdout).strip()[-1500:]}"
+        wrong = f"\n\nIts page couldn't be built:\n\n{last(built.stderr or built.stdout, 1500)}"
     elif (place / guide / "dist/index.html").is_file():
         git("add", "-f", f"{guide}/dist/index.html")  # projects often ignore `dist`, and this one is for people to open
 print(f"Add the brand and style guide in {guide}{wrong}")

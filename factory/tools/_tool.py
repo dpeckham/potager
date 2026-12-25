@@ -11,6 +11,9 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from core.basics import last
+
 RUN = Path(os.environ["FACTORY_RUN_DIR"])
 WORKDIR = os.environ["FACTORY_WORKDIR"]
 HOME = os.environ["FACTORY_TOOL_HOME"]
@@ -40,7 +43,7 @@ def program(name):
         finish(1, "", error=f'mise isn\'t installed, and it is what gets {name}. (`{name} = ""` under [tools] in factory.toml uses the one on the PATH)')
     done = subprocess.run(["mise", "exec", f"{name}@{version}", "--", "sh", "-c", 'command -v "$0"', name], cwd="/", text=True, capture_output=True,
                           env={**os.environ, "MISE_ACTIVATE_AGGRESSIVE": "1"})  # or another one that is earlier on the PATH is found
-    return done.stdout.strip() if done.returncode == 0 else finish(1, "", error=f"mise couldn't get {name} {version}: {done.stderr.strip()[-1500:]}")
+    return done.stdout.strip() if done.returncode == 0 else finish(1, "", error=f"mise couldn't get {name} {version}: {last(done.stderr, 1500)}")
 
 
 def temporary():

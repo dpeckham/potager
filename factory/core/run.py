@@ -17,7 +17,7 @@ import sys
 import time
 
 from . import flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, hidden, mirror, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, hidden, last, mirror, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -82,7 +82,7 @@ class Run(Work):
         if code == REFUSED and self.pull:
             raise Refused(said.strip() or f"{self.name} said no, and not why")
         if code:
-            raise Stuck(f"{self.name}/{name} failed: {hidden((wrong or said).strip())[-1500:]}")
+            raise Stuck(f"{self.name}/{name} failed: {last(wrong or said, 1500)}")
         return said.strip()
 
     # --- what is asked
@@ -366,7 +366,7 @@ class Run(Work):
             self.send_back(self.name, f"It conflicts with work that landed meanwhile, in {', '.join(lines[1:])}. Merge `{BASE}`, keep what both sides meant to do, and commit.")
             return self.done("sent back", "It conflicts with work that landed meanwhile")
         if done.returncode:
-            raise Stuck(f"git couldn't merge it: {(done.stderr or done.stdout).strip()[-600:]}")
+            raise Stuck(f"git couldn't merge it: {last(done.stderr or done.stdout, 600)}")
         if pull.elsewhere:
             raise Stuck("it comes from another repository and is behind, and the factory can't change it there")
         self.head = mirror("commit-tree", lines[0], "-p", pull.sha, "-p", BASE, "-m", f"Merge {base()} into {pull.branch}")
@@ -447,7 +447,7 @@ class Run(Work):
         found = last_json(self.answer)
         problems = found.get("problems") if found else None
         if not isinstance(problems, list) or not all(isinstance(p, dict) and all(isinstance(p.get(k), str) and p[k].strip() for k in ("title", "what")) for p in problems):
-            raise Stuck(f"the reviewer gave no answer that a script can read: {hidden(self.answer)[-600:]}")
+            raise Stuck(f"the reviewer gave no answer that a script can read: {last(self.answer, 600)}")
         return problems
 
     def review_first(self, name, extra=None):

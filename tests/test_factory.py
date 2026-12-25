@@ -211,6 +211,34 @@ class Path_(Case):
             self.assertNotIn("unfinished", report)
         self.assertEqual(record["outcome"], "stuck")
 
+    def test_a_long_private_key_stays_hidden_when_an_agent_fails(self):
+        label = "RSA PRIVATE KEY"
+        body = "\n".join(f"key-material-{n:03}" for n in range(200))  # longer than what a failure quotes
+        self.agent(f"say '-----BEGIN {label}-----\n{body}\n-----END {label}-----\nafter'; exit 1")
+        output = self.build(code=1)
+        record, = self.records()
+        for report in (output, self.said(), record["said"]):
+            self.assertIn("(hidden)\nafter", report)
+            self.assertNotIn("key-material", report)
+
+    def test_a_long_private_key_stays_hidden_when_mise_fails(self):
+        label = "RSA PRIVATE KEY"
+        body = "\n".join(f"key-material-{n:03}" for n in range(200))
+        place = self.at / "bin"
+        place.mkdir()
+        (place / "mise").write_text(f"#!/bin/sh\ncat >&2 <<'E'\n-----BEGIN {label}-----\n{body}\n-----END {label}-----\nafter\nE\nexit 1\n")
+        (place / "mise").chmod(0o755)
+        self.env["PATH"] = f"{place}:{self.env['PATH']}"
+        config = self.project / ".factory/factory.toml"
+        text = config.read_text().replace('"fake"\n', '"claude"\n').replace('claude = ""', 'claude = "1"')
+        config.write_text(re.sub(r'^(claude *= )".*?"', r'\1"1"', text, flags=re.M))
+        self.commit("claude from mise")
+        output = self.build(code=1)
+        record, = self.records()
+        for report in (output, self.said(), record["said"]):
+            self.assertIn("(hidden)\nafter", report)
+            self.assertNotIn("key-material", report)
+
     def test_an_unfinished_key_does_not_end_the_wait_for_a_person(self):
         label = "RSA PRIVATE KEY"
         unfinished = f"-----BEGIN {label}-----"

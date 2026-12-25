@@ -15,7 +15,7 @@ import json
 import re
 import time
 
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, base, gh, hidden, machine, mirror, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, base, gh, hidden, last, machine, mirror, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -318,7 +318,7 @@ def merge(pull, title, text):
     done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", "merge_method=merge",
               "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
     if done.returncode:
-        return "", (done.stderr or done.stdout).strip()[-600:]
+        return "", last(done.stderr or done.stdout, 600)
     return json.loads(done.stdout)["sha"], ""
 
 
