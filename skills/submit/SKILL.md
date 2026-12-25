@@ -30,7 +30,8 @@ what you sent, and the link.
 ## When it is about the factory
 
 "The settings page is confusing" is about the product. "Builds take forever" is about the factory that builds it. File factory requests
-separately, as an issue whose title starts with `Factory:`, even if both came up together.
+separately from product requests, even if both came up together: one change can't alter both. Say in the issue that it is about the factory.
+A pull request that changes `.factory` can only change the factory's own files, and is reviewed before it is merged.
 
 - **A complaint, or something broken:** file it. The factory looks for the cause.
 - **A direction,** such as "use Codex for builds": pause first, once. It will affect everything built from now on. Tell them what else it
