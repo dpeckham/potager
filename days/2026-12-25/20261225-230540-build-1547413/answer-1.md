@@ -1,0 +1,5 @@
+The dashboard's **The factory** section now shows the next scheduled runs, then every agent with its schedule, last and next run and All / Scheduled / Event-driven filters, plus a **Run now** button on scheduled ones; the 30-day activity and cost numbers sit below. The button only appears once you've restarted the running factory after this change lands, and I couldn't take a picture or check the layout because I found no browser here.
+
+- **Who can press it:** anyone who can open the dashboard, and a run can cost money, so keep the page on a private network.
+- **Nothing new to do:** Run now works like a normal run, so an agent with nothing new since its last look finishes at once without doing any work.
+- **Restarts and other machines:** restarting the factory drops anything still queued, and the button is greyed out for agents that can only run on a different kind of machine.
