@@ -32,3 +32,5 @@ first, in the first line. Name files, lines and pull requests. Leave out what co
 ## When you are judging a pull request
 
 Judge only what that pull request brings in. A broken rule of the guide, or contrast below those numbers, is really wrong here and not a matter of taste.
+What it deletes counts too, and `scan.json` lists it: removing the guide, its tokens or a stylesheet is wrong unless something in the same pull request takes
+its place or nothing needs it any more. Read what was removed as it was before the pull request.

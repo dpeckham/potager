@@ -93,6 +93,19 @@ class Style(Case):
         self.assertEqual(self.records()[-1]["outcome"], "sent back")
         self.assertIn('"value": "#abcdef"', self.prompt())
 
+    def test_as_a_gate_it_judges_what_only_deletes(self):
+        self.enable("pull")
+        self.guide()
+        (self.project / "theme.css").write_text("a { color: var(--ink) }\n")
+        self.commit("enable")
+        self.agent("exit 1", reviewer="""say '{"problems": [{"title": "Removed", "what": "it is still needed"}]}'""")
+        for path in (GUIDE, "theme.css"):
+            with self.subTest(path):
+                self.idea(None, file=path)
+                self.run_("run", "style", "9")
+                self.assertEqual(self.records()[-1]["outcome"], "sent back")
+                self.assertIn(f'"deleted": ["{path}"]', self.prompt())
+
 
 if __name__ == "__main__":
     unittest.main()

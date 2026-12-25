@@ -75,7 +75,7 @@ def token(path):
 
 
 if pull:
-    changed = listed("diff", "--name-only", "--no-renames", "-z", "--diff-filter=d", f"{BASE}...{pull}")
+    changed = listed("diff", "--name-only", "--no-renames", "-z", f"{BASE}...{pull}")  # with what it deletes: that counts too
     if not exists:
         print("there is no style guide to hold it to")
         sys.exit(NOTHING)
@@ -89,8 +89,9 @@ else:
     changed = listed("diff", "--name-only", "--no-renames", "-z", "--diff-filter=d", since, BASE) if since else listed("ls-tree", "-r", "-z", "--name-only", BASE)
 
 scan = {"mode": "AUDIT" if exists else "BOOTSTRAP", "guide_dir": guide}
+gone = set(listed("diff", "--name-only", "--no-renames", "-z", "--diff-filter=D", f"{BASE}...{pull}")) if pull else set()
 if exists:
-    files = [p for p in changed if p.endswith(extensions) and not ELSEWHERE.search(p) and not p.startswith(guide + "/") and not token(p)]
+    files = [p for p in changed if p not in gone and p.endswith(extensions) and not ELSEWHERE.search(p) and not p.startswith(guide + "/") and not token(p)]
     found = []
     for path in files:
         try:
@@ -100,6 +101,8 @@ if exists:
         found += [{"file": path, "line": n, "value": value[:80]} for n, line in enumerate(text.split("\n"), 1) if allow not in line
                   for value in literals(path, line)]
     scan.update(allow_comment=allow, files_scanned=len(files), total=len(found), findings=found[:SHOWN])
+    if pull:
+        scan["deleted"] = sorted(p for p in gone if p.endswith(extensions) or p.startswith(guide + "/") or token(p))
 (Path(os.environ["FACTORY_RUN_DIR"]) / "scan.json").write_text(json.dumps(scan, indent=1))
 
 print(f"This is {scan['mode']}. The guide's folder is `{guide}`.")
