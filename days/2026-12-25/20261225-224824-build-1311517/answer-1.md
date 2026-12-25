@@ -1,0 +1,1 @@
+I changed and committed nothing, because this request builds on #37, which splits the tests into a quick set and a slow set, and that split isn't in the copy of the project I was given. Please get #37 finished and merged (I couldn't check its status on GitHub), then ask for this one again. Doing the split here would have duplicated that work and could clash with it.
