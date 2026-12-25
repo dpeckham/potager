@@ -1,134 +1,27 @@
 #!/usr/bin/env python3
-"""Is there a style guide yet? If there is none, the agent writes one. If there is, this looks through the UI files that changed lately for colours and fonts
-written out by hand. It reads what is committed, from the mirror, so nothing in the work can run."""
+"""Is there a style guide yet? If there is none, the agent writes one. If there is, the agent holds what changed against it."""
 import json
 import os
 from pathlib import Path
-import re
 import sys
 from core import records
 from core.basics import BASE, NOTHING, agents, mirror
 
-SHOWN = 200  # findings the agent is told about. It hears how many there are
-EXTENSIONS = [".css", ".scss", ".sass", ".less", ".html", ".vue", ".svelte", ".tsx", ".jsx", ".dart", ".rs", ".swift", ".kt"]
-ELSEWHERE = re.compile(r"(^|/)(node_modules|vendor|third_party|dist|build|target)/|^\.(factory|agents)/|\.min\.\w+$")
-STYLESHEETS = (".css", ".scss", ".sass", ".less")
-HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
-NOT_A_COLOR = re.compile(r"""(href\s*=\s*\{?\s*["']?|url\(\s*["']?|&|(querySelector(All)?|getElementById|\$)\(\s*["'])$""", re.I)
-IN_COMMENT = re.compile(r"/\*(?:(?!\*/).)*$|<!--(?:(?!-->).)*$|^\s*\*(\s|$)|(^|\s)//")
-FUNCTION = r"(?:var|calc|clamp|min|max)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"  # with the brackets inside it
-# A size, which the shorthand `font:` has right before the family. With the family in quotes there is no need to look for it
-SIZE = (r"(?:(?:\d*\.)?\d+(?:px|pt|pc|r?em|ex|ch|r?lh|v[wh]|vmin|vmax|cm|mm|in|q|%)|(?:x{1,3}-)?(?:small|large)|medium|smaller|larger"
-        rf"|{FUNCTION})")
-SHORTHAND = (rf"""(?:(?:var\([^()]*\)|[\w.-]+)\s+)*?{SIZE}(?:\s*/\s*(?:{FUNCTION}|[\w.%-]+))?"""
-             r"""\s+(?!(?:var|calc|clamp|min|max)\(|inherit\b)-?[a-z_][^;}{"'<]*""")
-VALUES = [re.compile(p) for p in (
-    r"(?i:(?<![\w.-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(\s*[+-]?\.?\d[^)]*\)?)",
-    r"\b(?:UI|NS)?Color\(\s*(?:0x[0-9a-fA-F]{6,8}|(?:red|hue|white):\s*[\d.]+)",
-    r"\bColor(?:32)?::(?:from_)?rgba?\w*\(\s*\d[^)]*\)?",
-    r"""(?i:\bfont-family\s*:(?!\s*["']?(?:var\(|inherit|initial|unset|revert|\$))[^;}{]+)""",
-    rf"""(?i:\bfont\s*:(?:[^;}}{{]*["'][^;}}{{]*|\s*{SHORTHAND}))""",
-    r"""\bfontFamily\s*[:=]\s*\{?\s*(?!["'`](?:var\(|inherit))["'`][^"'`]+["'`]""",
-    r"""(?:\.custom\(|\b(?:UI|NS)Font\(name:)\s*"[^"]+\"""")]
-
-
-def css_in(path, text):
-    """Where CSS stands in a file that is not all CSS: in a style block, and in a gradient, which may run over several lines."""
-    spans = []
-    if path.endswith((".vue", ".svelte", ".html")):
-        spans += [found.span(1) for found in re.finditer(r"(?is)<style\b[^>]*>(.*?)</style\s*>", text)]
-    for found in re.finditer(r"(?i)gradient\(", text):
-        depth = 1
-        for bracket in re.compile(r"[()]").finditer(text, found.end(), found.end() + 2000):  # one that never closes is not one
-            depth += 1 if bracket[0] == "(" else -1
-            if not depth:
-                spans.append((found.end(), bracket.start()))
-                break
-    return spans
-
-
-def only_a_number(css, before, after):
-    """Whether something like #123 is a number, such as that of an issue, and not a colour."""
-    if re.search("[:=]", before):
-        return False
-    if css:
-        return bool(IN_COMMENT.search(before))
-    # Elsewhere it has to stand as a colour does: in a gradient, with its stop, or alone on its line in a list
-    stop = re.match(r"\s+-?[\d.]+(%|px|r?em|deg)(?!\w)", after)
-    alone = not before.strip() and re.match(r"\s*([,;)]|$)", after) and after.strip()
-    return not (stop or alone or re.search(r"(?i)gradient\([^)]*$", before))
-
-
-def literals(path, line, css):
-    """The colours and fonts that are written out on a line."""
-    for found in HEX.finditer(line):
-        before, value = line[:found.start()], found[0]
-        selector = path.endswith(STYLESHEETS + (".vue", ".svelte", ".html")) and ":" not in before and "{" in line[found.end():]
-        number = len(value) < 6 and value[1:].isdigit() and only_a_number(css(found.start()), before, line[found.end():])
-        if not (selector or number or NOT_A_COLOR.search(before)):
-            yield value
-    for pattern in VALUES:
-        yield from (found[0].strip() for found in pattern.finditer(line))
-
-
-def listed(*command):
-    return [p for p in mirror(*command).split("\0") if p]
-
-
 setup = agents()[os.environ["FACTORY_AGENT"]]
 guide = setup.get("guide_dir", "docs/style-guide").strip("/")
-allow = setup.get("allow_comment", "look-and-feel: allow")
-tokens = setup.get("token_paths", [f"{guide}/tokens/"])
-extensions = tuple(setup.get("ui_extensions", EXTENSIONS))
 pull = os.environ.get("FACTORY_COMMIT", "")  # set when it judges a pull request
-ref = pull or BASE
-exists = f"{guide}/BRAND_AND_STYLE_GUIDE.md" in listed("ls-tree", "-r", "-z", "--name-only", BASE, "--", guide)
-since = "" if pull else records.last_look(os.environ["FACTORY_AGENT"])
+# Asked of the base branch, so that a pull request that takes the guide away is still held to it
+exists = bool(mirror("ls-tree", "--name-only", BASE, "--", f"{guide}/BRAND_AND_STYLE_GUIDE.md"))
 
+if pull and not exists:
+    print("there is no style guide to hold it to")
+    sys.exit(NOTHING)
+if not pull and records.last_look(os.environ["FACTORY_AGENT"]) and not records.news(os.environ["FACTORY_AGENT"]):
+    print("nothing new since it last looked")
+    sys.exit(NOTHING)
 
-def token(path):
-    return any(path.startswith(t) if t.endswith("/") else path == t or path.endswith("/" + t) for t in tokens)
-
-
-if pull:
-    changed = listed("diff", "--name-only", "--no-renames", "-z", f"{BASE}...{pull}")  # with what it deletes: that counts too
-    if not exists:
-        print("there is no style guide to hold it to")
-        sys.exit(NOTHING)
-    if not any(p.endswith(extensions) or p.startswith(guide + "/") or token(p) for p in changed):
-        print("it changes nothing that the style guide is about")
-        sys.exit(NOTHING)
-else:
-    if since and not records.news(os.environ["FACTORY_AGENT"]):
-        print("nothing new since it last looked")
-        sys.exit(NOTHING)
-    changed = listed("diff", "--name-only", "--no-renames", "-z", "--diff-filter=d", since, BASE) if since else listed("ls-tree", "-r", "-z", "--name-only", BASE)
-
-scan = {"mode": "AUDIT" if exists else "BOOTSTRAP", "guide_dir": guide}
-gone = set(listed("diff", "--name-only", "--no-renames", "-z", "--diff-filter=D", f"{BASE}...{pull}")) if pull else set()
-if exists:
-    files = [p for p in changed if p not in gone and p.endswith(extensions) and not ELSEWHERE.search(p) and not p.startswith(guide + "/") and not token(p)]
-    found = []
-    for path in files:
-        try:
-            text = mirror("show", f"{ref}:{path}", check=False).stdout  # as it is, so that the line numbers are right
-        except UnicodeDecodeError:
-            continue
-        spans, start = css_in(path, text), 0
-        for n, line in enumerate(text.split("\n"), 1):
-            def css(at):
-                return path.endswith(STYLESHEETS) or any(a <= start + at < b for a, b in spans)
-
-            if allow not in line:
-                found += [{"file": path, "line": n, "value": value[:80]} for value in literals(path, line, css)]
-            start += len(line) + 1
-    scan.update(allow_comment=allow, files_scanned=len(files), total=len(found), findings=found[:SHOWN])
-    if pull:
-        scan["deleted"] = sorted(p for p in gone if p.endswith(extensions) or p.startswith(guide + "/") or token(p))
-(Path(os.environ["FACTORY_RUN_DIR"]) / "scan.json").write_text(json.dumps(scan, indent=1))
-
-print(f"This is {scan['mode']}. The guide's folder is `{guide}`.")
+mode = "AUDIT" if exists else "BOOTSTRAP"
+(Path(os.environ["FACTORY_RUN_DIR"]) / "job.json").write_text(json.dumps({"mode": mode, "guide_dir": guide}))
+print(f"This is {mode}. The guide's folder is `{guide}`.")
 if setup.get("sources"):
     print("Outside sources for the brand: " + ", ".join(setup["sources"]))
-if exists:
-    print(f"A comment with `{allow}` allows a value on its line.\n\n`scan.json`:\n\n```json\n{json.dumps(scan, ensure_ascii=False)}\n```")
