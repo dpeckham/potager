@@ -254,7 +254,7 @@ class Run(Work):
         project, am = self.settings["project"], {*self.machine.get("is", [])}
         for name in flow.of_kind("pull"):
             setup = agents()[name]
-            if not setup.get("tool") and not (folder(name) / "run").is_file() and flow.command(name, project) == project.get("check", "") and (not setup.get("on") or setup["on"] in am):
+            if not setup.get("tool") and not (folder(name) / "run").is_file() and flow.command(name, project) == project.get("check", "") and flow.runs_on(setup, am):
                 flow.mark(commit, name, "success", f"Passed on {MACHINE}, where it was made")
 
     # --- a pull request on its way
