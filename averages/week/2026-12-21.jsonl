@@ -10,3 +10,5 @@
 {"of": "request", "name": "ai", "sum": 0.0, "n": 1}
 {"of": "request", "name": "programs", "sum": 8.0333, "n": 1}
 {"of": "request", "name": "check", "sum": 7.6867, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "fix", "sum": 8.8667, "n": 1}
+{"of": "agent", "name": "cost", "agent": "fix", "sum": 0.0995, "n": 1}
