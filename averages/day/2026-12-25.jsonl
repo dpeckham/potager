@@ -12,4 +12,4 @@
 {"of": "request", "name": "check", "sum": 7.6867, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "fix", "sum": 18.45, "n": 2}
 {"of": "agent", "name": "cost", "agent": "fix", "sum": 0.3743, "n": 2}
-{"of": "agent", "name": "minutes", "agent": "review", "sum": 1.65, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "review", "sum": 3.2167, "n": 2}
