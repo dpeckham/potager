@@ -5,7 +5,7 @@ People decide what they want and what ships. Agents do the rest.
 - [`GOAL.md`](GOAL.md) says what we want and why, and [`DESIGN.md`](DESIGN.md) how.
 - **To install it,** open your project in any agent and say: *Install the factory from <this repository's address>.* [`INSTALL.md`](INSTALL.md) tells it how.
 
-**To run it:** `.factory/factory` starts everything and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest.
+**To run it:** `.factory/factory` starts everything and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself.
 
 **The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. It lists every agent and when it runs next, and **Run now** starts a scheduled one as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all
 of it, and `/api/board`, `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. To reach it from

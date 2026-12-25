@@ -387,6 +387,50 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         self.assertIn("Which one?", self.said("8"))
 
 
+    def test_the_loop_reloads_itself_when_the_factory_changes(self):
+        """What runs is finished first, and the process and its lock stay the same."""
+        self.agent("sleep 8; echo two >> app; keep two")
+        self.only("build", "gate", "merge")
+        self.commit("only the builder")
+        other, state, log = self.at / "other", self.project / ".factory/local/loop.json", self.at / "loop.log"
+        self.sh("git", "clone", "-q", self.remote, other)
+        with open(log, "w") as f:
+            loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=f, stderr=f)
+
+        def wait(text):
+            for _ in range(600):
+                if text in log.read_text():
+                    return
+                time.sleep(0.1)
+            self.fail(f"never said {text!r}:\n{log.read_text()}")
+
+        def change(old, new, say):
+            path = other / ".factory/core/loop.py"
+            path.write_text(path.read_text().replace(old, new))
+            self.sh("git", "commit", "-qam", "change", cwd=other)
+            self.sh("git", "pull", "-q", "--rebase", cwd=other)
+            self.sh("git", "push", "-q", "origin", "main", cwd=other)
+            (self.project / ".factory/local/asked").mkdir(exist_ok=True)
+            (self.project / ".factory/local/asked/nobody").touch()  # makes it look at once
+            wait(say)
+        try:
+            wait("started build 7")
+            change("Ctrl-C stops it.", "Ctrl-C stops it. Changed.", "it reloads when what runs now is finished")
+            self.assertNotIn("reloaded", log.read_text())
+            wait("Changed.")
+            said = log.read_text()
+            self.assertLess(said.index("finished build 7"), said.index("reloaded"), said)
+            self.assertEqual(json.loads(state.read_text())["pid"], loop.pid)
+            self.assertIn("build", json.loads(state.read_text())["started"])
+            self.assertIn("already running", self.run_(code=1))
+            change("import uuid\n", "import uuid\nimport no_such_module\n", "the new one doesn't start")
+            self.assertIsNone(loop.poll())
+        finally:
+            loop.terminate()
+            loop.wait()
+        self.assertEqual(log.read_text().count("reloaded"), 1)
+        self.assertFalse(state.exists())
+
     def test_the_records_stay_small(self):
         """A month in full, then an average for each day, then for each week. What the last release measured is kept."""
         self.sh("git", "tag", "v1")
