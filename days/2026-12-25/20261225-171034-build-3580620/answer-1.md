@@ -1,0 +1,1 @@
+The style check now catches fonts written like `font: 16px/calc(1em + 4px) Arial;`, so the hand-written Arial shows up in its findings. It also handles line heights calculated with `clamp`, `min` or `max`, including ones with a few levels of brackets. The tests pass (87 run, 5 skipped), and the fix is committed but not pushed.
