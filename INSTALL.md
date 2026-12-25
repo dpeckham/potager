@@ -10,21 +10,29 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    copy. Each folder in `skills/` goes to `.agents/skills/`. Where a tool in use here looks elsewhere, link to that copy, as in
    `.claude/skills/submit -> ../../.agents/skills/submit`.
 3. **Fill in `.factory/factory.toml`.**
-   - `base` is the branch work lands in. The project's remote `origin` must be on GitHub, and this machine's `gh` signed in with push access.
+   - `base` is the branch work lands in. The project's remote `origin` must be on GitHub.
    - `check` is the fast check: does it build, start and pass the quick tests? Not the whole suite. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
    - `try` runs the product for a person.
    - `full_check` is the whole test suite, `release` gives the product to customers. Leave empty what doesn't exist.
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
-4. **Look through `.factory/agents`.** Each folder is an agent, with its settings under `[agents.NAME]` in `factory.toml`. Delete the ones that make
+4. **Give the factory its own identity.** Everything it does on GitHub, it does as a GitHub App, so it shows up as `NAME[bot]`. It never uses a person's
+   login, and does nothing until this is in place. The person does this once; the same app can serve several projects:
+   - On GitHub, under *Settings, Developer settings, GitHub Apps*, they make a new app. No webhook. Repository permissions, read and write: *Contents*,
+     *Issues*, *Pull requests*, and *Workflows* if agents may change what is in `.github/workflows`.
+   - They install it on this repository only, with *Install App*. If the base branch is protected, the app has to be allowed to push to it.
+   - They generate a private key, and move the file to `.factory/local/github-app.pem` with `chmod 600`. It never goes in the chat or in git. To keep
+     it elsewhere, `.factory/local/machine.toml` can say so: `[github]` and `private_key = "~/keys/factory.pem"`.
+   - Put the app's client ID, which isn't a secret, in `factory.toml` as `client_id` under `[github]`.
+5. **Look through `.factory/agents`.** Each folder is an agent, with its settings under `[agents.NAME]` in `factory.toml`. Delete the ones that make
    no sense here, in both places, and set `tool` to what they have. **Write probes** for the few numbers that matter most to this product: how fast it starts or does its main job, how big it is. A probe is any
    program in `.factory/probes` that prints numbers; `.factory/agents/measure/run` says how.
-5. **Sort out what is there already.** The factory's agents are told only what is in `.factory`. They don't get the project's `AGENTS.md`, `CLAUDE.md`,
+6. **Sort out what is there already.** The factory's agents are told only what is in `.factory`. They don't get the project's `AGENTS.md`, `CLAUDE.md`,
    skills, hooks or settings for a tool. Read those, and put the few lines that a builder can't do without in `.factory/agents/_shared/every-agent.md`.
    What must never be done goes under `[[deny]]` in `factory.toml`. An older factory or issue templates may still tell people's agents to work
    another way. Change what contradicts the factory, show the person, and leave the rest.
-6. **Commit and push it** to the base branch, once they agree. The factory works from what is on GitHub, not from this folder.
-7. **Sign in each tool** that an agent uses, for the factory only. Have the person do it, and never put a login in the chat or in git. The
+7. **Commit and push it** to the base branch, once they agree. The factory works from what is on GitHub, not from this folder.
+8. **Sign in each tool** that an agent uses, for the factory only. Have the person do it, and never put a login in the chat or in git. The
    factory can't see their own login.
    - Claude: they run `mise exec claude -- claude setup-token`, then put what it prints in `.factory/local/machine.toml`:
      ```toml
@@ -35,14 +43,14 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Pi: they run `mkdir -p .factory/local/logins/pi && PI_CODING_AGENT_DIR="$PWD/.factory/local/logins/pi" mise exec pi -- pi`, then `/login`. Or they put the
      provider's key in `.factory/local/machine.toml`, as for Claude: `[pi]` and `env = { OPENROUTER_API_KEY = "..." }`. Pi works with many providers,
      so give the agent one, as in `model = "openrouter/some/model"`.
-8. **Run `.factory/factory check`** until it passes. It does what a build will do, without an agent, so it shows what this machine lacks. Agents and
+9. **Run `.factory/factory check`** until it passes. It also shows whether the app can sign in. It does what a build will do, without an agent, so it shows what this machine lacks. Agents and
    checks can reach only their own checkout. If a build needs a folder outside it, such as a compiler's cache, add it under `[reach]`. Start
    with none and add only what fails, never a folder with logins in it. Commit and push what you changed.
-9. **Run `.factory/factory run measure`**, so there is something to compare with.
-10. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
+10. **Run `.factory/factory run measure`**, so there is something to compare with.
+11. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
     and keeps it going; and that `.factory/factory dashboard` shows the numbers.
 
-It needs `git`, `gh`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
+It needs `git`, `gh`, `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
 
 If a sandboxed command fails on a Mac and you can't find the folder it needs, `confine = false` under `[reach]` in `.factory/local/machine.toml` turns the
 sandbox off for that machine. Agents can then reach everything the person can, so say so and let them decide.

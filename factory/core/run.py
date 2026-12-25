@@ -1,7 +1,6 @@
 """One run of one agent: its `before` script, the agent, its `after` script, the check, landing, and the record of it all."""
 import hashlib
 import json
-import os
 import re
 import shutil
 import signal
@@ -10,7 +9,7 @@ import sys
 import time
 
 from . import records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, agents, base, dumps, gh, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, agents, as_app, base, dumps, gh, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -46,13 +45,13 @@ class Run(Work):
         return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent") + rules).encode()).hexdigest()[:10]
 
     def script(self, name, *args):
-        """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the person's logins.
+        """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the factory's login.
 
         The checkout is in FACTORY_PLACE. It doesn't start there, for the reason that `call` gives."""
         path = self.folder / name
         if not path.is_file():
             return None
-        env = {**os.environ, "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
+        env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
         self.child = subprocess.Popen([str(path), *args], cwd=PROJECT, env=env, text=True, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, start_new_session=True)
         said, wrong = self.child.communicate()
@@ -123,7 +122,10 @@ class Run(Work):
         built = self.item and self.is_pull
         if not built:
             self.agent(self.setup, f"{self.prompt}\n\n{rules}\n\n---\n\n{asked}\n")
-            self.script("after")
+            did = self.script("after")
+            if did and self.git("status", "--porcelain"):
+                self.git("add", "-A")
+                self.git("commit", "-qm", did)
         first = self.answer
         if not built and self.git("rev-parse", "HEAD") == self.start and not self.git("status", "--porcelain"):
             if self.item:
@@ -187,6 +189,9 @@ class Run(Work):
         body = f"{body.strip()}\n\n<sub>{took}. What the agent was told and what it answered: `{self.record['folder']}` on the branch `{records.BRANCH}`.</sub>\n\n{OURS}"
         shown = [a for p in self.pictures() for a in ("--attach", str(p))]
         if not shown or gh(kind, "comment", number, "--body", body, *shown, check=False).returncode:
+            if shown:  # GitHub lets only some apps upload
+                self.say(f"the pictures couldn't be added to #{number}. They are in {self.dir}")
+                body = body.replace("\n\n<sub>", f"\n\n(It made pictures, but GitHub didn't take them from this app. They are on {MACHINE}, in `{self.dir}`.)\n\n<sub>", 1)
             gh(kind, "comment", number, "--body", body)
         if outcome == "landed" and not self.is_pull:  # GitHub marks a pull request merged by itself, once its commits are in the base
             gh("issue", "close", number)
@@ -196,6 +201,8 @@ class Run(Work):
     def pictures(self):
         """The ones the agent made of its work. It keeps them out of the commits."""
         shown = getattr(self, "place", self.dir) / ".git/show"
+        if shown.resolve() != shown:  # an agent led it somewhere else
+            return []
         found = [p for p in sorted(shown.glob("*")) if p.suffix in (".png", ".jpg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]
         return [shutil.copy(p, self.dir) for p in found if p.stat().st_mtime > self.started]
 

@@ -1,0 +1,63 @@
+"""GitHub, as far as an app signs in to it. It checks the signature, and gives out one token."""
+import atexit
+import base64
+import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+
+CLIENT, TOKEN, WHO = "Iv-test", "app-token", "demo-factory[bot] <42+demo-factory[bot]@users.noreply.github.com>"
+FOLDER = Path(tempfile.mkdtemp())
+atexit.register(shutil.rmtree, FOLDER)
+KEY = FOLDER / "key.pem"
+subprocess.run(["openssl", "genrsa", "-out", str(KEY), "2048"], check=True, capture_output=True)
+subprocess.run(["openssl", "rsa", "-in", str(KEY), "-pubout", "-out", str(FOLDER / "public.pem")], check=True, capture_output=True)
+
+
+def signed(proof):
+    head, claim, signature = proof.split(".")
+    decode = lambda part: base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+    with tempfile.NamedTemporaryFile(dir=FOLDER) as file:
+        file.write(decode(signature))
+        file.flush()
+        right = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(FOLDER / "public.pem"), "-signature", file.name],
+                               input=f"{head}.{claim}".encode(), capture_output=True).returncode == 0
+    return right and json.loads(decode(claim))["iss"] == CLIENT
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        login = self.headers["Authorization"].removeprefix("Bearer ")
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path == "/users/demo-factory%5Bbot%5D":
+            code, answer = (200, {"id": 42}) if login == TOKEN else (401, {})
+        elif login.count(".") != 2 or not signed(login):
+            code, answer = 401, {}
+        elif self.path == "/app":
+            code, answer = 200, {"slug": "demo-factory"}
+        elif self.path.endswith("/remote/installation"):
+            code, answer = 200, {"id": 5}
+        elif self.path == "/app/installations/5/access_tokens" and body == {"repositories": ["remote"]}:
+            until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+            code, answer = 201, {"token": TOKEN, "expires_at": until.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        else:
+            code, answer = 404, {}
+        data = json.dumps(answer).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_POST = do_GET
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+URL = f"http://127.0.0.1:{server.server_port}"

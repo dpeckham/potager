@@ -9,6 +9,9 @@ try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
 
+[github]              # the factory's own GitHub App. All it does there is done by this app, as its [bot], and never by a person
+client_id = ""        # its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
+
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
 # "open a roadbook" = "critical"
 
@@ -35,7 +38,7 @@ run = "git push *"
 why = "Don't push. Commit your work, and a script checks it and lands it after you."
 
 # The agents. What each is told is in agents/NAME/prompt.md, after which comes agents/_shared. A script beside it called `before` says whether there is
-# anything to do, `after` acts on the answer, and `run` does the job without an agent.
+# anything to do, `after` acts on the answer and prints what to commit it with, and `run` does the job without an agent.
 #   when    = "issue", "main" (when something lands), or a time: 30m, 6h, 1d, 1w
 #   tool    = one of the launchers in tools/: claude, codex or pi
 #   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice

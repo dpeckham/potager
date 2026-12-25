@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """GitHub, as far as the factory uses it. Everything is in one JSON file."""
 import json, os, sys
+if os.environ.get("GH_TOKEN") != "app-token":
+    sys.exit("this isn't the factory's app")
 path, args = os.environ["FAKE_GH"], sys.argv[1:]
 
 

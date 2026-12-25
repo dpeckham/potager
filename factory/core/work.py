@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -12,7 +13,8 @@ import sys
 import time
 import urllib.request
 
-from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, Stuck, alive, base, gh, lock, machine, mirror, out, refresh,
+from .github import ALONE
+from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, Stuck, alive, app, as_app, base, gh, lock, machine, mirror, out, refresh,
                      settings, sha)
 
 # All that an agent and the project's own commands inherit from this machine.
@@ -48,7 +50,9 @@ class Work:
         self.dir = LOCAL / "runs" / self.id
         self.dir.mkdir(parents=True)
         (self.dir / "pid").write_text(str(os.getpid()))
-        self.child, self.claimed, self.user, self.turns, self.texts, self.answer = None, None, None, [], {}, ""
+        self.child, self.claimed, self.user, self.head, self.turns, self.texts, self.answer = None, None, None, "", [], {}, ""
+        as_app()  # signs in, or says what is missing
+        self.author = app().author()
 
     def say(self, text):
         print(f"[{time.time() - self.started:5.0f}s] {text}", flush=True)
@@ -78,6 +82,8 @@ class Work:
         if self.claimed:
             branch, mine = self.claimed
             mirror("push", "-q", f"--force-with-lease=refs/heads/{branch}:{mine}", "origin", f":refs/heads/{branch}", check=False)
+        if self.head:
+            mirror("update-ref", "-d", f"refs/factory/{self.id}", check=False)
         (self.dir / "pid").unlink(missing_ok=True)
         if self.user:
             self.user.unlink(missing_ok=True)
@@ -97,18 +103,23 @@ class Work:
                     break
         self.user, self.place, self.alone = user, home / str(number), alone
         self.make_room(home)
-        if not (self.place / ".git").is_dir():
-            out(["git", "init", "-q", self.place])
+        inside = self.place / ".git"
+        if inside.is_symlink() or inside.is_file():  # an agent led it somewhere else
+            inside.unlink()
+        if not inside.is_dir():
+            self.place.mkdir(exist_ok=True)
+            self.git("init", "-q")
         for ref in self.git("for-each-ref", "--format=%(refname)").split():
             self.git("update-ref", "-d", ref)
         for leftover in ("merge", "revert", "rebase", "cherry-pick"):
             self.git(leftover, "--abort", check=False)
-        self.git("fetch", "-q", str(MIRROR), f"+{sha(start)}:{BASE}")
+        self.base = sha(start)
+        self.git("fetch", "-q", str(MIRROR), f"+{self.base}:{BASE}")
         self.git("checkout", "-q", "-f", "--detach", BASE)
         self.git("clean", "-qfd")
         shutil.rmtree(self.place / ".git/show", ignore_errors=True)  # pictures of the job before
-        self.git("config", "user.name", "factory")
-        self.git("config", "user.email", "factory@localhost")
+        if (self.place / ".git/show").is_symlink():
+            (self.place / ".git/show").unlink()
         self.fetch()
         if alone:
             self.git("reflog", "expire", "--expire=now", "--all")
@@ -122,22 +133,42 @@ class Work:
                 user = home / f"{place.name}.pid"
                 if full() and (place == self.place or not user.is_file() or not alive(user.read_text())):
                     self.say(f"the disk is filling up, so what builds left in checkout {place.name} is cleared")
-                    out(["git", *SAFE, "-C", place, "clean", "-qffdX"], PROJECT)
+                    self.git("clean", "-qffdX", place=place)
 
-    def git(self, *args, check=True):
-        return out(["git", *SAFE, "-C", self.place, *args], PROJECT, self.env(), check)
+    def git(self, *args, check=True, place=None):
+        """git in a checkout. It does what the setup there says, which can be to start a program, and an agent can write that. So it is in the sandbox too."""
+        place = place or self.place
+        done = out([*self.shield("--write", place, *(["--read", MIRROR] if args[0] == "fetch" else [])), "git", *SAFE, *args], place, self.env(), check=False)
+        if check and done.returncode:
+            raise Stuck(f"`git {args[0]}` in the checkout failed: {(done.stderr or done.stdout).strip()[-1500:]}")
+        return done.stdout.strip() if check else done
+
+    def shield(self, *reach):
+        return [sys.executable, str(HERE / "tools/shield"), *map(str, reach), "--"]
 
     def fetch(self):
         if not self.alone:
-            self.git("fetch", "-q", "--force", str(MIRROR), f"+{BASE}:{BASE}")
+            self.base = sha(BASE)
+            self.git("fetch", "-q", "--force", str(MIRROR), f"+{self.base}:{BASE}")
+
+    def hand_over(self):
+        """Brings the work to where no agent can reach. What is checked about it there is what lands, whatever git in the checkout says."""
+        head = self.git("rev-parse", "HEAD")
+        if not re.fullmatch(r"[0-9a-f]{40,64}", head):
+            raise Stuck(f"the checkout has no commit: {head[:200]}")
+        reader = shlex.join([*self.shield("--read", self.place, "--read", MIRROR), "git-upload-pack"])
+        with lock("mirror"):
+            out(["git", *SAFE, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--upload-pack", reader,
+                 str(self.place), f"+{head}:refs/factory/{self.id}"], MIRROR, self.env())
+        return head
 
     def env(self):
         """No login is in it, for git or GitHub."""
         empty = self.dir / "no-login"
         empty.mkdir(exist_ok=True)
         own = {**self.settings.get("env", {}), **self.machine.get("env", {})}
-        return {**{k: os.environ[k] for k in PLAIN if k in os.environ}, "GH_CONFIG_DIR": str(empty), "GIT_CONFIG_GLOBAL": "/dev/null",
-                "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "FACTORY_REACH": json.dumps(self.reach()),
+        return {**{k: os.environ[k] for k in PLAIN if k in os.environ}, **self.author, "GH_CONFIG_DIR": str(empty), **ALONE,
+                "FACTORY_REACH": json.dumps(self.reach()),
                 **{k: str(v).replace("{local}", str(LOCAL)) for k, v in own.items()}}
 
     def reach(self):
@@ -165,7 +196,7 @@ class Work:
 
     def shielded(self, command, name, extra=None):
         """One of the project's own commands. It runs code an agent wrote, so it can reach no more than the agent could."""
-        line = [sys.executable, HERE / "tools/shield", "--read", HERE / "probes", "--write", self.place, "--", *(["sh", "-c", command] if isinstance(command, str) else command)]
+        line = [*self.shield("--read", HERE / "probes", "--write", self.place), *(["sh", "-c", command] if isinstance(command, str) else command)]
         return self.call(line, {**self.env(), **(extra or {})}, name, self.place)
 
     def denied(self, setup):
@@ -214,17 +245,20 @@ class Work:
             self.fetch()
         if self.git("status", "--porcelain"):
             return "There are changes that aren't committed:\n\n" + self.git("status", "--short")
-        if self.git("merge", "-q", "--no-edit", BASE, check=False).returncode:
+        conflicts = self.git("merge", "-q", "--no-edit", self.base, check=False).returncode
+        if conflicts:
             self.git("merge", "--abort", check=False)
+        else:
+            self.head = self.hand_over()
+        if conflicts or mirror("merge-base", "--is-ancestor", self.base, self.head, check=False).returncode:
             return f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."
-        self.landed_on = self.git("rev-parse", BASE)
-        touched = self.git("diff", "--name-only", f"{BASE}...HEAD").splitlines()
+        touched = [t for t in mirror("diff", "--name-only", "--no-renames", "-z", f"{self.base}...{self.head}").split("\0") if t]
         ours = [t for t in touched if t.startswith(".factory/")]
         wrong = [t for t in touched if not re.match(only, t)] if only else ours
         if wrong:
             about = "This is work on the factory, and it can't also change the product" if only else "A change to the product can't also change the factory"
             return f"{about}. Take these out:\n\n" + "\n".join(wrong)
-        for line in self.git("log", "-p", "--format=", f"{BASE}..HEAD").splitlines():
+        for line in mirror("log", "-p", "--format=", f"{self.base}..{self.head}").splitlines():
             if line.startswith("+") and SECRET.search(line):
                 return "A commit has what looks like a password or key in it. Take it out of the history of your commits, not only the last one."
         if ours:  # does the changed factory still start?
@@ -246,12 +280,9 @@ class Work:
 
     def land(self, message):
         """One merge commit, so that `git revert -m 1` takes out exactly this. Its files are exactly the ones that were checked."""
-        head = self.git("rev-parse", "HEAD")
-        commit = self.git("commit-tree", "HEAD^{tree}", "-p", self.landed_on, "-p", head, "-m", message)
+        commit = mirror("commit-tree", f"{self.head}^{{tree}}", "-p", self.base, "-p", self.head, "-m", message)
         with lock("mirror"):
-            self.git("push", "-q", "--force", str(MIRROR), f"{commit}:refs/factory/{self.id}")
-            done = mirror("push", "-q", "origin", f"refs/factory/{self.id}:refs/heads/{base()}", check=False)
-            mirror("update-ref", "-d", f"refs/factory/{self.id}")
+            done = mirror("push", "-q", "origin", f"{commit}:refs/heads/{base()}", check=False)
             if done.returncode == 0:
                 mirror("update-ref", BASE, commit)
                 return commit

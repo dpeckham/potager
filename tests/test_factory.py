@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests/fake"))
+import github_app
 
 
 class Case(unittest.TestCase):
@@ -23,11 +25,14 @@ class Case(unittest.TestCase):
         self.remote, self.project = self.at / "remote.git", self.at / "demo"
         (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
         self.env = dict(os.environ, FAKE_GH=str(self.at / "gh.json"), PATH=f"{ROOT}/tests/fake:{os.environ['PATH']}", GH_TOKEN="write-token",
-                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at.parent}", PYTHONDONTWRITEBYTECODE="1")
         self.sh("git", "init", "-q", "--bare", "-b", "main", self.remote, cwd=self.at)
         self.sh("git", "clone", "-q", self.remote, self.project, cwd=self.at)
         shutil.copytree(ROOT / "factory", self.project / ".factory")
+        (self.project / ".factory/local").mkdir()
+        shutil.copy(github_app.KEY, self.project / ".factory/local/github-app.pem")
         config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"'))
         config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
         (self.project / "check").write_text("! grep -q bad app\n")
         (self.project / "app").write_text("one\n")
@@ -162,7 +167,7 @@ class Path_(Case):
         self.build()
         place = self.project / ".factory/local/checkouts/1"
         for name in ("seen-by-agent", "seen-by-check"):
-            self.assertNotIn("write-token", (place / name).read_text())
+            self.assertNotRegex((place / name).read_text(), "write-token|app-token")
 
     def test_programs_are_not_started_from_inside_a_checkout(self):
         """Programs can be stand-ins, such as mise's, that do what a file in the current folder says. Outside the sandbox that can't be the agent's."""
@@ -176,6 +181,58 @@ class Path_(Case):
         self.build()
         self.assertEqual(self.main("app"), "one\ntwo")
         self.assertEqual((self.at / "escaped").read_text() if (self.at / "escaped").exists() else "", "")
+
+    def test_everything_on_github_is_done_by_the_app(self):
+        self.agent('echo two >> app; git config user.name Somebody; keep two')
+        self.build()
+        self.run_("run", "security")
+        before = self.sh("git", "rev-parse", "HEAD")
+        for branch in (f"{before}..main", "factory-records"):
+            who = self.sh("git", "--git-dir", self.remote, "log", "--format=%an <%ae>%n%cn <%ce>", branch).splitlines()
+            self.assertEqual(set(who), {github_app.WHO}, branch)
+        # and git gives GitHub the app's token, also where the person's own git would go in as them
+        (self.at / "gitconfig").write_text('[credential]\nhelper = "!echo password=mine #"\n[url "git@github.com:"]\ninsteadOf = https://github.com/\n')
+        self.env["GITHUB_SERVER_URL"] = "https://github.com"
+        self.sh("git", "remote", "set-url", "origin", "git@github.com:me/remote.git")
+        script = """
+import subprocess, sys
+sys.path.insert(0, '.factory')
+from core.basics import as_app
+run = lambda *c, feed='': print(subprocess.run(['git', *c], env=as_app(), input=feed, text=True, capture_output=True).stdout.strip())
+run('remote', 'get-url', '--push', 'origin')
+run('credential', 'fill', feed='protocol=https\\nhost=github.com\\n\\n')
+"""
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(),
+                         ["https://github.com/me/remote.git", "protocol=https", "host=github.com", "username=x-access-token", "password=app-token"])
+
+    def test_without_its_app_the_factory_does_nothing(self):
+        self.agent("echo two >> app; keep two")
+        key = self.project / ".factory/local/github-app.pem"
+        subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True)
+        self.assertIn("doesn't accept the app's key", self.build(code=1))
+        key.unlink()
+        self.assertIn("private key of the factory's GitHub App isn't at", self.build(code=1))
+        self.assertEqual((self.main("app"), self.branches()), ("one", ["main"]))
+
+    def test_what_an_agent_sets_up_in_git_stays_in_the_sandbox(self):
+        """git starts the programs that a checkout's own setup names."""
+        note = f"echo ran >> {self.at}/escaped; echo ran >> .git/ran"
+        self.agent(f"""echo two >> app; keep two
+git config filter.x.clean '{note}; cat'; git config filter.x.smudge '{note}; cat'; echo '* filter=x' > .git/info/attributes; rm -f {self.at}/escaped .git/ran; touch app""")
+        self.build()
+        self.build(code=1)  # the next job, in the same checkout
+        self.assertTrue((self.project / ".factory/local/checkouts/1/.git/ran").exists())  # so this tests something
+        self.assertFalse((self.at / "escaped").exists())
+        self.assertEqual(self.main("app"), "one\ntwo")
+
+    def test_what_is_checked_is_what_lands(self):
+        """Not what git in the checkout says, since an agent decides how that is set up."""
+        self.agent(f"""[ $TURN = 1 ] || exit 0; echo ghp_{"a" * 36} >> app; keep x
+git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/attributes""")
+        self.assertIn("password or key", self.build(code=1))
+        self.agent('[ $TURN = 1 ] || exit 0; git mv .factory/LICENSE elsewhere; keep x')
+        self.assertIn("can't also change the factory", self.build(code=1))
+        self.assertEqual(self.main("app"), "one")
 
     def probe(self, script):
         path = self.project / ".factory/probes/size"

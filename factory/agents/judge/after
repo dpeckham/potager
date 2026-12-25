@@ -7,13 +7,15 @@ import re
 import shutil
 import sys
 from core import trials
-from core.basics import SAFE, out, with_setting
+from core.basics import with_setting
 
 run, place = Path(os.environ["FACTORY_RUN_DIR"]), Path(os.environ["FACTORY_PLACE"])
 answer = (sorted(run.glob("turn-*"))[-1] / "result.md").read_text()
 found = re.findall(r"\[\s*\{.*\}\s*\]", answer, re.S)
 if not found:
     sys.exit("the judge gave no decision a script can read")
+if any(p.is_symlink() for p in [place / ".factory", *(place / ".factory").rglob("*")]):  # what this writes has to stay in the checkout
+    sys.exit("there is a link in .factory, and a script can't work through one")
 known, moved = {t["name"]: t for t in trials.running()}, []
 for made in json.loads(found[-1]):
     trial, decision = known.get(made["trial"]), made["decision"]
@@ -34,5 +36,4 @@ for made in json.loads(found[-1]):
     (done / trial["name"] / "decision.md").write_text(f"{'Promoted' if decision == 'promote' else 'Dropped'}. {made['why']}\n\n{trials.describe(trial)}\n")
     moved.append(f"{decision} {trial['name']}")
 if moved:
-    out(["git", *SAFE, "-C", place, "add", "-A", ".factory"])
-    out(["git", *SAFE, "-C", place, "commit", "-qm", f"Judge: {', '.join(moved)}"])
+    print(f"Judge: {', '.join(moved)}")  # what it is committed with

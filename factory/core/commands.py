@@ -1,10 +1,9 @@
 """The commands people type."""
-import os
 import re
 import subprocess
 
 from . import dashboard, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, base, mirror, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, base, mirror, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -64,7 +63,7 @@ def check():
 
 def try_it():
     project = settings()["project"]
-    out(["git", "pull", "--ff-only", "-q", "origin", project["base"]], PROJECT)
+    out(["git", "pull", "--ff-only", "-q", "origin", project["base"]], PROJECT, as_app())
     return subprocess.call(project["try"], shell=True, cwd=PROJECT)
 
 
@@ -87,7 +86,7 @@ def release(version=""):
         work = Work("release")
         try:
             work.checkout(ready)
-            code = subprocess.call(command, shell=True, cwd=work.place, env={**os.environ, "VERSION": version.lstrip("v")})
+            code = subprocess.call(command, shell=True, cwd=work.place, env={**as_app(), "VERSION": version.lstrip("v")})
         finally:
             work.close()
         if code:

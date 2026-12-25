@@ -283,7 +283,11 @@ why   = "Another agent looks after the documentation."
   tool, and nothing that an earlier agent left behind. So what an agent does follows from `.factory`, and a trial compares what it says it compares.
 - **A rule means the same in every tool.** Each one asks `tools/_policy.py` before each step. If that can't answer, the step isn't done. It steers an
   agent early and tells it why; the sandbox and the check before landing are what hold it.
-- **Every agent works in its own checkout and can reach nothing else.** It can't push or see a person's logins. Scripts do that for it.
+- **Every agent works in its own checkout and can reach nothing else.** It can't push or see any login. Scripts do that for it.
+  Git runs in the sandbox as well wherever an agent has been, because a checkout's own setup can tell git to start programs. What lands is checked in a
+  copy that no agent can reach.
+- **On GitHub the factory is itself.** It comments, commits, pushes and releases as its own GitHub App, `NAME[bot]`, with a token for one repository that
+  lasts an hour. It never acts as a person, so what people did and what the factory did are never confused. Without the app it stops.
 - **Prompts start almost empty.** We add a line when we have seen an agent go wrong without it, and try again without it when a better
   model arrives.
 
