@@ -15,7 +15,7 @@ import json
 import re
 import time
 
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, base, gh, hidden, machine, mirror, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, base, gh, hidden, last, machine, mirror, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -207,6 +207,11 @@ class Stage:
     jobs: list = dataclasses.field(default_factory=list)  # the agents that can go on with it
 
 
+def runs_on(setup, am):
+    """May this agent run on a machine that is `am`? One without `on` runs anywhere."""
+    return not setup.get("on") or setup["on"] in am
+
+
 def of_kind(when):
     return [name for name, setup in agents().items() if setup["when"] == when]
 
@@ -256,7 +261,6 @@ def jobs(state, am):
 
     What is almost done goes first, because it takes the least and somebody is waiting. A job isn't started twice for the same reason."""
     setups, found = agents(), []
-    here = lambda name: not setups[name].get("on") or setups[name]["on"] in am
     order = {"ready": 0, "pull": 1, "merged": 1, "failed": 2}
     for pull in state.pulls:
         why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
@@ -264,13 +268,13 @@ def jobs(state, am):
     for issue in state.issues.values():
         if issue.wanted and issue.needs <= am:
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in of_kind("issue")]
-    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if here(what[0]) and lock(what) not in state.claims]
+    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and lock(what) not in state.claims]
 
 
 def unreviewed(state, am):
     """What was merged and not looked at yet: like `jobs`, oldest first."""
     found = [((name, str(p.number)), (p.sha, tuple(sorted(p.results.items())))) for p in sorted(state.merged, key=lambda p: p.number)
-             for name, setup in reviewers().items() if not p.result(name) and (not setup.get("on") or setup["on"] in am)]
+             for name, setup in reviewers().items() if not p.result(name) and runs_on(setup, am)]
     return [(what, why) for what, why in found if lock(what) not in state.claims]
 
 
@@ -318,7 +322,7 @@ def merge(pull, title, text):
     done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", "merge_method=merge",
               "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
     if done.returncode:
-        return "", (done.stderr or done.stdout).strip()[-600:]
+        return "", last(done.stderr or done.stdout, 600)
     return json.loads(done.stdout)["sha"], ""
 
 

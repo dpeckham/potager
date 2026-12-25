@@ -2,7 +2,7 @@
 import json
 import os
 
-from .basics import HERE, MACHINE, mirror
+from .basics import HERE, MACHINE, last, mirror
 from .work import Work
 
 
@@ -25,7 +25,7 @@ def probe(work, commit):
                 continue
         rows += [{**r, "probe": path.name, "commit": commit, "machine": MACHINE, "at": landed} for r in found]
         if code or not found:
-            broken.append(f"The probe {path.name} didn't work: {log.strip()[-400:] or 'it printed nothing'}")
+            broken.append(f"The probe {path.name} didn't work: {last(log, 400) or 'it printed nothing'}")
     return rows, broken
 
 
