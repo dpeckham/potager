@@ -189,9 +189,10 @@ def gates(pull):
     """What has to say yes before this can be merged: {name of its result: agent}."""
     found = {name: name for name, setup in agents().items() if setup["when"] == "pull"}
     early = {name: setup.get("before_merge", []) for name, setup in reviewers().items()}
-    if any(early.values()):
+    if early:
         touched = pull.touched()
-        found.update({name + FIRST: name for name, patterns in early.items() if any(pattern(t, patterns) for t in touched)})
+        factory = any(t.startswith(".factory/") for t in touched)  # a change to the factory is always one that can't wait
+        found.update({name + FIRST: name for name, patterns in early.items() if factory or any(pattern(t, patterns) for t in touched)})
     return found
 
 

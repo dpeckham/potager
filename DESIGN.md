@@ -42,7 +42,9 @@ fixing the thing that builds it. It all gets tangled. Here each has a place, and
 the product, "builds take forever" is about the factory. If one conversation held both, it files both, separately.
 
 The one firm line is between the product and the factory. **A change to the product can't also change the factory**, or we could never tell
-which of them made things better.
+which of them made things better. The files say which it is, so nobody has to label it. A change that touches `.factory` is one to the factory, and
+everything it changes has to belong there: `.factory`, `.agents`, `.claude`, `.github`, `AGENTS.md` or `CLAUDE.md`. Any other is one to the product, and may
+change those shared files too.
 
 ## Explore
 
@@ -110,7 +112,7 @@ release page shows what hasn't been read yet.
   go before other requests.
 - **It ends.** When a repair of a repair is wrong again, a person is asked.
 - **Some things can't wait,** such as what changes a database or a login. `before_merge` names those files, and a pull request that touches one is reviewed
-  first.
+  first. So is every pull request that changes `.factory`, so that work on the product can't slip a change to the factory through.
 
 A reviewer that looks before merging may make a **small repair** itself, or settle a conflict, so that a typing mistake doesn't take another round. What is
 small isn't its own judgement. Scripts allow it once for each pull request, up to 20 lines, only in files that the pull request already changes, and never in the
