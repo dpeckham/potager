@@ -32,11 +32,26 @@ VALUES = [re.compile(p) for p in (
     r"""(?:\.custom\(|\b(?:UI|NS)Font\(name:)\s*"[^"]+\"""")]
 
 
-def only_a_number(path, before, after):
+def css_in(path, text):
+    """Where CSS stands in a file that is not all CSS: in a style block, and in a gradient, which may run over several lines."""
+    spans = []
+    if path.endswith((".vue", ".svelte", ".html")):
+        spans += [found.span(1) for found in re.finditer(r"(?is)<style\b[^>]*>(.*?)</style\s*>", text)]
+    for found in re.finditer(r"(?i)gradient\(", text):
+        depth = 1
+        for bracket in re.compile(r"[()]").finditer(text, found.end(), found.end() + 2000):  # one that never closes is not one
+            depth += 1 if bracket[0] == "(" else -1
+            if not depth:
+                spans.append((found.end(), bracket.start()))
+                break
+    return spans
+
+
+def only_a_number(css, before, after):
     """Whether something like #123 is a number, such as that of an issue, and not a colour."""
     if re.search("[:=]", before):
         return False
-    if path.endswith(STYLESHEETS):
+    if css:
         return bool(IN_COMMENT.search(before))
     # Elsewhere it has to stand as a colour does: in a gradient, with its stop, or alone on its line in a list
     stop = re.match(r"\s+-?[\d.]+(%|px|r?em|deg)(?!\w)", after)
@@ -44,12 +59,12 @@ def only_a_number(path, before, after):
     return not (stop or alone or re.search(r"(?i)gradient\([^)]*$", before))
 
 
-def literals(path, line):
+def literals(path, line, css):
     """The colours and fonts that are written out on a line."""
     for found in HEX.finditer(line):
         before, value = line[:found.start()], found[0]
         selector = path.endswith(STYLESHEETS + (".vue", ".svelte", ".html")) and ":" not in before and "{" in line[found.end():]
-        number = len(value) < 6 and value[1:].isdigit() and only_a_number(path, before, line[found.end():])
+        number = len(value) < 6 and value[1:].isdigit() and only_a_number(css(found.start()), before, line[found.end():])
         if not (selector or number or NOT_A_COLOR.search(before)):
             yield value
     for pattern in VALUES:
@@ -99,8 +114,14 @@ if exists:
             text = mirror("show", f"{ref}:{path}", check=False).stdout  # as it is, so that the line numbers are right
         except UnicodeDecodeError:
             continue
-        found += [{"file": path, "line": n, "value": value[:80]} for n, line in enumerate(text.split("\n"), 1) if allow not in line
-                  for value in literals(path, line)]
+        spans, start = css_in(path, text), 0
+        for n, line in enumerate(text.split("\n"), 1):
+            def css(at):
+                return path.endswith(STYLESHEETS) or any(a <= start + at < b for a, b in spans)
+
+            if allow not in line:
+                found += [{"file": path, "line": n, "value": value[:80]} for value in literals(path, line, css)]
+            start += len(line) + 1
     scan.update(allow_comment=allow, files_scanned=len(files), total=len(found), findings=found[:SHOWN])
     if pull:
         scan["deleted"] = sorted(p for p in gone if p.endswith(extensions) or p.startswith(guide + "/") or token(p))
