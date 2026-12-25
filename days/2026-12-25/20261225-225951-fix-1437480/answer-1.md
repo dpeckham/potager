@@ -1,0 +1,3 @@
+All five problems are fixed: cleanup now keeps the secret in the folder you described, asks GitHub before removing a worktree, leaves names it doesn't recognize, gives trials a clean start, and counts even tiny leftovers. The full test run passed, with four tests skipped on this Linux machine.
+
+I assumed that anything left for you to decide, including an old worktree with work that exists only on your machine, should become an issue for a person after three days, not a job the factory does itself; and if GitHub can't be reached, old worktrees are simply kept.

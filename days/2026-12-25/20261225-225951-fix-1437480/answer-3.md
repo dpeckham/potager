@@ -1,0 +1,3 @@
+The work is now combined with the newer changes and committed. All tests passed, apart from four that were skipped on this Linux machine. The dashboard has both the new list of agents with **Run now** and the new disk section, though I had no browser to take a picture of it.
+
+I assumed that **Run now** for the two cleanup agents should start them straight away, even when the machine is busy, and that their next run depends only on when they last ran on that machine.

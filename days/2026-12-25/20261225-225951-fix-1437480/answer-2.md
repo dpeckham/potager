@@ -1,0 +1,1 @@
+The clearing-up work, including the five safety fixes you asked for, is now combined with the newer work on `main` and committed; the tests pass, apart from four that were skipped on this machine. You'll notice that releasing now takes longer, because I assumed you'd rather have each release tested and made from scratch than risk leftovers from newer work slipping into it.
