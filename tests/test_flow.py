@@ -402,9 +402,14 @@ records.add({'runs': rows})"""
         claim = lambda who, pid: self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", f"factory claim {who} {pid} x") + ":refs/heads/factory/issue-7")
         claim("other", 999999999)
         self.assertEqual((self.jobs(), self.board()["moving"][7]), ([], "Being built on other."))
-        for pid in (999999999, 1):  # gone, or by now another program's
-            claim("mine", pid)
-            self.assertEqual(self.jobs(), [["build", "7"]])
+        with subprocess.Popen(["sleep", "30"]) as other:
+            try:
+                for pid in (999999999, other.pid):  # gone, or by now another program's
+                    claim("mine", pid)
+                    self.assertEqual(self.jobs(), [["build", "7"]])
+            finally:
+                other.terminate()
+                other.wait()
 
     def test_two_machines_cannot_have_the_same_name(self):
         self.is_a(self.project, "mac")

@@ -1,0 +1,1 @@
+Find what wastes the most time or money in how this factory works, or what fails again and again. Propose one change worth trying, and don't repeat one that was tried. Start from what the agents did, not from what they might do. Taking an instruction out beats putting one in.
