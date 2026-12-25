@@ -13,7 +13,7 @@ import re
 import tempfile
 
 from . import phases
-from .basics import BASE, HERE, MACHINE, Stuck, dumps, hidden, lock, mirror, sha
+from .basics import BASE, HERE, MACHINE, Stuck, dumps, hidden, last, lock, mirror, sha
 
 BRANCH, REF = "factory-records", "refs/remotes/origin/factory-records"
 ABOUT = "# What the factory did\n\n" + "\n".join(line.strip() for line in __doc__.strip().splitlines()[2:]) + "\n\n`factory dashboard` draws it.\n"
@@ -99,7 +99,7 @@ def add(rows, files=None):
                 return
             if not re.search(r"stale info|fetch first|cannot lock ref|rejected", done.stderr):
                 break
-        raise Stuck(f"the record couldn't be saved: {done.stderr.strip()[-600:]}")
+        raise Stuck(f"the record couldn't be saved: {last(done.stderr, 600)}")
 
 
 # --- how it stays small

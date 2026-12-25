@@ -211,6 +211,16 @@ class Path_(Case):
             self.assertNotIn("unfinished", report)
         self.assertEqual(record["outcome"], "stuck")
 
+    def test_a_long_private_key_stays_hidden_when_an_agent_fails(self):
+        label = "RSA PRIVATE KEY"
+        body = "\n".join(f"key-material-{n:03}" for n in range(200))  # longer than what a failure quotes
+        self.agent(f"say '-----BEGIN {label}-----\n{body}\n-----END {label}-----\nafter'; exit 1")
+        output = self.build(code=1)
+        record, = self.records()
+        for report in (output, self.said(), record["said"]):
+            self.assertIn("(hidden)\nafter", report)
+            self.assertNotIn("key-material", report)
+
     def test_a_secret_does_not_land(self):
         self.agent(f'[ $TURN = 1 ] || exit 0; echo ghp_{"a" * 36} >> app; keep x')
         self.build(code=1)

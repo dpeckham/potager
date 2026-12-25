@@ -33,7 +33,7 @@ class Stuck(Exception):
 def out(command, cwd=None, env=None, check=True, feed=None):
     done = subprocess.run([str(c) for c in command], cwd=cwd, env=env, text=True, capture_output=True, input=feed)
     if check and done.returncode:
-        raise Stuck(f"`{' '.join(str(c) for c in command[:5])}` failed: {(done.stderr or done.stdout).strip()[-1500:]}")
+        raise Stuck(f"`{' '.join(str(c) for c in command[:5])}` failed: {last(done.stderr or done.stdout, 1500)}")
     return done.stdout.strip() if check else done
 
 
@@ -189,6 +189,11 @@ def tell(text):
 
 def hidden(text):
     return SECRET.sub("(hidden)", text)
+
+
+def last(text, limit):
+    """The end of a long text. Secrets are hidden first: a cut can take off the start that gives one away."""
+    return hidden(text.strip())[-limit:]
 
 
 def dumps(value):
