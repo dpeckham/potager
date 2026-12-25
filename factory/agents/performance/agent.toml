@@ -1,4 +1,0 @@
-about  = "Wins back what got slower, bigger or hungrier. Runs only when a number got worse"
-when   = "main"
-tool   = "claude"
-model  = ""         # empty means the tool's own choice

@@ -1,5 +1,0 @@
-about  = "Decides which trials become the factory"
-when   = "1d"
-tool   = "codex"
-model  = ""         # empty means the tool's own choice
-changes = '\.factory/'

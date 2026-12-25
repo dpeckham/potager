@@ -49,8 +49,34 @@ def machine():
 
 
 def agents():
-    """Every agent: its name and its agent.toml."""
-    return {p.parent.name: read_toml(p) for p in sorted((HERE / "agents").glob("*/agent.toml"))}
+    """Every agent: its name and its settings."""
+    return settings().get("agents", {})
+
+
+def with_setting(text, table, key, value):
+    """The text of a TOML file with one setting changed, and everything a person wrote around it kept."""
+    lines = text.splitlines()
+    header = lambda line: re.match(r"\s*\[+\s*([^\]]+?)\s*\]", line)
+    start = next((i for i, line in enumerate(lines) if header(line) and header(line)[1] == table), None)
+    if start is None:
+        raise Stuck(f"there is no [{table}]")
+    end = next((i for i in range(start + 1, len(lines)) if header(lines[i])), len(lines))
+    setting = re.compile(rf"""(\s*{re.escape(key)}\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s#]+)(.*)""")
+    at = next((i for i in range(start + 1, end) if setting.fullmatch(lines[i])), None)
+    if at is not None:
+        before, _, after = setting.fullmatch(lines[at]).groups()
+        lines[at] = before + dumps(value) + after
+    else:
+        last = max(i for i in range(start, end) if lines[i].strip() and not lines[i].lstrip().startswith("#"))
+        lines.insert(last + 1, f"{key} = {dumps(value)}")
+    new, meant = "\n".join(lines) + "\n", tomllib.loads(text)
+    inner = meant
+    for part in table.split("."):
+        inner = inner[part]
+    inner[key] = value
+    if tomllib.loads(new) != meant:  # it is written in a way this doesn't know
+        raise Stuck(f"couldn't change `{key}` in [{table}] without changing something else")
+    return new
 
 
 def base():

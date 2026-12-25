@@ -2,9 +2,18 @@
 from math import comb
 
 from . import records
-from .basics import HERE, MACHINE, read_toml
+from .basics import HERE, MACHINE, Stuck, read_toml
 
 FOLDER = HERE / "trials"
+CAN_CHANGE = {"tool", "model", "effort"}  # and the prompt. Not what an agent may do, or when its work is good enough
+
+
+def change(name):
+    """The settings that a trial has different."""
+    found = read_toml(FOLDER / name / "trial.toml").get("change", {})
+    if not set(found) <= CAN_CHANGE:
+        raise Stuck(f"the trial {name} changes {', '.join(sorted(set(found) - CAN_CHANGE))}, and a trial can only change {', '.join(sorted(CAN_CHANGE))} and the prompt")
+    return found
 
 
 def finished():

@@ -14,7 +14,7 @@
   factory try             bring this folder up to date and run the product
   factory updates         is there a newer factory?
 
-Each agent is a folder in .factory/agents: agent.toml says when it runs and on what, prompt.md is what it is told.
+Every setting is in .factory/factory.toml, also when each agent runs and on what. What an agent is told is in .factory/agents/NAME/prompt.md.
 """
 import os
 from pathlib import Path

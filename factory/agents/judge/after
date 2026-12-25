@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does what the judge decided: a promoted trial's files replace the agent's own. The evidence is checked again here."""
+"""Does what the judge decided: what a promoted trial does differently becomes how the agent is. The evidence is checked again here."""
 import json
 import os
 from pathlib import Path
@@ -7,7 +7,7 @@ import re
 import shutil
 import sys
 from core import trials
-from core.basics import SAFE, out
+from core.basics import SAFE, out, with_setting
 
 run, place = Path(os.environ["FACTORY_RUN_DIR"]), Path(os.environ["FACTORY_PLACE"])
 answer = (sorted(run.glob("turn-*"))[-1] / "result.md").read_text()
@@ -23,14 +23,16 @@ for made in json.loads(found[-1]):
         continue
     folder = place / ".factory/trials" / trial["name"]
     if decision == "promote":
-        for file in ("agent.toml", "prompt.md"):
-            if (folder / file).is_file():
-                shutil.copy(folder / file, place / ".factory/agents" / trial["agent"] / file)
+        settings = place / ".factory/factory.toml"
+        for key, value in trials.change(trial["name"]).items():
+            settings.write_text(with_setting(settings.read_text(), f"agents.{trial['agent']}", key, value))
+        if (folder / "prompt.md").is_file():
+            shutil.copy(folder / "prompt.md", place / ".factory/agents" / trial["agent"] / "prompt.md")
     done = place / ".factory/trials/done"
     done.mkdir(exist_ok=True)
     folder.rename(done / trial["name"])
     (done / trial["name"] / "decision.md").write_text(f"{'Promoted' if decision == 'promote' else 'Dropped'}. {made['why']}\n\n{trials.describe(trial)}\n")
     moved.append(f"{decision} {trial['name']}")
 if moved:
-    out(["git", *SAFE, "add", "-A", ".factory"], place)
-    out(["git", *SAFE, "commit", "-qm", f"Judge: {', '.join(moved)}"], place)
+    out(["git", *SAFE, "-C", place, "add", "-A", ".factory"])
+    out(["git", *SAFE, "-C", place, "commit", "-qm", f"Judge: {', '.join(moved)}"])

@@ -9,8 +9,8 @@ import subprocess
 import sys
 import time
 
-from . import records
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, base, dumps, gh, out, read_toml, refresh, sha, tell
+from . import records, trials
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, Stuck, agents, base, dumps, gh, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -26,8 +26,8 @@ class Run(Work):
 
     def __init__(self, name, number=None, trial=None, again=None):
         self.folder = HERE / "agents" / name
-        if not (self.folder / "agent.toml").is_file():
-            raise Stuck(f"there is no agent called {name}. There are: {', '.join(p.parent.name for p in (HERE / 'agents').glob('*/agent.toml'))}")
+        if name not in agents():
+            raise Stuck(f"there is no agent called {name}. There are: {', '.join(agents())}")
         super().__init__(name)
         self.name, self.number, self.trial, self.again, self.item = name, number, trial, again, None
         self.setup, self.prompt, mark = self.told(name, trial)
@@ -39,18 +39,21 @@ class Run(Work):
     @staticmethod
     def told(name, trial=None):
         """An agent's settings and prompt, with a trial's in their place, and a mark that changes when either does."""
-        file = lambda f: next((p for p in (HERE / "trials" / (trial or "-") / f, HERE / "agents" / name / f) if p.is_file()), None)
-        setup, prompt = read_toml(file("agent.toml")), file("prompt.md")
+        setup = {**agents()[name], **(trials.change(trial) if trial else {})}
+        prompt = next((p for p in (HERE / "trials" / (trial or "-") / "prompt.md", HERE / "agents" / name / "prompt.md") if p.is_file()), None)
         text = prompt.read_text().strip() if prompt else ""
-        return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent")).encode()).hexdigest()[:10]
+        rules = dumps(settings().get("deny", []))
+        return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent") + rules).encode()).hexdigest()[:10]
 
     def script(self, name, *args):
-        """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the person's logins."""
+        """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the person's logins.
+
+        The checkout is in FACTORY_PLACE. It doesn't start there, for the reason that `call` gives."""
         path = self.folder / name
         if not path.is_file():
             return None
         env = {**os.environ, "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
-        self.child = subprocess.Popen([str(path), *args], cwd=getattr(self, "place", PROJECT), env=env, text=True, stdout=subprocess.PIPE,
+        self.child = subprocess.Popen([str(path), *args], cwd=PROJECT, env=env, text=True, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, start_new_session=True)
         said, wrong = self.child.communicate()
         code, self.child = self.child.returncode, None

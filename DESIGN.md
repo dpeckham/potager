@@ -233,9 +233,9 @@ stays light.
 ```
 .factory/
   factory              the command
-  factory.toml         the settings: the fast check, how to try and release the product, how much each number counts
+  factory.toml         every setting: the project's commands, how much each number counts, the agents, and what they may not do
   agents/
-    build/             agent.toml: when it runs, and on what. prompt.md: what it is told
+    build/             prompt.md: what it is told
     security/          the same
     performance/       and `before`, a script that runs first and says whether there is anything to do
     judge/             and `after`, a script that does what the agent decided
@@ -247,14 +247,18 @@ stays light.
   core/                the machinery
 ```
 
-An `agent.toml` is a few lines:
+**Reading `factory.toml` shows the whole factory.** The folders have only what doesn't fit in a setting: prompts and scripts. An agent is a few lines in it:
 
 ```toml
+[agents.security]
 about = "Finds and repairs security problems"
 when  = "1d"       # "issue", "main" (when something lands), or a time
 tool  = "codex"
-model = ""         # the tool's own choice
 on    = "intel"    # only on a machine that says it is this; most agents leave it out
+
+[[agents.security.deny]]   # on top of the [[deny]] for everybody
+edit  = "docs/*"           # or `run`, for a command
+why   = "Another agent looks after the documentation."
 ```
 
 | Command | |
@@ -274,6 +278,11 @@ on    = "intel"    # only on a machine that says it is this; most agents leave i
   than that goes, and so does the branch's history when a month ends. If this becomes unwieldy we will use a database; only
   `core/records.py` knows how it is stored.
 - **One small launcher for each agent tool** is all that knows how to call it. Changing the agent for a job is changing a word.
+  mise gets the tools, in the versions that `factory.toml` names.
+- **An agent is told only what is in the factory.** Not the instructions, skills, hooks or settings that the project or the person has for the same
+  tool, and nothing that an earlier agent left behind. So what an agent does follows from `.factory`, and a trial compares what it says it compares.
+- **A rule means the same in every tool.** Each one asks `tools/_policy.py` before each step. If that can't answer, the step isn't done. It steers an
+  agent early and tells it why; the sandbox and the check before landing are what hold it.
 - **Every agent works in its own checkout and can reach nothing else.** It can't push or see a person's logins. Scripts do that for it.
 - **Prompts start almost empty.** We add a line when we have seen an agent go wrong without it, and try again without it when a better
   model arrives.

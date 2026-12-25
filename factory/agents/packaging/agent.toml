@@ -1,4 +1,0 @@
-about  = "Keeps the product installable on everything it supports"
-when   = "1d"
-tool   = "claude"
-model  = ""         # empty means the tool's own choice

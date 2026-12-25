@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -121,10 +122,10 @@ class Work:
                 user = home / f"{place.name}.pid"
                 if full() and (place == self.place or not user.is_file() or not alive(user.read_text())):
                     self.say(f"the disk is filling up, so what builds left in checkout {place.name} is cleared")
-                    out(["git", *SAFE, "clean", "-qffdX"], place)
+                    out(["git", *SAFE, "-C", place, "clean", "-qffdX"], PROJECT)
 
     def git(self, *args, check=True):
-        return out(["git", *SAFE, *args], self.place, self.env(), check)
+        return out(["git", *SAFE, "-C", self.place, *args], PROJECT, self.env(), check)
 
     def fetch(self):
         if not self.alone:
@@ -149,11 +150,14 @@ class Work:
                 reach[key] += source.get(key, [])
         return reach
 
-    def call(self, command, env, name):
-        """Runs an agent, or something an agent wrote. If the factory is stopped, it is stopped too."""
+    def call(self, command, env, name, cwd):
+        """Runs an agent, or something an agent wrote. If the factory is stopped, it is stopped too.
+
+        Nothing outside the sandbox may be looked up from inside a checkout. A program can be a stand-in, such as mise's `python3`, that first
+        does what a file in the current folder says, and an agent can write that file."""
         log = self.dir / f"{name}.log"
         with open(log, "w") as f:
-            self.child = subprocess.Popen([str(c) for c in command], cwd=self.place, env=env, stdin=subprocess.DEVNULL, stdout=f,
+            self.child = subprocess.Popen([str(c) for c in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=f,
                                           stderr=subprocess.STDOUT, start_new_session=True)
             code = self.child.wait()
         self.child = None
@@ -161,8 +165,16 @@ class Work:
 
     def shielded(self, command, name, extra=None):
         """One of the project's own commands. It runs code an agent wrote, so it can reach no more than the agent could."""
-        line = [HERE / "tools/shield", "--read", HERE / "probes", "--write", self.place, "--", *(["sh", "-c", command] if isinstance(command, str) else command)]
-        return self.call(line, {**self.env(), **(extra or {})}, name)
+        line = [sys.executable, HERE / "tools/shield", "--read", HERE / "probes", "--write", self.place, "--", *(["sh", "-c", command] if isinstance(command, str) else command)]
+        return self.call(line, {**self.env(), **(extra or {})}, name, self.place)
+
+    def denied(self, setup):
+        """What an agent may not do: what nobody may, and what its own settings add."""
+        rules = [*self.settings.get("deny", []), *setup.get("deny", [])]
+        for rule in rules:
+            if set(rule) not in ({"run", "why"}, {"edit", "why"}) or not all(isinstance(v, str) and v for v in rule.values()):
+                raise Stuck(f"a [[deny]] needs `why`, and either `run` or `edit`. This one is different: {json.dumps(rule)}")
+        return rules
 
     def agent(self, setup, text):
         tool, turn = setup["tool"], len(self.turns) + 1
@@ -174,12 +186,14 @@ class Work:
         folder = self.dir / f"turn-{turn}"
         folder.mkdir()
         (folder / "prompt.md").write_text(text)
+        (folder / "policy.json").write_text(json.dumps(self.denied(setup)))
         self.say(f"{tool} {setup.get('model', '')} is working (turn {turn}); follow it in {folder / 'trace.jsonl'}")
         before = time.time()
         code, log = self.call([launcher], {
             **self.env(), **mine.get("env", {}), "FACTORY_RUN_DIR": str(folder), "FACTORY_WORKDIR": str(self.place), "FACTORY_TOOL_HOME": str(login),
+            "FACTORY_TOOL_VERSION": self.settings.get("tools", {}).get(tool, "latest"),
             "FACTORY_MODEL": setup.get("model", ""), "FACTORY_EFFORT": setup.get("effort", ""), "FACTORY_SHIELD": str(HERE / "tools/shield")},
-            f"turn-{turn}/agent")
+            f"turn-{turn}/agent", folder)
         read = lambda file: json.loads((folder / file).read_text()) if (folder / file).is_file() else {}
         self.turns.append({"seconds": round(time.time() - before), **read("usage.json"), "spent": read("spent.json")})
         answer = folder / "result.md"
