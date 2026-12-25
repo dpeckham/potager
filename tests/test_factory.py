@@ -425,6 +425,22 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
         self.run_("run", "security")
         self.assertIn("renew the certificate", self.github()["issue"]["8"]["body"])
 
+    def test_a_private_key_in_a_request_for_a_person_is_hidden(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('notify     = ""', 'notify     = "capture"'))
+        capture = self.project / ".factory/tools/capture"
+        capture.write_text(f'#!/bin/sh\ncat > "{self.at}/notice"\n')
+        capture.chmod(0o755)
+        label = "RSA PRIVATE KEY"
+        key = f"-----BEGIN {label}-----\nfirst-part\n-----END {label}-----"
+        self.agent(f"say 'Looked around.\n**Needs a person:** {key}\nthen rotate it'")
+        self.run_("run", "security")
+        issue = self.github()["issue"]["8"]
+        for report in (issue["title"], issue["body"], (self.at / "notice").read_text()):
+            self.assertIn("(hidden)", report)
+            self.assertNotIn("first-part", report)
+        self.assertIn("(hidden)\nthen rotate it", issue["body"])
+
     def test_a_better_builder_is_proven_and_promoted(self):
         issues = {str(n): {"title": f"Add {n}"} for n in range(11, 19)}
         self.github(issue=issues)

@@ -509,7 +509,7 @@ class Run(Work):
         if outcome != "done" or self.answer:
             records.add({"runs": [self.record]}, {f"{self.record['folder']}/{name}": text for name, text in self.texts.items()})
         self.say(f"{outcome}. {summary(self.record)}")
-        need = re.search(r"^\W*Needs a person:\W*(.+)", self.answer, re.M | re.S)
+        need = re.search(r"^\W*Needs a person:[\s*_]*(.+)", self.answer, re.M | re.S)  # not \W after the colon: it would eat the dashes a key starts with
         if need and not self.item:
             text = hidden(need[1].strip())
             url = flow.ask(f"{self.name} asks: {text.splitlines()[0][:120]}", f"{text}\n\nAnswer in a comment, and the factory goes on.")
