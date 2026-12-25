@@ -175,7 +175,7 @@ This is the person's one real decision about what customers get. The dashboard s
 - what got better and what got worse
 - what hasn't been measured or reviewed yet
 
-It may suggest an answer. It never blocks one. `factory try` runs the product, and `factory release` releases it.
+It may suggest an answer. It never blocks one. `factory try` runs the product, and `factory release VERSION` releases it.
 
 ## The factory improves itself
 
