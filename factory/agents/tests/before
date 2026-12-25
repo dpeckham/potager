@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Names the long tests. Without any, or without news, there is nothing to do."""
+"""Names the long tests. Without any, or if they were run on what is there now, there is nothing to do."""
 import os
 import sys
 from core import records
-from core.basics import NOTHING, settings
+from core.basics import BASE, NOTHING, settings, sha
 
 command = settings()["project"].get("full_check")
-if not command or not records.news(os.environ["FACTORY_AGENT"]):
-    print("no long tests are named in factory.toml" if not command else "nothing new since it last looked")
+head = sha(BASE)
+if not command or records.last_look(os.environ["FACTORY_AGENT"]) == head or records.passed(head, command):
+    print("no long tests are named in factory.toml" if not command else "nothing new since the long tests last ran")
     sys.exit(NOTHING)
 print(f"The long tests are `{command}`.")

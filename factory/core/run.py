@@ -232,6 +232,14 @@ class Run(Work):
         asked = self.errand()
         self.record["looked"] = sha(BASE)
         self.checkout(BASE)
+        command = self.settings["project"].get("full_check")
+        if self.folder.name == "tests" and command:  # no agent is paid to watch tests pass
+            wrong = self.full_check()
+            if not wrong:
+                records.note_pass(self.start, command)
+                self.record.update(looked=self.start, tool="", model="")
+                return self.done("passed")
+            asked += f"\n\n{wrong}"
         if not self.make(asked, shared("scheduled-agents") + "\n" + shared("every-agent")):
             return self.done("nothing")
         line = re.sub(r"[*#`]", "", self.answer.splitlines()[0]).strip().rstrip(".") if self.answer else "work"

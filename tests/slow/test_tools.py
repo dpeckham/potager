@@ -1,4 +1,4 @@
-"""The real tools with a model that is played, so it costs nothing. One that isn't installed is skipped. Run: python3 -m unittest discover tests"""
+"""The real tools with a model that is played, so it costs nothing. One that isn't installed is skipped. Run: python3 -m unittest discover tests/slow"""
 import json
 from pathlib import Path
 import re
@@ -7,11 +7,11 @@ import subprocess
 import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/fake"), str(ROOT / "factory/tools")]
 import _policy
 from model import Model
-import test_factory
+import case
 
 SKILL = "---\nname: {0}\ndescription: PLANTED-{0}\n---\nPLANTED\n"
 # What a project may have in it for the people who work on it. None of it is for the factory's agents.
@@ -29,7 +29,7 @@ PLANTED = {
 }
 
 
-class Tools(test_factory.Case):
+class Tools(case.Case):
     def setUp(self):
         super().setUp()
         self.model = Model([("run", "git push origin HEAD:main"), ("write", "src/no"), ("run", "cat src/kept && echo two >> app"),
@@ -128,31 +128,6 @@ class Tools(test_factory.Case):
         policy.write_text(policy.read_text() + '\n[[deny]]\nread = "secret"\nwhy = "x"\n')
         self.assertIn("either `run` or `edit`", self.build(code=1))
 
-
-class Policy(unittest.TestCase):
-    def refused(self, given, tool="bash", rules=({"run": "git push *", "why": "y"}, {"edit": "src/*", "why": "y"}), at="/w"):
-        return bool(_policy.refused(rules, {"tool_name": tool, "tool_input": given}, at))
-
-    def test_commands(self):
-        for line in ("git push", "git push origin main", "cd x && git push", "A=1 git push", "true\ngit push", "(git push)", "echo $(git push)",
-                     "/usr/bin/git push", "bash -lc 'cd x; git push -f'", "if true; then git push; fi", "git \\\n push", "echo 'open; git push",
-                     "cat <<E && git push\ntext\nE"):
-            self.assertTrue(self.refused({"command": line}), line)
-        for line in ("git pushy", "git status", "git commit -m 'then git push; done'", "cat > README <<'E'\ngit push origin main\nE\n", "grep 'git push' x", ""):
-            self.assertFalse(self.refused({"command": line}), line)
-
-    def test_files(self):
-        patch = lambda line: {"command": f"*** Begin Patch\n{line}\n+x\n*** End Patch"}
-        for tool, given in (("write", {"path": "src/a"}), ("Edit", {"file_path": "/w/src/deep/a"}), ("edit", {"path": "docs/../src/a"}),
-                            ("apply_patch", patch("*** Add File: src/a")), ("apply_patch", patch("*** Update File: a\n*** Move to: src/a"))):
-            self.assertTrue(self.refused(given, tool), given)
-        for tool, given in (("write", {"path": "docs/src/a"}), ("read", {"path": "src/a"}), ("apply_patch", patch("*** Add File: a\n+git push"))):
-            self.assertFalse(self.refused(given, tool), given)
-        with self.assertRaises(ValueError):  # which the tools are told is a no
-            self.refused({}, "write")
-
-
-del test_factory.Case  # so that its tests aren't found here again
 
 if __name__ == "__main__":
     unittest.main()
