@@ -1,0 +1,3 @@
+The style check now catches the examples from the report: a `#000` on its own line in a gradient, `RGB(...)` in capitals, and `font: 16px Arial` without quotes. All tests that ran passed, and five were skipped.
+
+I assumed that in stylesheets, a short number like `#123` is a colour unless it's inside a comment. In other files it counts when it's clearly used as a colour, so issue numbers mostly aren't flagged. This is still pattern matching, so an unusual layout could slip through or be flagged by mistake.
