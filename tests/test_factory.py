@@ -205,6 +205,31 @@ run('credential', 'fill', feed='protocol=https\\nhost=github.com\\n\\n')
         self.assertEqual(self.sh("python3", "-c", script).splitlines(),
                          ["https://github.com/me/remote.git", "protocol=https", "host=github.com", "username=x-access-token", "password=app-token"])
 
+    def test_in_a_fork_everything_goes_to_the_fork(self):
+        """gh left to itself can choose the repository it was forked from. So can a person's own setup of gh."""
+        (self.at / "bin").mkdir()
+        gh = self.at / "bin/gh"
+        gh.write_text(f'''#!/bin/sh\necho "$GH_HOST $GH_REPO $*" >> "{self.at}/asked"\necho 'src="data:image/png;base64,eA=="'\n''')
+        gh.chmod(0o755)
+        self.env.update(PATH=f"{gh.parent}:{self.env['PATH']}", GITHUB_SERVER_URL="https://github.com", GH_HOST="elsewhere.example", GH_REPO="them/my.fork")
+        script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, '.factory')
+from core.basics import gh
+from core.work import with_pictures
+gh('issue', 'list')
+with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]))
+"""
+        for address in ("https://github.com/me/my.fork", "git@github.com:me/my.fork", "ssh://git@github.com/me/my.fork"):
+            for end in ("", ".git", "/"):
+                self.sh("git", "remote", "set-url", "origin", address + end)
+                self.sh("python3", "-c", script, self.at / "pictures")
+                listed, pictured = (self.at / "asked").read_text().splitlines()
+                self.assertEqual(listed, "github.com github.com/me/my.fork issue list", address + end)
+                self.assertTrue(pictured.endswith("context=me/my.fork"), pictured)
+                (self.at / "asked").unlink()
+
     def test_without_its_app_the_factory_does_nothing(self):
         self.agent("echo two >> app; keep two")
         key = self.project / ".factory/local/github-app.pem"

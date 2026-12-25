@@ -73,13 +73,16 @@ class App:
         return {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", self.name), ("EMAIL", self.email))}
 
     def env(self):
-        """For gh and git: everything they do on GitHub is done by the app. The person's own setup of git is left out, since it can lead to their login."""
+        """For gh and git: everything they do on GitHub is done by the app. The person's own setup of git is left out, since it can lead to their login.
+
+        gh is told the repository. By itself it can choose another one, and in a fork that is the one it was forked from."""
         author = self.author()
         there = f"{SERVER}/{self.repository}"
         setup = [("credential.helper", ""), ("credential.helper", '!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f'),
                  *(("url." + there + ".insteadOf", f"{ssh}{self.repository}") for ssh in ("git@github.com:", "ssh://git@github.com/"))]
+        host = urllib.parse.urlsplit(SERVER).netloc  # without it, a GH_HOST of the person's decides whose server `owner/name` is on
         return {**{k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}, **author, **ALONE,
-                "GH_TOKEN": self.token, "GIT_CONFIG_COUNT": str(len(setup)),
+                "GH_TOKEN": self.token, "GH_HOST": host, "GH_REPO": f"{host}/{self.repository}".lstrip("/"), "GIT_CONFIG_COUNT": str(len(setup)),
                 **{f"GIT_CONFIG_{what}_{i}": value for i, pair in enumerate(setup) for what, value in zip(("KEY", "VALUE"), pair)}}
 
 

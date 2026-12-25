@@ -28,8 +28,7 @@ def with_pictures(text, folder):
     def fetch(found):
         address = found[0]
         try:
-            page = gh("api", "markdown", "-f", f"text=![]({address})", "-f", "mode=gfm", "-f",
-                      "context=" + gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"))
+            page = gh("api", "markdown", "-f", f"text=![]({address})", "-f", "mode=gfm", "-f", f"context={app().repository}")
             signed = next((html.unescape(u) for u in re.findall(r'src="([^"]+)"', page) if html.unescape(u) != address), address)
             with urllib.request.urlopen(signed, timeout=60) as answer:
                 kind = KINDS[answer.headers.get_content_type()]
