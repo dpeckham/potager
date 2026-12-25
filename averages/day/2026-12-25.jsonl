@@ -16,3 +16,5 @@
 {"of": "agent", "name": "minutes", "agent": "build", "sum": 82.1499, "n": 6}
 {"of": "agent", "name": "cost", "agent": "build", "sum": 1.3716, "n": 6}
 {"of": "request", "name": "cost", "sum": 1.3716, "n": 6}
+{"of": "agent", "name": "minutes", "agent": "docs", "sum": 9.0667, "n": 1}
+{"of": "agent", "name": "cost", "agent": "docs", "sum": 0.5814, "n": 1}
