@@ -19,6 +19,7 @@ from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, 
 
 # All that an agent and the project's own commands inherit from this machine.
 PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
+KEPT = ("checkouts", "logins", "loop", "mirror.git", "runs")  # the factory's own folders in .factory/local. To a Mac, Logins is the same
 UPLOADED = re.compile(r"https://github\.com/user-attachments/assets/[\w.-]+")
 KINDS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "video/mp4": ".mp4", "video/quicktime": ".mov"}
 
@@ -177,8 +178,19 @@ class Work:
         for source in (self.settings.get("reach", {}), self.machine.get("reach", {})):
             reach["confine"] = source.get("confine", reach["confine"])
             for key in ("read", "write"):
-                reach[key] += source.get(key, [])
+                reach[key] += [self.own_folder(p) if "{local}" in p else p for p in source.get(key, [])]
         return reach
+
+    def own_folder(self, path):
+        """A folder in .factory/local that a build may have for itself, such as a cache. It is made, because the sandbox leaves out what isn't there.
+
+        The app's key and the logins are in there too, so it is never all of it, or a folder the factory uses."""
+        folder = Path(path.replace("{local}", str(LOCAL))).resolve()  # an agent can have put a link in a folder it may write in
+        inside = folder.relative_to(LOCAL).parts if folder.is_relative_to(LOCAL) else ()
+        if not inside or inside[0].lower() in KEPT or folder.exists() and not folder.is_dir():
+            raise Stuck(f"[reach] can name a folder of its own in {{local}}, such as {{local}}/cache, but not {path}")
+        folder.mkdir(parents=True, exist_ok=True)
+        return str(folder)
 
     def call(self, command, env, name, cwd):
         """Runs an agent, or something an agent wrote. If the factory is stopped, it is stopped too.

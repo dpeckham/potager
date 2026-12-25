@@ -441,6 +441,21 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
         self.commit("break it")
         self.assertIn("failed with 1", self.sh(self.project / ".factory/factory", "check", code=1))
 
+    def test_a_build_can_keep_a_cache_of_its_own(self):
+        config = self.project / ".factory/factory.toml"
+        before = config.read_text()
+        config.write_text(before.replace("write = []", 'write = ["{local}/cache/tool"]').replace("MISE_TRUSTED", 'CACHE = "{local}/cache/tool"\nMISE_TRUSTED'))
+        (self.project / "check").write_text('echo kept >> "$CACHE/x"; ! ls "$CACHE/../../logins" && ! cat "$CACHE/../../github-app.pem"\n')
+        self.agent('echo two >> app; echo mine >> "$CACHE/x"; keep two')
+        self.commit("a cache")
+        (self.project / ".factory/local/logins").mkdir()
+        self.build()
+        self.assertEqual((self.project / ".factory/local/cache/tool/x").read_text(), "mine\nkept\n")
+        (self.project / ".factory/local/cache/link").symlink_to("../logins")  # as an agent could, where it may write
+        for bad in ("{local}", "{local}/", "{local}/logins/claude", "{local}/Logins", "{local}/cache/../runs", "{local}/../..", "{local}/github-app.pem", "{local}/cache/link"):
+            config.write_text(before.replace("write = []", f'write = ["{bad}"]'))
+            self.assertIn("a folder of its own", self.sh(self.project / ".factory/factory", "check", code=1), bad)
+
     def test_every_copy_carries_the_license(self):
         self.assertIn("MIT License", (self.project / ".factory/LICENSE").read_text())
         self.assertEqual((ROOT / "LICENSE").read_text(), (ROOT / "factory/LICENSE").read_text())

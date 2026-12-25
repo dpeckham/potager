@@ -17,7 +17,7 @@ client_id = ""        # its private key is in local/github-app.pem, or where `pr
 
 [reach]               # folders outside its checkout that a build may use, such as a compiler's cache. Never one with logins in it
 read  = []
-write = []
+write = []            # {local} works here too: with "{local}/cache", and [env] telling a tool to use it, a build has a cache that isn't the person's
 
 [env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
 MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"
