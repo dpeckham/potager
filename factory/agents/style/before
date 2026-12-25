@@ -16,10 +16,11 @@ STYLESHEETS = (".css", ".scss", ".sass", ".less")
 HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\w-])")
 NOT_A_COLOR = re.compile(r"""(href\s*=\s*\{?\s*["']?|url\(\s*["']?|&|(querySelector(All)?|getElementById|\$)\(\s*["'])$""", re.I)
 IN_COMMENT = re.compile(r"/\*(?:(?!\*/).)*$|<!--(?:(?!-->).)*$|^\s*\*(\s|$)|(^|\s)//")
+FUNCTION = r"(?:var|calc|clamp|min|max)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"  # with the brackets inside it
 # A size, which the shorthand `font:` has right before the family. With the family in quotes there is no need to look for it
 SIZE = (r"(?:(?:\d*\.)?\d+(?:px|pt|pc|r?em|ex|ch|r?lh|v[wh]|vmin|vmax|cm|mm|in|q|%)|(?:x{1,3}-)?(?:small|large)|medium|smaller|larger"
-        r"|(?:var|calc|clamp|min|max)\((?:[^()]|\([^()]*\))*\))")
-SHORTHAND = (rf"""(?:(?:var\([^()]*\)|[\w.-]+)\s+)*?{SIZE}(?:\s*/\s*(?:var\([^()]*\)|[\w.%-]+))?"""
+        rf"|{FUNCTION})")
+SHORTHAND = (rf"""(?:(?:var\([^()]*\)|[\w.-]+)\s+)*?{SIZE}(?:\s*/\s*(?:{FUNCTION}|[\w.%-]+))?"""
              r"""\s+(?!(?:var|calc|clamp|min|max)\(|inherit\b)-?[a-z_][^;}{"'<]*""")
 VALUES = [re.compile(p) for p in (
     r"(?i:(?<![\w.-])(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\(\s*[+-]?\.?\d[^)]*\)?)",

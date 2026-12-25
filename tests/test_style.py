@@ -69,15 +69,18 @@ class Style(Case):
         (self.project / "ui.css").write_text(".a { background: linear-gradient(\n  #000 0%,\n  #111\n); }\n"
                                              "a { color: RGB(100, 20, 20); font: 16px Arial; }\n"
                                              "b { FONT: italic bold 1.2rem/1.5 system-ui }\n"
-                                             "c { font: 16px var(--face); }\nd { font: inherit }\n/* see #456 */\n")
+                                             "c { font: 16px var(--face); }\nd { font: inherit }\n/* see #456 */\n"
+                                             "e { font: 16px/calc(1em + 4px) Arial; }\nf { font: 16px/CLAMP(1em, calc(2px * (3 + 1)), 3em) Verdana; }\n"
+                                             "g { font: 16px/calc(1em + 4px) var(--face); }\n")
         (self.project / "ui.tsx").write_text("  #222 50%,\n// fixed in #789\nlog('issue #987')\n")
         self.commit("ui")
         self.agent('say "Some."')
         self.run_("run", "style")
         said = self.prompt()
-        for value in ("#000", "#111", "#222", "RGB(100, 20, 20)", "font: 16px Arial", "FONT: italic bold 1.2rem/1.5 system-ui"):
+        for value in ("#000", "#111", "#222", "RGB(100, 20, 20)", "font: 16px Arial", "FONT: italic bold 1.2rem/1.5 system-ui",
+                      "font: 16px/calc(1em + 4px) Arial", "font: 16px/CLAMP(1em, calc(2px * (3 + 1)), 3em) Verdana"):
             self.assertIn(f'"value": "{value}"', said)
-        self.assertIn('"total": 6', said)
+        self.assertIn('"total": 8', said)
 
     def test_as_a_gate_it_passes_what_has_no_ui_and_judges_what_has(self):
         self.enable("pull")
