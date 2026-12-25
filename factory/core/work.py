@@ -120,7 +120,7 @@ class Work:
             return False
         (self.seat, self.slot), self.alone = taken, alone
         self.place = disk.CHECKOUTS / str(self.seat)
-        if disk.built(self.seat) and not fresh:
+        if disk.built(self.seat) and not fresh and not alone:  # a build of a later commit would show what came after
             try:
                 disk.copy(disk.BUILDS / str(self.seat), self.place)
             except Stuck as stuck:  # it is slower without, and no reason to stop

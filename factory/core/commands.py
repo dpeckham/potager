@@ -92,10 +92,10 @@ def check():
 
 
 def clean(*args):
-    """Needs neither GitHub nor a login, so it also does where only people explore."""
+    """Needs neither GitHub nor a login, so it also does where only people explore. Without them no worktree is removed, only what was built in it."""
     if set(args) - {"--dry-run"}:
         raise Stuck("`factory clean` clears what nobody uses any more, and `factory clean --dry-run` only says what that is")
-    found = disk.clean(dry="--dry-run" in args)
+    found = [f for f in disk.clean(dry="--dry-run" in args) if f["cause"] != "unknown"]  # that stays, and was told already
     print(f"{sum(f['gb'] for f in found):.2f} GB in all" if found else "there is nothing to clear")
 
 

@@ -122,6 +122,16 @@ class Disk(test_factory.Case):
         self.assertEqual((self.local / "main-build/1/app").read_text(), "one\ntwo\n")
         self.assertIn("warm", (self.seen / "log").read_text().splitlines()[-1])
 
+    def test_doing_a_job_again_starts_without_the_build(self):
+        """The build is of a later commit, and would show what came after."""
+        self.prebuilds('mkdir -p out; cp app out/app\n', at_once=1)
+        start = self.sh("git", "rev-parse", "HEAD").strip()
+        (self.project / "app").write_text("the solution\n")
+        self.commit("solve it")
+        self.run_("run", "prebuild")
+        did = self.python(f"from core import basics, work; basics.refresh(); w = work.Work('build'); w.checkout('{start}', alone=True); print((w.place / 'out').exists()); w.close()")
+        self.assertEqual(did, "False")
+
     def test_a_base_that_is_broken_does_not_replace_the_build(self):
         self.prebuilds("! grep -q bad app\n", at_once=1)
         self.run_("run", "prebuild")
@@ -232,6 +242,39 @@ class Disk(test_factory.Case):
         self.assertTrue((place / "target/lib/.git/HEAD").exists() and (place / "target/deep/er/bare.git/HEAD").exists())
         self.assertFalse((place / "target/x").exists())
 
+    def test_a_folder_that_only_happens_to_hold_ignored_files_stays(self):
+        place = self.lab()
+        (place / "build/target").mkdir(parents=True)
+        (place / "build/.env").write_text("only here")
+        (place / "build/target/built").write_text("x")
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        self.clean(30)
+        self.assertEqual((place / "build/.env").read_text(), "only here")
+        self.assertFalse((place / "build/target").exists())
+
+    def test_what_is_gone_from_github_is_not_on_it(self):
+        place = self.lab()
+        for file in ("mine/notes", ".env"):
+            (place / file).unlink()
+        self.sh("git", "commit", "-q", "--allow-empty", "-m", "pushed once", cwd=place)
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        self.sh("git", "checkout", "-q", "--detach", cwd=place)
+        self.sh("git", "branch", "-q", "-D", "idea")
+        head = self.sh("git", "rev-parse", "HEAD", cwd=place).strip()
+        self.sh("git", "push", "-q", "origin", ":refs/heads/idea", cwd=place)
+        self.sh("git", "update-ref", "refs/remotes/origin/idea", head)  # as in a clone that wasn't told
+        self.assertIn("left alone, for a person to decide: idea", self.clean(30))
+        self.assertTrue(place.exists())
+
+    def test_a_copy_stays_when_github_cannot_be_asked(self):
+        place = self.lab()
+        for file in ("mine/notes", ".env"):
+            (place / file).unlink()
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        fails = "from core import basics, disk\ndef fails(): raise basics.Stuck('no network')\ndisk.refresh = fails\n"
+        self.python(self.old(30) + fails + "disk.clean()")
+        self.assertEqual(((place).exists(), (place / "target").exists()), (True, False))
+
     def test_a_copy_that_is_broken_does_not_stop_the_rest(self):
         broken, place = self.lab("a-broken"), self.lab("idea")
         (broken / ".git").write_text("gitdir: /nowhere\n")
@@ -265,6 +308,29 @@ class Disk(test_factory.Case):
         (self.local / "stray/x").write_text("x" * 300000)
         self.assertIn("stray", self.does("disk"))
         self.assertTrue((self.local / "stray/x").exists())
+
+    def test_what_nobody_knows_among_the_copies_is_left_for_a_person(self):
+        self.only("build", "disk")
+        self.commit("only these")
+        mine = [self.local / "checkouts/notes/only", self.local / "checkouts/notes.lock", self.local / "main-build/notes"]
+        for file in mine:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("mine")
+        self.run_("clean")
+        self.does("disk")
+        self.assertEqual([f.read_text() for f in mine], ["mine"] * 3)
+        day = self.records("disk")[0]
+        self.assertEqual(sorted(f["what"] for f in day["found"] if f["cause"] == "unknown"), ["checkouts/notes", "checkouts/notes.lock", "main-build/notes"])
+        self.assertEqual(self.left(), [])
+
+    def test_something_small_counts_too(self):
+        (self.local / "checkouts/1").mkdir(parents=True)
+        (self.local / "checkouts/1/small").write_text("x")
+        self.python("from core import disk; disk.clean()")
+        self.assertEqual([what for _, _, what in self.left()], ["checkouts/1"])
+        script = ("from core import disk\nday = disk.summed(disk.ledger())\n"
+                  "print(day['bloat']['unclean'], disk.keeps_coming([{**day, 'at': f'2026-01-0{n}T00:00:00Z'} for n in (1, 2, 3)], {}))")
+        self.assertEqual(self.python(script), "0.0 ['unclean']")
 
     def test_what_keeps_coming_is_asked_to_be_repaired_once(self):
         script = """

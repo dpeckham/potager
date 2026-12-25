@@ -165,13 +165,14 @@ and what the factory needs to run: its logins, its copy of GitHub, the tools' ca
   built in it. **Explore** and **submit** tell people's agents to do the same.
 - **The `disk` caretaker clears what is left anyway:** by a job that was killed, or in a worktree where somebody explored and that nobody touched for two days. It
   runs on every machine, and is a script. In a worktree it takes only what a build makes again. The worktree itself goes after 14 days, if everything in it
-  is on GitHub. A git repository inside a build folder stays, because its work may be nowhere else. It never touches the project's own folder, and what it doesn't know it reports and leaves alone.
+  is on GitHub, as GitHub says then. One that has to stay is reported, for a person to decide. A git repository inside a build folder stays, because its work may be nowhere else. It never touches the project's own folder, and what it doesn't know it reports and leaves alone.
 - **Builds still start warm.** The `prebuild` caretaker keeps a build of `main` for each job that can run at once, and a job starts from a copy. On APFS, Btrfs, and
   XFS with reflinks a copy takes no space until it changes. There is one for each because a build has the path of its folder in it. Nothing a job built gets into it,
   so no agent can leave something there for the next one. `keep_main_build = false` does without.
 
 **Bloat is what the caretaker finds:** what somebody else should have cleared. It is recorded each day by its cause, also when it is nothing, and should go to
-zero. A cause that comes back three days in a row becomes an issue, once. Beside it are recorded what is there at rest and what each run used, or the
+zero. A cause that comes back three days in a row becomes an issue, once. However small it is, it counts. The issue about what the factory doesn't know is
+for a person, because no agent should get rid of that. Beside it are recorded what is there at rest and what each run used, or the
 number could look good because nobody looked. None of this counts when a release is judged.
 
 ## Measuring

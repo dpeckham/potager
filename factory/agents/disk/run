@@ -8,14 +8,15 @@ import sys
 from core import disk, flow, records
 from core.basics import MACHINE, NOTHING, gh
 
-cleared = disk.clean(say=lambda text: print(text, file=sys.stderr))
+seen = disk.clean(say=lambda text: print(text, file=sys.stderr))
+cleared = [f for f in seen if f["cause"] != "unknown"]  # what is unknown stays
 mine = [r for r in records.disks() if r["machine"] == MACHINE]
 if mine and mine[-1]["at"][:10] == disk.now()[:10]:
     if cleared:
         print(f"cleared {sum(f['gb'] for f in cleared):.2f} GB: {', '.join(f['what'] for f in cleared[:5])}")
     sys.exit(NOTHING)
 found = disk.ledger()
-day = disk.summed(found)
+day = disk.summed(found + [f for f in seen if f["cause"] == "unknown"])
 records.add({"disk": [day]})
 disk.forget(len(found))
 
@@ -26,13 +27,22 @@ days = [*mine, day]
 for cause in disk.keeps_coming(days, since):
     if asked.get(title(cause), {}).get("state") == "OPEN":
         continue
-    seen = [(d["at"][:10], f) for d in days[-3:] for f in d["found"] if f["cause"] == cause]
-    rows = "\n".join(f"| {at} | {f['what']} | {f['agent'] or ''} | {f['gb']:.2f} |" for at, f in seen[:30])
+    rows = [(d["at"][:10], f) for d in days[-3:] for f in d["found"] if f["cause"] == cause]
+    rows = "\n".join(f"| {at} | {f['what']} | {f['agent'] or ''} | {f['gb']:.2f} |" for at, f in rows[:30])
+    table = f"""| Day | What was left | Agent | GB |
+|---|---|---|---|
+{rows}"""
+    if cause == "unknown":  # it may be somebody's only copy of something, so no agent is asked to get rid of it
+        flow.ask(title(cause), f"""On {MACHINE}, on each of the last three days. The `disk` agent left these alone, because it can't tell that nothing would be
+lost with them. A worktree is listed when nobody touched it for 14 days and it has something that isn't on GitHub or in the project's own folder.
+
+{table}
+
+Please look, and keep, push or delete each one.""")
+        continue
     flow.ask(title(cause), f"""On {MACHINE}, on each of the last three days. Every job should clear up after itself, so the `disk` agent should find nothing.
 
-| Day | What was left | Agent | GB |
-|---|---|---|---|
-{rows}
+{table}
 
 Find out why it is left, and repair that. Clearing it later or more often, or counting it differently, is no repair. `.factory/core/disk.py` says what counts, and
 `Work.close` in `.factory/core/work.py` is where a job clears up. If it can't be avoided, say why.""", (flow.WORK,))

@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-from .basics import LOCAL, MACHINE, MIRROR, PROJECT, SAFE, Stuck, dumps, hold, lock, machine, mirror, out, settings, working
+from .basics import LOCAL, MACHINE, MIRROR, PROJECT, SAFE, Stuck, dumps, hold, lock, machine, mirror, out, refresh, settings, working
 
 CHECKOUTS, BUILDS, RUNS, LEDGER = LOCAL / "checkouts", LOCAL / "main-build", LOCAL / "runs", LOCAL / "bloat.jsonl"
 CAUSES = {"unclean": "jobs that ended without clearing up", "crashed": "jobs that crashed or were killed", "lab": "copies left behind after exploring",
@@ -172,13 +172,18 @@ def agent(run):
 
 def weigh(cause, by, path, what):
     what_text = what.encode(errors="backslashreplace").decode()  # a file's name needn't be text
-    return {"at": now(), "cause": cause, "what": what_text, "agent": by, "gb": round(size(path) / GB, 4)}
+    return {"at": now(), "cause": cause, "what": what_text, "agent": by, **measured(size(path))}
+
+
+def measured(count):
+    """A size in GB, to read, and in bytes, because something small rounds to no GB at all and still counts."""
+    return {"gb": round(count / GB, 4), "bytes": count}
 
 
 def note(cause, by, path, what):
     """Writes down what is about to be cleared. The `disk` agent adds it up once a day."""
     found = weigh(cause, by, path, what)
-    if found["gb"]:
+    if found["bytes"]:
         with lock("bloat"), open(LEDGER, "a") as f:
             f.write(dumps(found) + "\n")
     return found
@@ -197,7 +202,7 @@ def ledger():
 def leftovers():
     """Everything to clear, one at a time: (cause, agent, path, what it is, how it is taken away). While one is looked at nobody else can take it.
 
-    Without a cause it is no bloat, but something that was meant to be there until now."""
+    Without a cause it is no bloat, but something that was meant to be there until now. Without a way to take it away it is only told, for a person to decide."""
     yield from checkouts()
     yield from builds()
     yield from runs()
@@ -206,12 +211,17 @@ def leftovers():
 
 def checkouts():
     for place in sorted(CHECKOUTS.glob("*")):
-        if place.suffix == ".lock" or place.suffix == ".pid" and before(place.stem):
+        found = re.fullmatch(r"([1-9]\d*)(\.lock|\.pid)?", place.name)
+        if not found:
+            yield "unknown", "", place, f"checkouts/{place.name}", None
             continue
-        if not place.name.isdigit():
+        number, kind = found.groups()
+        if kind == ".lock" or before(number):
+            continue
+        if kind == ".pid":
             yield "surplus", "", place, f"checkouts/{place.name}", remove
             continue
-        mine = None if before(place.name) else hold(CHECKOUTS / f"{place.name}.lock")
+        mine = hold(CHECKOUTS / f"{number}.lock")
         if mine:
             with mine:
                 if os.path.lexists(place):
@@ -220,11 +230,14 @@ def checkouts():
 
 def builds():
     for place in sorted(BUILDS.glob("*")):
-        number = place.name.removesuffix(".json")
-        if number.isdigit() and int(number) <= kept():
+        found = re.fullmatch(r"([1-9]\d*)(\.json)?", place.name)
+        if not found:
+            yield "unknown", "", place, f"main-build/{place.name}", None
+            continue
+        if int(found[1]) <= kept():
             continue
         CHECKOUTS.mkdir(exist_ok=True)
-        mine = hold(CHECKOUTS / f"{number}.lock")  # whoever has the checkout may be copying it
+        mine = hold(CHECKOUTS / f"{found[1]}.lock")  # whoever has the checkout may be copying it
         if mine:
             with mine:
                 yield "surplus", "", place, f"main-build/{place.name}", remove
@@ -251,20 +264,37 @@ def runs():
 
 def copies():
     """The project's other worktrees, which is where people explore. Only what a build makes again goes, and the copy itself only when everything in it is on GitHub."""
-    inside = users()
+    inside, current = users(), None  # whether what is known about GitHub is current. It is asked once, and only if a copy is old enough to go
     for place in worktrees():
         idle = time.time() - look(place)[1]
         if idle < IDLE or inside is None or any(Path(p).is_relative_to(place) for p in inside):
             continue
+        old = idle > GONE
+        if old and current is None:
+            current = ask_github()
         try:
-            built, whole = list(output(place)), idle > GONE and spare(place)
+            built, whole = list(output(place)), old and current and spare(place)
         except Stuck as stuck:  # something is wrong with this one, which is no reason to leave the others
             print(f"{place} is left alone: {stuck}", file=sys.stderr)
+            if old:
+                yield "unknown", "", place, place.name, None
             continue
         for folder in built:
             yield "lab", "", folder, f"{place.name}/{folder.relative_to(place)}", remove
         if whole:
             yield "lab", "", place, place.name, lambda path: git(PROJECT, "worktree", "remove", path, check=False).returncode == 0
+        elif old and current:
+            yield "unknown", "", place, place.name, None
+
+
+def ask_github():
+    """Brings the factory's copy of GitHub up to date, also dropping what is no longer there. Returns whether that worked."""
+    try:
+        refresh()
+        return True
+    except (Stuck, OSError) as error:
+        print(f"old copies are kept, because GitHub can't be asked what it has: {error}", file=sys.stderr)
+        return False
 
 
 def git(place, *args, check=True):
@@ -344,13 +374,21 @@ def output(place):
             continue
         with contextlib.suppress(OSError):
             if folder.name in known or name.rstrip("/") in known or (folder / "CACHEDIR.TAG").is_file() and (folder / "CACHEDIR.TAG").read_bytes().startswith(TAG):
-                yield from without_repositories(folder)[0]
+                # git also lists a folder that only happens to have nothing but ignored files in it. It goes only if the folder itself is ignored
+                if git(place, "check-ignore", "-q", "--", f"./{name.rstrip('/')}", check=False).returncode == 0:
+                    yield from without_repositories(folder)[0]
 
 
 def spare(place):
-    """Whether nothing would be lost with a copy: all of it is committed and on GitHub, and what git ignores is also in the main one or can be built."""
+    """Whether nothing would be lost with a copy: all of it is committed and on GitHub, and what git ignores is also in the main one or can be built.
+
+    What is on GitHub is what the factory's own copy of it says, so `refresh` comes first. The person's copy may remember branches that are gone."""
     # asked in full, whatever the person's git is set to leave out
-    if git(place, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") or not git(place, "for-each-ref", "--contains", "HEAD", "--count=1", "refs/remotes"):
+    if git(place, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"):
+        return False
+    head = git(place, "rev-parse", "HEAD")
+    on_github = mirror("for-each-ref", "--contains", head, "--count=1", "refs/remotes/origin", "refs/pull", "refs/tags", check=False)
+    if on_github.returncode or not on_github.stdout.strip():
         return False
     for entry in names(place, "ls-files", "-v", "-z"):  # git says nothing about changes to a file that was marked to be overlooked
         if entry and (entry[0].islower() or entry[0] == "S") and os.path.lexists(place / entry[2:]):
@@ -358,10 +396,10 @@ def spare(place):
     inside = Path(git(place, "rev-parse", "--absolute-git-dir"))
     if any((inside / name).exists() for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")):
         return False
-    can_go = {f.resolve() for f in output(place)}
-    for name in ignored(place):
+    can_go = set(output(place))
+    for name in names(place, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"):  # every file, and each repository as a folder
         path, same = place / name, PROJECT / name
-        if path.resolve() in can_go:
+        if not name or any(p in can_go for p in (path, *path.parents)):
             continue
         if path.is_symlink() or not path.is_file() or not same.is_file() or path.read_bytes() != same.read_bytes():
             return False
@@ -373,12 +411,15 @@ def clean(dry=False, say=print):
     found = []
     for cause, by, path, what, take_away in leftovers():
         try:
-            seen = (note if cause and not dry else weigh)(cause, by, path, what)
-            gone = dry or take_away(path)
+            seen = (note if cause and take_away and not dry else weigh)(cause, by, path, what)
+            gone = dry or not take_away or take_away(path)
         except (Stuck, OSError) as error:
             say(f"couldn't clear {what}: {error}")
             continue
         found.append(seen)
+        if not take_away:  # not in the ledger, or it would be counted again each time it is seen. The day adds it once
+            say(f"left alone, for a person to decide: {seen['what']}: {seen['gb']:.2f} GB, from {CAUSES[cause]}")
+            continue
         say(f"{'would clear' if dry else 'cleared' if gone else 'could not clear all of'} {seen['what']}: {seen['gb']:.2f} GB" + (f", from {CAUSES[cause]}" if cause else ""))
     if not dry:
         for run in RUNS.glob("*/pid"):  # what they left is cleared and counted
@@ -418,9 +459,10 @@ def rest():
 def summed(found):
     """A day in one row: the bloat by its cause, also where there was none, so that nothing found isn't the same as nobody looked."""
     there, in_main, unknown = rest()
-    found = found + [{"cause": "unknown", "what": name, "agent": "", "gb": round(value / GB, 4)} for name, value in unknown]
+    found = found + [{"cause": "unknown", "what": name, "agent": "", **measured(value)} for name, value in unknown]
     space = shutil.disk_usage(LOCAL)
     return {"at": now(), "machine": MACHINE, "bloat": {cause: round(sum(f["gb"] for f in found if f["cause"] == cause), 4) for cause in CAUSES},
+            "bytes": {cause: sum(f.get("bytes", round(f["gb"] * GB)) for f in found if f["cause"] == cause) for cause in CAUSES},
             "found": [{k: f[k] for k in ("cause", "what", "agent", "gb")} for f in sorted(found, key=lambda f: -f["gb"])[:20]],
             "rest": there, "main_output": in_main, "free": round(space.free / GB, 1), "size": round(space.total / GB, 1)}
 
@@ -438,6 +480,6 @@ def keeps_coming(rows, since):
     for cause in CAUSES:
         last = [r for r in rows if r["at"] > since.get(cause, "")][-3:]
         days = [datetime.date.fromisoformat(r["at"][:10]) for r in last]
-        if len(last) == 3 and (days[-1] - days[0]).days == 2 and all(r["bloat"].get(cause, 0) > 0 for r in last):
+        if len(last) == 3 and (days[-1] - days[0]).days == 2 and all(r.get("bytes", r["bloat"]).get(cause, 0) > 0 for r in last):
             found.append(cause)
     return found
