@@ -1,0 +1,54 @@
+# Show configured agents, schedules, next run, and a Run now button in the dashboard (#43)
+
+In the dashboard, make it easy to see which agents are configured, what their schedule is, when each scheduled agent will run next, and let a person trigger any scheduled agent on demand.
+
+### What it should show
+In **The factory** section (upgrading the existing Agents area):
+- A compact **Next scheduled runs** summary at the top showing the soonest scheduled agents at a glance (running, queued, due now, or upcoming).
+- Filter buttons to view **All**, **Scheduled**, or **Event-driven** agents, with agents sorted by next run (running → queued → due now → upcoming → event-driven).
+- For every configured agent:
+  - Name, short description, what runs it (e.g. `claude`, `codex`, `script`), and any notable constraint (such as `alone`).
+  - **Schedule** in plain language (e.g. `every 1d`, `every 1w`, `when asked`, `every pull request`, `when something lands`, `after merge`).
+  - **Last run** time (or `never`).
+  - **Next run**:
+    - For scheduled agents: `Running now`, `Queued` (`next free slot`), `Due now` (with how overdue it is, or that it hasn't run yet), or relative time plus timestamp (e.g. `In 1h 40m` / `Dec 26, 12:40 AM`).
+    - For event-driven agents: the event that triggers them (e.g. `On new issue`, `On pull request`, `On land`).
+- Keep the existing 30-day activity/cost numbers accessible alongside this view.
+
+### "Run now" for scheduled agents
+- Every scheduled agent has a **Run now** button (event-driven agents do not).
+- Clicking **Run now** queues that agent to run in the next free slot rather than bypassing normal concurrency limits.
+- Once clicked, the agent shows as **Queued** (`next free slot`) with the button disabled until it starts and finishes (and shows **Running…** while running).
+- When viewing a static dashboard snapshot where no live factory is running, hide the **Run now** button.
+
+## The factory said
+
+The dashboard's **The factory** section now shows the next scheduled runs, then every agent with its schedule, last and next run and All / Scheduled / Event-driven filters, plus a **Run now** button on scheduled ones; the 30-day activity and cost numbers sit below. The button only appears once you've restarted the running factory after this change lands, and I couldn't take a picture or check the layout because I found no browser here.
+
+- **Who can press it:** anyone who can open the dashboard, and a run can cost money, so keep the page on a private network.
+- **Nothing new to do:** Run now works like a normal run, so an agent with nothing new since its last look finishes at once without doing any work.
+- **Restarts and other machines:** restarting the factory drops anything still queued, and the button is greyed out for agents that can only run on a different kind of machine.
+
+It is built. It goes into `main` once it has passed the checks.
+
+## The factory said
+
+Landed on `main` in eba06b710986f7526330fe0bd364345caf8e30f3.
+
+---
+
+The pull request for it:
+
+# Show configured agents, schedules, next run, and a Run now button in the dashboard (#44)
+
+The dashboard's **The factory** section now shows the next scheduled runs, then every agent with its schedule, last and next run and All / Scheduled / Event-driven filters, plus a **Run now** button on scheduled ones; the 30-day activity and cost numbers sit below. The button only appears once you've restarted the running factory after this change lands, and I couldn't take a picture or check the layout because I found no browser here.
+
+- **Who can press it:** anyone who can open the dashboard, and a run can cost money, so keep the page on a private network.
+- **Nothing new to do:** Run now works like a normal run, so an agent with nothing new since its last look finishes at once without doing any work.
+- **Restarts and other machines:** restarting the factory drops anything still queued, and the button is greyed out for agents that can only run on a different kind of machine.
+
+Closes #43.
+
+## The factory said
+
+Every check passed.
