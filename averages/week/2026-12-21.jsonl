@@ -18,3 +18,4 @@
 {"of": "request", "name": "cost", "sum": 1.3716, "n": 6}
 {"of": "agent", "name": "minutes", "agent": "docs", "sum": 9.0667, "n": 1}
 {"of": "agent", "name": "cost", "agent": "docs", "sum": 0.5814, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "security", "sum": 10.5167, "n": 1}
