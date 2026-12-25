@@ -69,7 +69,7 @@ def next_job():
         landed = {r["pull"]: r.get("commit") for r in records.runs() if r["outcome"] == "landed" and r.get("pull")}
         for r in records.runs():
             if (r["agent"] == trial["agent"] and (r["outcome"] == "landed" or r["outcome"] == "proposed" and r.get("pull") in landed) and r.get("turns") and r["setup"] == now and r["machine"] == MACHINE
-                    and r["run"] not in done and not changed_factory(r.get("commit") or landed[r["pull"]])):
+                    and r["run"] not in done and not r.get("factory") and not changed_factory(r.get("commit") or landed[r["pull"]])):
                 asked = records.text(r, "asked.md")
                 if asked:
                     return trial["name"], {**r, "asked_text": asked}

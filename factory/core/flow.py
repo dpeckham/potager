@@ -104,7 +104,7 @@ class Pull(Item):
         """The files it changes. Nothing is known about a version that hasn't been fetched yet."""
         if not sha(self.sha):
             return []
-        return [t for t in mirror("diff", "--name-only", "--no-renames", "-z", f"{BASE}...{self.sha}").split("\0") if t]
+        return mirror("diff", "--name-status", "--no-renames", "-z", f"{BASE}...{self.sha}").split("\0")[1::2]
 
     def count(self, mark):
         """How often something happened to it since a person last said something."""
@@ -244,6 +244,8 @@ def stage(pull, issues):
     slow = [name for name, state in pull.others.items() if state == "pending"]
     if slow:
         return Stage("waiting", f"Waiting for {', '.join(slow)} on GitHub")
+    if not reviewers() and any(t.startswith(".factory/") for t in pull.touched()):
+        return Stage("you", "This changes the factory and needs review before merging. No review agent is configured")
     return Stage("moving", "Ready to be merged", of_kind("ready")) if of_kind("ready") else Stage("you", "Ready. No agent merges, so that is up to you")
 
 
