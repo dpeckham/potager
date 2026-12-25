@@ -98,8 +98,7 @@ class Loop:
         waiting = flow.jobs(now, am)  # people first, then what needs the machine to itself
         afterwards = flow.unreviewed(now, am)
         for name, setup in sorted(known.items(), key=lambda a: not a[1].get("alone")):
-            here = not setup.get("on") or setup["on"] in am
-            if setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and here and is_due(name, setup["when"], self.started):
+            if setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and is_due(name, setup["when"], self.started):
                 if not setup.get("alone"):  # reviews go between measuring and the agents that look after something
                     waiting, afterwards = waiting + afterwards, []
                 waiting.append(((name,), None))
