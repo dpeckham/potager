@@ -1,0 +1,1 @@
+The optional caretakers guide now says the existing `tests` agent runs the whole test suite and repairs what broke, including tests that are themselves wrong, instead of saying it only runs the tests. I left the rest of the comparison with the proposed `coverage` agent as it was: `coverage` is still described as looking for gaps and weak tests in recent work.
