@@ -12,7 +12,7 @@ flowchart LR
     gates -->|yes| main[("<b>main</b>")]
     gates -->|no| fix["<b>Fix</b>"] --> pr
     main --> review["<b>Review</b><br/>afterwards"] -->|"a real problem"| issue
-    main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, packaging, ..."]
+    main <--> care["<b>Caretakers</b><br/>security, performance,<br/>docs, packaging, ..."]
     main --> release(["<b>Release</b><br/>a person decides"])
 
     classDef person fill:#dbe7ff,stroke:#2563eb,color:#111
@@ -83,7 +83,7 @@ clear, such as a bug or a single screenshot, can skip exploring and be an issue 
 ## The path to `main`
 
 **Merging is fast and can be undone. Releasing is deliberate.** So `main` is protected in the lightest way that works, no person has to approve anything
-along the path, and whatever is slow happens afterwards. Everything goes the same way, whether a person made it while exploring, an agent on a schedule
+along the path, and whatever is slow happens afterwards. Everything goes the same way, whether a person made it while exploring, a caretaker
 did, or the factory is changing itself.
 
 1. **Build.** An agent turns an issue into a pull request. What was built while exploring is one already.
@@ -145,16 +145,34 @@ the reason is still on record later. The answer goes back to the issue, whicheve
 Sending is one line in the config that names a script, so Slack can be swapped for something else. How often the factory has to ask is one of the
 numbers it is measured by.
 
-## Agents on a schedule
+## Caretakers
 
-These do the engineering a product manager shouldn't have to think about: security, performance, long tests, packaging,
-documentation, tidying up.
+These keep the project on track, and do the engineering a product manager shouldn't have to think about: security, performance, long tests, packaging,
+documentation, tidying up, disk space. Nobody asks them to.
 
 They are **many independent agents, each on its own schedule**. They don't know about each other, and nothing waits for them. Each has
 a short prompt that says what to care about. It works on `main`, and its repairs take the same path as everything else. It doesn't start if there
 is nothing new to look at.
 
 Adding one is a few lines in `factory.toml` and a folder with its name. Removing it is deleting both.
+
+### Clearing up
+
+Some projects leave tens of gigabytes behind each time they are built. **At rest, a machine has only the checkout of `main`,** a build of it to start from,
+and what the factory needs to run: its logins, its copy of GitHub, the tools' caches, and logs for 14 days.
+
+- **Every job clears up after itself,** whether it worked, failed or was stopped. A script does that, not the agent. The whole checkout goes, with all that was
+  built in it. **Explore** and **submit** tell people's agents to do the same.
+- **The `disk` caretaker clears what is left anyway:** by a job that was killed, or in a worktree where somebody explored and that nobody touched for two days. It
+  runs on every machine, and is a script. In a worktree it takes only what a build makes again. The worktree itself goes after 14 days, if everything in it
+  is on GitHub. It never touches the project's own folder, and what it doesn't know it reports and leaves alone.
+- **Builds still start warm.** The `prebuild` caretaker keeps a build of `main` for each job that can run at once, and a job starts from a copy. On APFS, Btrfs, and
+  XFS with reflinks a copy takes no space until it changes. There is one for each because a build has the path of its folder in it. Nothing a job built gets into it,
+  so no agent can leave something there for the next one. `keep_main_build = false` does without.
+
+**Bloat is what the caretaker finds:** what somebody else should have cleared. It is recorded each day by its cause, also when it is nothing, and should go to
+zero. A cause that comes back three days in a row becomes an issue, once. Beside it are recorded what is there at rest and what each run used, or the
+number could look good because nobody looked. None of this counts when a release is judged.
 
 ## Measuring
 
@@ -325,6 +343,7 @@ check = "mise exec -- make test"   # without this, the project's own
 | `factory dashboard` | A web page with what needs a person and where everything else is, the numbers as graphs, what is in the next release, and what each agent is doing. Its data is at `/api`, for other dashboards and agents |
 | `factory release` | What would be released. With a version, release it |
 | `factory try` | Run the product |
+| `factory clean` | Clear what nobody uses any more from this machine. With `--dry-run`, only say what |
 | `factory trials` | What is being tried, what was tried, and what came of it |
 | `factory status` | What needs you, what is moving, what is waiting and for what, and what it has cost |
 

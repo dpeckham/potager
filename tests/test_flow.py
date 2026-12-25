@@ -42,7 +42,7 @@ class Flow(test_factory.Case):
 
     def looks(self, where=None):
         """What the loop starts on a machine when it looks once."""
-        return json.loads(self.python("import json; from core.loop import Loop; l = Loop(); did = []\ndef start(*w): did.append(w); l.running[w] = None\nl.start = start; l.look(); print(json.dumps(did))", where).splitlines()[-1])
+        return json.loads(self.python("import json; from core.loop import Loop; l = Loop(); did = []\ndef start(*w): did.append(w); l.running[w] = None\nl.start, l.beside = start, lambda *_: None; l.look(); print(json.dumps(did))", where).splitlines()[-1])
 
     def board(self, where=None):
         found = json.loads(self.python("import json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))", where).splitlines()[-1])
@@ -429,7 +429,7 @@ for code in (TAKEN, 0):
         self.idea()
         self.github(**{**self.github(), "issue": {str(n): {"title": "Long"} for n in range(11, 15)}})
         self.assertEqual(self.looks(), [["gate", "9"], ["build", "11"]])
-        script = "from core.loop import Loop; l = Loop(); did = []\nl.running = {('build', '1'): None, ('build', '2'): None}\ndef start(*w): did.append(w); l.running[w] = None\nl.start = start; l.look(); print(did)"
+        script = "from core.loop import Loop; l = Loop(); did = []\nl.running = {('build', '1'): None, ('build', '2'): None}\ndef start(*w): did.append(w); l.running[w] = None\nl.start, l.beside = start, lambda *_: None; l.look(); print(did)"
         self.assertEqual(self.python(script), "[('gate', '9')]")
 
     def test_two_agents_can_share_a_folder(self):

@@ -8,7 +8,7 @@ import re
 import time
 import webbrowser
 
-from . import flow, phases, records, trials
+from . import disk, flow, phases, records, trials
 from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, web
 
 PAGE = HERE / "core/dashboard.html"
@@ -49,6 +49,11 @@ def gather():
         for what, value in records.values({"runs": [r]}):
             title = f"#{r['number']} {r['title']}" if r.get("title") else (r.get("said") or r["outcome"]).split("\n")[0][:100]
             graph(what)["month"].append({"at": r["landed"], "title": title, "value": round(value, 2)})
+    disks = [r for r in records.disks() if r["at"] >= month]
+    for r in disks:
+        for what, value in records.values({"disk": [r]}):
+            why = [f"{f['gb']:.1f} GB: {f['what']}" for f in r["found"] if what["name"] in ("bloat", f["cause"])][:3]
+            graph(what)["month"].append({"at": r["at"], "title": "; ".join(why) or "Nothing was left", "value": round(value, 2)})
     for size in ("day", "week"):
         for date, row in records.averages(size):
             graph(row)[size].append({"at": date, "title": f"{size.title()} of {date}: the average of {row['n']}", "value": round(row["sum"] / row["n"], 2)})
@@ -61,10 +66,20 @@ def gather():
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen),
             "agents": [about(name, setup, every, runs, undone) for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
-            "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
-            "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
+            "disk": bloat(disks), "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
+            "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found", "disk")},
                       "turns": [{k: t.get(k) for k in ("seconds", "phases", "tokens_in", "tokens_cached", "tokens_out", "cost_usd")} for t in r.get("turns", [])]}
                      for r in runs[::-1]]}
+
+
+def bloat(rows):
+    """What was left on each machine, and by whom, so that it is clear what to repair. `rows` are days, oldest first."""
+    who = {}
+    for r in rows:
+        for f in r["found"]:
+            row = who.setdefault((r["machine"], f["cause"], f["agent"]), {"machine": r["machine"], "cause": disk.CAUSES[f["cause"]], "agent": f["agent"], "times": 0, "gb": 0, "last": ""})
+            row.update(times=row["times"] + 1, gb=round(row["gb"] + f["gb"], 2), last=r["at"])
+    return {"machines": list({r["machine"]: r for r in rows}.values()), "from": sorted(who.values(), key=lambda row: -row["gb"])}
 
 
 def advise(worse, changes, seen):
@@ -164,7 +179,7 @@ def about(name, setup, every, runs, undone):
     own = {r["commit"] for r in runs if r["outcome"] == "landed" and records.maker(r) == name and r.get("commit")}
     behind = len(records.news(name)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
     timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
-    return {"name": name, "about": setup["about"], "when": setup["when"], "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
+    return {"name": name, "about": setup["about"], "when": setup["when"], "each": bool(setup.get("each")), "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
             "landed": len(own), "nothing": count("nothing"), "stuck": count("stuck"), "undone": len(own & undone),
             "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "last": ever[-1]["at"] if ever else "", "behind": behind,
             "timed": len(timed), "phases": {kind: round(sum(p.get(kind, 0) for p in timed), 1) for kind in phases.PHASES} if timed else None}

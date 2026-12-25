@@ -48,6 +48,7 @@ class Tools(test_factory.Case):
         config = self.project / ".factory/factory.toml"
         text = re.sub(rf'^({tool} *= )"latest"', rf'\g<1>"{version}"', config.read_text(), flags=re.M)
         config.write_text(text.replace('"fake"\n', f'"{tool}"\nmodel = "{login.pop("model", "")}"\n[[agents.build.deny]]\nedit = "src/*"\nwhy = "WHY-NOT-SRC"\n'))
+        (self.project / "check").write_text("! grep -q bad app && ! ls ran-*\n")  # nothing planted has run
         self.commit("what people use")
         (self.project / "mise.toml").unlink()  # only the checkouts need it. Here it would stop the commands of this test
         self.home = self.project / ".factory/local/logins" / tool
@@ -70,7 +71,6 @@ class Tools(test_factory.Case):
         self.land()
         asked = json.dumps(self.model.asked)
         self.assertEqual(sorted(set(re.findall(r"PLANTED[\w-]*", asked))), [])
-        self.assertEqual(list((self.project / ".factory/local/checkouts/1").glob("ran-*")), [])
         self.assertIn("Commit your work, and a script checks it", asked)  # refused for everybody
         self.assertIn("WHY-NOT-SRC", asked)  # refused for this agent
         self.assertIn("kept", asked)  # a file in the same folder can still be read

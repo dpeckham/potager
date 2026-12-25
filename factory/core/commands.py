@@ -2,8 +2,8 @@
 import re
 import subprocess
 
-from . import dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, mirror, out, refresh, settings, sha
+from . import dashboard, disk, flow, phases, records, trials
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, app, as_app, mirror, out, refresh, settings, sha, working
 from .loop import Loop
 from .run import Run, folder, summary
 from .work import Work
@@ -38,6 +38,8 @@ def show_agents(names=""):
                 raise Stuck(f"[agents.{name}] in factory.toml has no `{key}`")
         if not re.fullmatch(r"issue|pull|failed|ready|merged|main|\d+(\.\d+)?[mhdw]", setup["when"]):
             raise Stuck(f"[agents.{name}] in factory.toml: `when` is issue, pull, failed, ready, merged, main, or a time such as 1d")
+        if setup.get("each") and (setup.get("tool") or not re.fullmatch(r"\d+(\.\d+)?[mhdw]", setup["when"])):
+            raise Stuck(f"[agents.{name}] in factory.toml: `each` is for a script without a tool, that starts at a time such as 1h")
         if setup.get("may_fix", "never") not in ("never", "trivial"):
             raise Stuck(f"[agents.{name}] in factory.toml: `may_fix` is never or trivial")
         if re.fullmatch(r"issue(-\d+)?", name) or name.endswith(flow.FIRST):
@@ -48,7 +50,7 @@ def show_agents(names=""):
 
 def status():
     for path in sorted((LOCAL / "runs").glob("*/pid")):
-        if alive(path.read_text()):
+        if working(path.read_text()):
             print("running", path.parent.name)
     refresh()
     for group in dashboard.board(flow.now()):
@@ -87,6 +89,14 @@ def check():
         return 1 if wrong else 0
     finally:
         work.close()
+
+
+def clean(*args):
+    """Needs neither GitHub nor a login, so it also does where only people explore."""
+    if set(args) - {"--dry-run"}:
+        raise Stuck("`factory clean` clears what nobody uses any more, and `factory clean --dry-run` only says what that is")
+    found = disk.clean(dry="--dry-run" in args)
+    print(f"{sum(f['gb'] for f in found):.2f} GB in all" if found else "there is nothing to clear")
 
 
 def try_it():
@@ -141,5 +151,5 @@ def updates():
           else f"This is the newest factory: {up['version']}.")
 
 
-COMMANDS = {"agents": show_agents, "status": status, "check": check, "try": try_it, "release": release, "trials": show_trials,
+COMMANDS = {"agents": show_agents, "status": status, "check": check, "clean": clean, "try": try_it, "release": release, "trials": show_trials,
             "updates": updates, "dashboard": dashboard.serve}

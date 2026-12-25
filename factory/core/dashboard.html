@@ -99,6 +99,13 @@ function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!D.may_fix&&!trie
     table(["What happened to it","#Landed","#Reviewed after","#Problems found then","#Serious ones","#Taken out again","#Work on each","#Cost of each"],
       d.ways.map(w=>[w.way,w.pulls,w.reviewed,w.problems,w.serious,w.undone,w.pulls?time(Math.round(w.seconds/w.pulls)):"",w.pulls?money(w.cost/w.pulls):""])),
     el("p",{className:"soft",textContent:(tried?`It tried ${plural(tried,"repair")}, and ${d.refused} ${d.refused==1?"was":"were"} refused as not small. `:"It hasn’t tried one yet. ")+"It is worth it while its repairs are found wrong no more often than the others, and take less work than sending things back. Turn it off with may_fix = \"never\" in .factory/factory.toml."})]}
+// What work left behind on each machine. It should be nothing, so where it came from matters more than how much was cleared.
+const REST={main:"the checkout of the base",builds:"builds of the base",mirror:"the copy of GitHub",caches:"tools’ caches",logs:"logs",logins:"logins"};
+function bloat(){const d=D.disk;if(!d.machines.length)return[];
+  const charts=["bloat","rest"].flatMap(n=>D.graphs.filter(g=>g.of=="disk"&&g.name==n).map(g=>chart(g,`${n=="bloat"?"Left behind, each day":"All that is there at rest"}${d.machines.length>1?` (${g.machine})`:""}`)));
+  return[el("h3",{textContent:"Disk"}),el("div",{className:"charts"},charts),
+    d.from.length?table(["Left behind by","Agent","Machine","#Times","#GB","Last"],d.from.map(f=>[f.cause,f.agent,f.machine,f.times,num(f.gb),when(f.last)])):el("p",{textContent:"Nothing was left behind in the last 30 days."}),
+    ...d.machines.map(m=>el("p",{className:"soft",textContent:`${m.machine}: ${num(m.free)} of ${num(m.size)} GB free. At rest: ${Object.entries(m.rest).filter(([,v])=>v>=.05).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`${REST[k]||k} ${num(v)} GB`).join(", ")||"almost nothing"}.`+(m.main_output>=.05?` ${num(m.main_output)} GB of the checkout is what was built in it, which only a person clears.`:"")}))]}
 const section=(title,note,...kids)=>[el("h2",{textContent:title}),note?el("p",{className:"soft",textContent:note}):"",...kids];
 
 function page(){
@@ -107,7 +114,7 @@ const lastRelease=D.releases[D.releases.length-1],RANK=["critical","important","
 const groups=[...new Set(numbers.map(g=>g.group))],machines=new Set(numbers.map(g=>g.machine)),behind=D.agents.filter(a=>a.behind),paid=D.agents.reduce((n,a)=>n+a.cost,0)+D.runs.reduce((n,r)=>n+(r.trial?r.cost_usd||0:0),0);
 const asked=(key,name,unit)=>D.graphs.filter(g=>g.of=="request"&&g.name==key).map(g=>{ // what is right the first time or not reads as a line only when it is added up
   if(key=="first"){let sum=0;g={...g,month:g.month.map((p,i)=>({...p,value:(sum+=p.value)/(i+1)}))}}return chart({...g,unit},name)});
-const work=D.agents.filter(a=>a.tool).flatMap(a=>[["minutes","time of each run","min"],["cost","cost of each run","$"]].flatMap(([key,name,unit])=>
+const work=D.agents.filter(a=>a.tool).flatMap(a=>[["minutes","time of each run","min"],["cost","cost of each run","$"],["disk","disk used by each run","GB"]].flatMap(([key,name,unit])=>
   D.graphs.filter(g=>g.of=="agent"&&g.agent==a.name&&g.name==key&&g.week.length&&(g.month.length>1||g.day.length>1)).map(g=>chart({...g,unit},`${a.name}: ${name}`))));
 const pick=el("div",{className:"pick",role:"group","aria-label":"How far back"},Object.keys(RANGES).map(r=>el("button",{textContent:r,"aria-pressed":r==range,onclick:()=>{history.replaceState(null,"","#"+r.replaceAll(" ","-"));const y=scrollY;range=r;draw();scrollTo(0,y)}})));
 return[
@@ -123,8 +130,8 @@ return[
   section("The factory",`${D.delivered} requests delivered in the last 30 days. Every run together took ${time(D.runs.reduce((n,r)=>n+r.seconds,0))} and ${money(paid)||"no recorded cost"}.`,
     el("div",{className:"charts",style:"margin-top:14px"},asked("waited","From “I want this” to “I have it”","min"),asked("minutes","Work on each request","min"),asked("ai","The AI’s part of it","min"),asked("programs","The programs’ part of it","min"),asked("check","The fast check, one of those programs","min"),asked("cost","Cost of each request","$"),asked("first","Right first time","%")),
     el("h3",{textContent:"Agents, last 30 days"}),table(["Agent","Starts","#Runs","#Landed","#Found nothing","#Stuck","#Undone","#Time","#Cost","Last run"],D.agents.map(a=>[el("span",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about})),
-      ({issue:"when asked",main:"when something lands",pull:"on every pull request",failed:"when one is sent back",ready:"when every check passed",merged:"after it is merged"}[a.when]||"every "+a.when)+(a.tool?`, ${a.tool} ${a.model}`:", a script"),a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost),when(a.last)||"never"])),
-    timings(),...repairs(),work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
+      ({issue:"when asked",main:"when something lands",pull:"on every pull request",failed:"when one is sent back",ready:"when every check passed",merged:"after it is merged"}[a.when]||"every "+a.when)+(a.each?", on each machine":"")+(a.tool?`, ${a.tool} ${a.model}`:", a script"),a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost),when(a.last)||"never"])),
+    timings(),...bloat(),...repairs(),work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
   section("Trials",D.trials.length+D.finished.length?"A change to the factory, on the same jobs as the factory as it is. It takes over only when the difference can't be luck.":"No change to the factory is being tried.",
     ...D.trials.map(t=>el("div",{},el("h3",{textContent:t.name}),el("p",{textContent:t.hunch}),el("p",{textContent:`Better on ${t.wins} jobs, worse on ${t.losses}. ${{PROVEN:"Proven better.",WORSE:"Proven worse."}[t.proof]||`Not proven yet: the evidence is ${num(t.odds)}, and 20 is needed.`}`}),
       table(["Job",`#${t.better} now`,`#${t.better} in the trial`],t.pairs.map(p=>[`#${p.number} ${p.title}`,num(p.a),p.failed?"failed":num(p.b)])))),

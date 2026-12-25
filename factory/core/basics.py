@@ -129,6 +129,17 @@ def lock(name):
         yield
 
 
+def hold(path, wait=False):
+    """A file that only one run at a time can hold, or nothing if another one has it. It is let go when it is closed, and also when the run dies."""
+    f = open(path, "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
+
+
 def alive(pid):
     try:
         os.kill(int(pid), 0)

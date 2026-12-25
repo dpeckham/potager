@@ -70,6 +70,13 @@ class Case(unittest.TestCase):
                         f'if grep -q "`take_out` is for" "$FACTORY_RUN_DIR/prompt.md"; then\n{reviewer}\nexit 0; fi\n{script}\n'.replace("`", "\\`"))
         path.chmod(0o755)
 
+    def sees(self, name):
+        """A folder that is still there after a job, which $SEEN names for the agent and the check. Their checkout goes away with the job."""
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace("write = []", f'write = ["{{local}}/{name}"]').replace("MISE_TRUSTED", f'SEEN = "{{local}}/{name}"\nMISE_TRUSTED'))
+        self.commit("see")
+        return self.project / ".factory/local" / name
+
     def only(self, *names):
         """Takes out every agent but these."""
         config = self.project / ".factory/factory.toml"
@@ -206,11 +213,11 @@ class Path_(Case):
         self.assertEqual(self.main("app"), "one\ntwo")
 
     def test_neither_the_agent_nor_the_check_gets_a_login(self):
-        self.agent('env > seen-by-agent; echo "env > seen-by-check" >> check; keep x')
+        self.sees("seen")
+        self.agent('env > "$SEEN/by-agent"; echo "env > \\"\\$SEEN/by-check\\"" >> check; keep x')
         self.build()
-        place = self.project / ".factory/local/checkouts/1"
-        for name in ("seen-by-agent", "seen-by-check"):
-            self.assertNotRegex((place / name).read_text(), "write-token|app-token|approver-token")
+        for name in ("by-agent", "by-check"):
+            self.assertNotRegex((self.project / ".factory/local/seen" / name).read_text(), "write-token|app-token|approver-token")
 
     def test_programs_are_not_started_from_inside_a_checkout(self):
         """Programs can be stand-ins, such as mise's, that do what a file in the current folder says. Outside the sandbox that can't be the agent's."""
@@ -285,13 +292,12 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
 
     def test_what_an_agent_sets_up_in_git_stays_in_the_sandbox(self):
         """git starts the programs that a checkout's own setup names."""
-        note = f"echo ran >> {self.at}/escaped; echo ran >> .git/ran"
+        seen = self.sees("seen")
+        note = f"echo ran >> {self.at}/escaped; echo ran >> {seen}/ran"
         self.agent(f"""echo two >> app; keep two
-git config filter.x.clean '{note}; cat'; git config filter.x.smudge '{note}; cat'; echo '* filter=x' > .git/info/attributes; rm -f {self.at}/escaped .git/ran; touch app""")
+git config filter.x.clean '{note}; cat'; git config filter.x.smudge '{note}; cat'; echo '* filter=x' > .git/info/attributes; rm -f {self.at}/escaped {seen}/ran; touch app""")
         self.land()
-        self.github(**{**self.github(), "issue": {"9": {"title": "Another"}}})
-        self.build(9)  # the next job, in the same checkout
-        self.assertTrue((self.project / ".factory/local/checkouts/1/.git/ran").exists())  # so this tests something
+        self.assertTrue((seen / "ran").exists())  # so this tests something
         self.assertFalse((self.at / "escaped").exists())
         self.assertEqual(self.main("app"), "one\ntwo")
 
@@ -424,7 +430,7 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
         """Beside a build everything seems slow. What people ask for goes first, then measuring, alone, and then the other agents."""
         script = ("import sys; sys.path.insert(0, '.factory'); from core.loop import Loop; l = Loop(); started = [];\n"
                   "def start(*what): started.append(what); l.running[what] = None\n"
-                  "l.start = start\n"
+                  "l.start, l.beside = start, lambda *_: None\n"
                   "l.look(); print(started); l.look(); print(started)\n"  # the build is running, so measuring waits, and nothing else starts
                   "l.running = {}; import core.loop; core.flow.jobs = lambda *_: []; l.look(); print(started); l.look(); print(started)")
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["[('build', '7')]"] * 2 + ["[('build', '7'), ('measure',)]"] * 2)

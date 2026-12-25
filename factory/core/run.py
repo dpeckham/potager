@@ -16,8 +16,8 @@ import subprocess
 import sys
 import time
 
-from . import flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, mirror, out, refresh, settings, sha, tell
+from . import disk, flow, phases, records, trials
+from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, OURS, PROJECT, REFUSED, TAKEN, Stuck, agents, app, as_app, base, dumps, gh, hold, mirror, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -68,7 +68,7 @@ class Run(Work):
         path = self.folder / name
         if not path.is_file():
             return None
-        env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name}
+        env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(self.place or ""), "FACTORY_AGENT": self.name}
         if self.pull:
             env.update(FACTORY_PULL=str(self.pull.number), FACTORY_COMMIT=self.pull.sha)
         self.child = subprocess.Popen([str(path), *args], cwd=PROJECT, env=env, text=True, stdout=subprocess.PIPE,
@@ -164,7 +164,13 @@ class Run(Work):
             return self.compare()
         if kind in ("issue", "pull", "failed", "ready", "merged") and not self.number:
             raise SystemExit(f"which one? `factory run {self.name} NUMBER`")
-        self.claim(flow.lock((self.name, *([str(self.number)] if self.number else []))))
+        if self.setup.get("each"):  # every machine has its own to do, so there is nothing to claim on GitHub
+            self.only_here = hold(LOCAL / f"agent-{self.name}.lock")
+            if not self.only_here:
+                self.say(f"{self.name} is running here already")
+                raise SystemExit(TAKEN)
+        else:
+            self.claim(flow.lock((self.name, *([str(self.number)] if self.number else []))))
         {"issue": self.build, "pull": self.gate, "failed": self.fix, "ready": self.merge, "merged": self.review}.get(kind, self.look_after)()
 
     def make(self, asked, rules):
@@ -490,6 +496,8 @@ class Run(Work):
         for key in ("tokens_in", "tokens_cached", "tokens_out", "cost_usd"):
             if any(key in t for t in self.turns):
                 self.record[key] = round(sum(t.get(key, 0) for t in self.turns), 4)
+        if self.place:
+            self.record["disk"] = round(disk.size(self.place) / disk.GB, 3)  # what it takes at the end. A moment later it is gone
         self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, checks=self.checks, said=(why or self.answer)[:4000],
                            landed=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         self.record["phases"] = phases.of_run(self.record["seconds"], self.turns, self.checks, self.landing)
@@ -530,7 +538,7 @@ class Run(Work):
 
     def pictures(self):
         """The ones the agent made of its work. It keeps them out of the commits."""
-        shown = getattr(self, "place", self.dir) / ".git/show"
+        shown = (self.place or self.dir) / ".git/show"
         if shown.resolve() != shown:  # an agent led it somewhere else
             return []
         found = [p for p in sorted(shown.glob("*")) if p.suffix in (".png", ".jpg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]

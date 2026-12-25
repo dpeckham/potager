@@ -1,0 +1,266 @@
+"""What work leaves on the disk: nothing, and if it does it is cleared and counted. And the build of the base branch that jobs start from."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_factory
+
+BIG = "head -c 300000 /dev/zero > big"  # more than nothing, in GB with four digits
+
+
+class Disk(test_factory.Case):
+    def setUp(self):
+        super().setUp()
+        self.local = self.project / ".factory/local"
+
+    def python(self, script, where=None, code=0):
+        return self.sh("python3", "-c", "import sys; sys.path.insert(0, '.factory')\n" + script, cwd=where, code=code)
+
+    def does(self, name):
+        """Runs an agent, and returns what the record says it did."""
+        self.run_("run", name)
+        return self.records()[-1]["said"]
+
+    def there(self):
+        """What is in the folders where jobs work, without the locks."""
+        return sorted(p.name for p in (self.local / "checkouts").glob("*") if p.suffix != ".lock") + sorted(f"{p.parent.name}/{p.name}" for p in (self.local / "runs").glob("*/*") if p.name in ("tmp", "no-login", "pid"))
+
+    def left(self):
+        path = self.local / "bloat.jsonl"
+        return [(f["cause"], f["agent"], f["what"]) for f in map(json.loads, path.read_text().splitlines())] if path.exists() else []
+
+    def old(self, days):
+        """Makes a copy look as if nobody touched it for so long. Its files can't be made older, so the clock of the factory goes ahead."""
+        return f"import time; real = time.time; time.time = lambda: real() + {days * 86400}\n"
+
+    # --- jobs
+
+    def test_a_job_leaves_nothing_however_it_ends(self):
+        self.agent(f'{BIG}; echo two >> app; git add app; git commit -qm two; mkdir -p "$TMPDIR/x"; echo big >> .git/info/exclude; mkdir -p deep/1/2/3/4/5; touch deep/1/2/3/4/5/f; echo deep >> .git/info/exclude; chmod 0 deep/1/2/3/4/5; chmod 0 deep/1/2/3/4; chmod 0 deep/1/2/3; chmod 0 deep/1/2; chmod 0 deep/1')
+        self.build()
+        self.assertEqual((self.there(), self.left()), ([], []))
+        self.assertGreater(self.records()[0]["disk"], 0)
+        self.github(issue={"9": {"title": "Fails"}}, protected=True)
+        self.agent(f"{BIG}; exit 3")
+        self.build(9, code=1)
+        self.assertEqual((self.there(), self.left()), ([], []))
+
+    def test_a_job_that_is_stopped_leaves_nothing(self):
+        self.agent(f"{BIG}; touch started; sleep 60")
+        job = subprocess.Popen([str(self.project / ".factory/factory"), "run", "build", "7"], cwd=self.project, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.wait(lambda: (self.local / "checkouts/1/started").exists())
+        job.terminate()
+        job.wait()
+        self.assertEqual((self.there(), self.left()), ([], []))
+
+    def wait(self, until):
+        for _ in range(200):
+            if until():
+                return
+            time.sleep(.1)
+        self.fail("it never came")
+
+    def killed(self):
+        self.agent(f"{BIG}; touch started; sleep 60")
+        job = subprocess.Popen([str(self.project / ".factory/factory"), "run", "build", "7"], cwd=self.project, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.wait(lambda: (self.local / "checkouts/1/started").exists())
+        self.assertEqual(self.python("from core import disk; disk.clean()"), "")  # it is in use
+        self.assertTrue((self.local / "checkouts/1/big").exists())
+        job.kill()
+        job.wait()
+        subprocess.run(["pkill", "-f", f"{self.local}/checkouts"], check=False)
+
+    def test_what_a_killed_job_left_is_cleared_and_counted(self):
+        self.killed()
+        self.assertIn("would clear checkouts/1", self.run_("clean", "--dry-run"))
+        self.assertTrue((self.local / "checkouts/1/big").exists())
+        self.python(self.old(1) + "from core import disk; disk.clean()")
+        self.assertEqual(self.there(), [])
+        self.assertIn(("crashed", "build", "checkouts/1"), self.left())
+
+    def test_the_next_job_counts_it_too(self):
+        self.killed()
+        self.sh("git", "push", "-q", "origin", ":refs/heads/factory/issue-7")
+        self.agent("[ ! -e big ]; echo two >> app; keep two")
+        self.build()
+        self.assertEqual(self.left(), [("crashed", "build", "checkouts/1")])
+        self.assertFalse((self.local / "checkouts/1").exists())
+
+    def test_what_a_job_leaves_running_is_stopped(self):
+        self.agent(f'(sleep 47.5; touch "{self.at}/late") & echo two >> app; keep two')
+        self.build()
+        self.assertEqual(subprocess.run(["pgrep", "-f", "sleep 47.5"], capture_output=True, text=True).stdout, "")
+
+    # --- the build of the base branch
+
+    def prebuilds(self, check, at_once=2):
+        (self.local / "machine.toml").write_text(f"at_once = {at_once}\n")
+        self.seen = self.sees("seen")
+        (self.project / "check").write_text(check)
+        (self.project / ".gitignore").write_text("out\n")
+        self.commit("a build")
+
+    def test_a_job_starts_from_a_copy_of_the_base_as_it_was_built(self):
+        """The copy is where the build was made, because a build has its folder's path in it."""
+        self.prebuilds('mkdir -p out; [ -f out/made ] && echo warm "$PWD" >> "$SEEN/log" || { echo cold "$PWD" >> "$SEEN/log"; pwd > out/made; }; [ "$(cat out/made)" = "$PWD" ]\n')
+        self.assertIn("for checkout 2 from nothing", self.does("prebuild"))
+        self.assertEqual(sorted(p.name for p in (self.local / "main-build").iterdir()), ["1", "1.json", "2", "2.json"])
+        self.assertIn("nothing to build", self.run_("run", "prebuild", code=10))
+        self.agent('[ -f out/made ]; echo mine > out/mine; echo two >> app; keep two')
+        self.build()
+        at = [str(self.local / f"checkouts/{n}") for n in (1, 2)]
+        self.assertEqual((self.seen / "log").read_text().splitlines(), [f"cold {at[0]}", f"cold {at[1]}", f"warm {at[0]}"])
+        self.assertEqual(sorted(p.name for p in (self.local / "main-build/1/out").iterdir()), ["made"])  # nothing of a job gets in
+        self.assertEqual(self.there(), [])
+        self.go_on(but=("review", "build"))
+        self.assertIn("Built", self.does("prebuild"))  # something landed
+        self.assertEqual((self.local / "main-build/1/app").read_text(), "one\ntwo\n")
+        self.assertIn("warm", (self.seen / "log").read_text().splitlines()[-1])
+
+    def test_a_base_that_is_broken_does_not_replace_the_build(self):
+        self.prebuilds("! grep -q bad app\n", at_once=1)
+        self.run_("run", "prebuild")
+        (self.project / "app").write_text("bad\n")
+        self.commit("break it")
+        self.assertIn("doesn't pass the check", self.does("prebuild"))
+        self.assertEqual(((self.local / "main-build/1/app").read_text(), self.there()), ("one\n", []))
+
+    def test_builds_that_are_not_needed_go(self):
+        self.prebuilds("true\n")
+        self.run_("run", "prebuild")
+        (self.local / "machine.toml").write_text("at_once = 1\n")
+        self.run_("clean")
+        self.assertEqual(sorted(p.name for p in (self.local / "main-build").iterdir()), ["1", "1.json"])
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace("keep_main_build = true", "keep_main_build = false"))
+        self.run_("clean")
+        self.assertEqual(list((self.local / "main-build").iterdir()), [])
+        self.assertIn("nothing to build", self.run_("run", "prebuild", code=10))
+
+    # --- copies for exploring
+
+    def lab(self, name="idea"):
+        """A worktree as somebody made it to explore, with a build, a secret and unsaved work in it."""
+        (self.project / ".gitignore").write_text("target/\n.env\nmine/\n")
+        if self.sh("git", "status", "--porcelain", ".gitignore"):
+            self.commit("ignore")
+        place = self.at / name
+        self.sh("git", "worktree", "add", "-q", "-b", name, place)
+        for file in ("target/x/built", "sub/target/built", "mine/notes", ".env"):
+            (place / file).parent.mkdir(parents=True, exist_ok=True)
+            (place / file).write_text("x" * 300000)
+        return place
+
+    def clean(self, days):
+        return self.python(self.old(days) + "from core import disk; disk.clean()")
+
+    def test_only_what_a_build_makes_again_goes_from_a_copy(self):
+        place = self.lab()
+        (self.project / "target").mkdir()
+        (self.project / "target/own").write_text("x")
+        (place / "app").write_text("not committed\n")
+        outside = self.at / "outside"
+        outside.mkdir()
+        (outside / "kept").write_text("x")
+        (place / "node_modules").symlink_to(outside)
+        self.assertEqual(self.clean(1), "")  # somebody may still be at it
+        self.clean(30)
+        self.assertEqual({p.name for p in place.iterdir()} - {".factory", ".git", ".gitignore", "check"}, {".env", "app", "mine", "node_modules", "sub"})
+        self.assertFalse((place / "sub/target").exists())
+        self.assertTrue((outside / "kept").exists() and (self.project / "target/own").exists())
+        self.assertEqual({(cause, what) for cause, _, what in self.left()}, {("lab", "idea/target"), ("lab", "idea/sub/target")})
+
+    def test_a_copy_goes_only_when_all_of_it_is_on_github(self):
+        place = self.lab()
+        (place / "mine/notes").unlink()
+        (place / "mine").rmdir()
+        (self.project / ".env").write_text("other")
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        self.clean(30)
+        self.assertTrue(place.exists())  # its .env is another one than in the project
+        (self.project / ".env").write_text((place / ".env").read_text())
+        self.sh("git", "commit", "-q", "--allow-empty", "-m", "not pushed", cwd=place)
+        self.clean(30)
+        self.assertTrue(place.exists())
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        self.clean(5)
+        self.assertTrue(place.exists())
+        self.clean(30)
+        self.assertFalse(place.exists())
+        self.assertIn("idea", self.sh("git", "branch"))
+
+    def test_a_copy_that_is_broken_does_not_stop_the_rest(self):
+        broken, place = self.lab("a-broken"), self.lab("idea")
+        (broken / ".git").write_text("gitdir: /nowhere\n")
+        self.assertIn("is left alone", self.clean(30))
+        self.assertEqual(((broken / "target").exists(), (place / "target").exists()), (True, False))
+
+    def test_a_copy_that_a_program_works_in_is_left_alone(self):
+        place = self.lab()
+        program = subprocess.Popen(["sleep", "60"], cwd=place / "sub")
+        self.addCleanup(program.wait)
+        self.addCleanup(program.kill)
+        self.assertEqual(self.clean(30), "")
+        self.assertTrue((place / "target").exists())
+
+    # --- keeping count
+
+    def test_a_day_is_recorded_also_when_there_was_nothing(self):
+        self.only("build", "disk")
+        self.commit("only these")
+        self.assertIn("0.00 GB was left behind", self.does("disk"))
+        self.assertIn("nothing to do", self.run_("run", "disk", code=10))
+        day = self.records("disk")
+        self.assertEqual((len(day), set(day[0]["bloat"].values()), day[0]["found"]), (1, {0}, []))
+        self.assertIn("main", day[0]["rest"])
+        shown = json.loads(self.python("import json; from core import basics, dashboard; basics.refresh(); d = dashboard.gather(); print(json.dumps([d['disk'], d['advice'], [g for g in d['graphs'] if g['of'] == 'disk']]))"))
+        self.assertEqual((len(shown[0]["machines"]), shown[0]["from"], shown[1]["say"]), (1, [], "Can't tell yet"))
+        self.assertEqual([p["value"] for g in shown[2] if g["name"] == "bloat" for p in g["month"]], [0])
+
+    def test_what_nobody_knows_is_told_and_not_cleared(self):
+        (self.local / "stray").mkdir()
+        (self.local / "stray/x").write_text("x" * 300000)
+        self.assertIn("stray", self.does("disk"))
+        self.assertTrue((self.local / "stray/x").exists())
+
+    def test_what_keeps_coming_is_asked_to_be_repaired_once(self):
+        script = """
+import datetime
+from core import basics, disk, records
+basics.refresh()
+real, today = disk.now, datetime.datetime.now(datetime.timezone.utc)
+for back in (2, 1):
+    day = disk.summed([{"cause": "unclean", "what": "checkouts/1", "agent": "build", "gb": 5}])
+    records.add({"disk": [{**day, "at": (today - datetime.timedelta(back)).strftime("%Y-%m-%dT%H:%M:%SZ")}]})
+(disk.LEDGER).write_text(basics.dumps({"at": real(), "cause": "unclean", "what": "checkouts/1", "agent": "build", "gb": 5}) + "\\n")
+"""
+        self.python(script)
+        self.run_("run", "disk")
+        titles = lambda: [i["title"] for i in self.github()["issue"].values()]
+        self.assertEqual(titles()[1:], ["Factory: disk space is lost to jobs that ended without clearing up"])
+        self.assertIn("| build | 5.00 |", self.github()["issue"]["8"]["body"])
+        self.assertEqual(self.left(), [])
+        self.assertEqual([d["bloat"]["unclean"] for d in self.records("disk")], [5, 5, 5])
+        rows = [{"at": f"2026-01-0{n}T00:00:00Z", "bloat": {"unclean": 1}} for n in (1, 2, 3)]
+        ask = f"from core import disk; r = {rows}; print(disk.keeps_coming(r, {{}}), disk.keeps_coming(r, {{'unclean': '2026-01-01T09:00:00Z'}}), disk.keeps_coming(r[:2], {{}}))"
+        self.assertEqual(self.python(ask), "['unclean'] [] []")
+
+    def test_every_machine_does_it_for_itself(self):
+        """What another machine did doesn't count here, and it doesn't wait for room."""
+        self.only("build", "disk", "prebuild")
+        self.commit("only these")
+        script = ("from core import loop, records, basics; basics.refresh(); l = loop.Loop(); did = []\nl.running = {('build', '1'): None, ('build', '2'): None}\n"
+                  "def start(*w): did.append(w[0]); l.running[w] = None\nl.start = start\n"
+                  "row = {'run': 'x', 'agent': 'disk', 'at': loop.datetime.datetime.now(loop.datetime.timezone.utc).isoformat(), 'seconds': 1, 'outcome': 'done', 'folder': 'x', 'machine': %s}\n"
+                  "records.add({'runs': [row]}); l.look(); print(sorted(did))")
+        self.assertEqual(self.python(script % "'another'"), "['disk', 'prebuild']")
+        self.assertEqual(self.python(script % "basics.MACHINE"), "['prebuild']")
+
+
+if __name__ == "__main__":
+    unittest.main()

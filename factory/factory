@@ -11,6 +11,7 @@
   factory trials          what is being tried, and what came of it
   factory status          what needs you, what is moving, what is waiting and for what, and what the last runs took
   factory check           run the fast check on main as it is, to see that this machine can
+  factory clean           clear what nobody uses any more from this machine's disk. The `disk` agent does it too. --dry-run only says what
   factory try             bring this folder up to date and run the product
   factory updates         is there a newer factory?
 

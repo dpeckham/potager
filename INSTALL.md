@@ -78,7 +78,9 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Cargo needs `XDG_CONFIG_HOME`, such as `"{local}/cache/config"`, because it reads git's settings there.
 
    Commit and push what you changed.
-10. **Run `.factory/factory run measure`**, so there is something to compare with.
+   Each job deletes its checkout when it ends, and starts from a copy of a build of `main` that is kept for it. If the project builds to a folder with an
+   unusual name, put that under `output` in `[project]`, so it can be cleared from copies that people explored in and forgot.
+10. **Run `.factory/factory run prebuild`**, so the first job starts from a build, and **`.factory/factory run measure`**, so there is something to compare with.
 11. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
     and keeps it going; and that `.factory/factory dashboard` shows what needs them, where everything is, and the numbers. Ask whether anything should be
     reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review]`.
@@ -96,7 +98,7 @@ do the same thing. What is only true of one machine is in its `.factory/local/ma
 ```toml
 name    = "mini"            # no two may have the same. Without it, the machine's own name
 is      = ["mac", "arm"]    # what it is, for agents with `on` and issues with a label such as `on:arm`. The words are yours to choose
-at_once = 2                 # how many builds and reviews at a time. 0 is for a machine that only checks and merges
+at_once = 2                 # how many builds and reviews at a time, and how many builds of `main` are kept. 0 is for a machine that only checks and merges
 ```
 
 **To check on both Intel and ARM before anything is merged,** give one gate to each kind. In `factory.toml`, put `on = "arm"` under `[agents.gate]`, and add:
@@ -120,7 +122,9 @@ protected, add `factory/gate-intel` to the checks it requires.
 2. Bring in what is new and keep what the project changed. If the new version now does the same thing itself, drop the project's.
 3. Older versions pushed straight to the base branch, with one app. From 0.4 everything goes through a pull request, so do step 4 again for the second app
    and the new permissions, and take the builder off the list of who may push to the base branch.
-4. Set `version` and `commit`, run `.factory/factory check`, show the person what gets better, and commit when they agree.
+4. Before 0.5 checkouts stayed where they were. The first `.factory/factory clean` takes them away, so show the person what `.factory/factory clean --dry-run`
+   says first. Whatever they want to keep in `.factory/local/checkouts` has to be moved.
+5. Set `version` and `commit`, run `.factory/factory check`, show the person what gets better, and commit when they agree.
 
 ## Giving back
 

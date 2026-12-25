@@ -27,6 +27,9 @@ themselves; with the GitHub command line, 2.99 or newer, that is `--attach FILE`
 that the git remote `origin` points at, as in `--repo OWNER/NAME`. In a fork, it can otherwise go to the project it was forked from. Finish with one line on
 what you sent, and the link.
 
+Then stop what you started, and delete what building made in the copy you worked in. If all of it is in the pull request, delete the copy too. Never do that in the
+person's own copy.
+
 ## When it is about the factory
 
 "The settings page is confusing" is about the product. "Builds take forever" is about the factory that builds it. File factory requests

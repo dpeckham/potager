@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Clears what nobody uses any more on this machine, and once a day records how much of it was bloat: something that whoever made it should have cleared.
+
+The number should go to zero. So when the same cause leaves something three days in a row, it asks for that to be repaired, once.
+"""
+import json
+import sys
+from core import disk, flow, records
+from core.basics import MACHINE, NOTHING, gh
+
+cleared = disk.clean(say=lambda text: print(text, file=sys.stderr))
+mine = [r for r in records.disks() if r["machine"] == MACHINE]
+if mine and mine[-1]["at"][:10] == disk.now()[:10]:
+    if cleared:
+        print(f"cleared {sum(f['gb'] for f in cleared):.2f} GB: {', '.join(f['what'] for f in cleared[:5])}")
+    sys.exit(NOTHING)
+found = disk.ledger()
+day = disk.summed(found)
+records.add({"disk": [day]})
+disk.forget(len(found))
+
+title = lambda cause: f"Factory: disk space is lost to {disk.CAUSES[cause]}"
+asked = {i["title"]: i for i in json.loads(gh("issue", "list", "--state", "all", "--search", 'in:title "Factory: disk space is lost to"', "--limit", "100", "--json", "title,state,closedAt"))[::-1]}
+since = {cause: asked[title(cause)].get("closedAt") or "" for cause in disk.CAUSES if title(cause) in asked}
+days = [*mine, day]
+for cause in disk.keeps_coming(days, since):
+    if asked.get(title(cause), {}).get("state") == "OPEN":
+        continue
+    seen = [(d["at"][:10], f) for d in days[-3:] for f in d["found"] if f["cause"] == cause]
+    rows = "\n".join(f"| {at} | {f['what']} | {f['agent'] or ''} | {f['gb']:.2f} |" for at, f in seen[:30])
+    flow.ask(title(cause), f"""On {MACHINE}, on each of the last three days. Every job should clear up after itself, so the `disk` agent should find nothing.
+
+| Day | What was left | Agent | GB |
+|---|---|---|---|
+{rows}
+
+Find out why it is left, and repair that. Clearing it later or more often, or counting it differently, is no repair. `.factory/core/disk.py` says what counts, and
+`Work.close` in `.factory/core/work.py` is where a job clears up. If it can't be avoided, say why.""", (flow.WORK,))
+
+most = "; ".join(f"{f['what']}, {f['gb']:.2f} GB" for f in day["found"][:3])
+print(f"{sum(day['bloat'].values()):.2f} GB was left behind since the last time" + (f". Most of it: {most}." if most else ".") + f" At rest there is {sum(day['rest'].values()):.1f} GB, and {day['free']:.0f} GB is free.")

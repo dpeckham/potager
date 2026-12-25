@@ -1,6 +1,6 @@
 """What happened, kept in git on a branch of its own, `factory-records`. Every machine adds to it and nothing else is needed to know it all.
 
-  days/<day>/         the last 30 days, in full: runs.jsonl, numbers.jsonl, and a folder for each run with what the agent was told and answered
+  days/<day>/         the last 30 days, in full: runs.jsonl, numbers.jsonl, disk.jsonl, and a folder for each run with what the agent was told and answered
   averages/day/       one average a day for every number, for the last 3 months
   averages/week/      one average a week, for the last 12 months
   kept/               the few older lines still needed: the last release's numbers, and where each agent last looked
@@ -39,6 +39,10 @@ def read(name, ref=REF):
 
 def runs():
     return sorted(read("runs"), key=lambda r: r["at"])
+
+
+def disks():
+    return sorted(read("disk"), key=lambda r: r["at"])
 
 
 def numbers():
@@ -97,18 +101,21 @@ def values(rows):
     """Every number worth an average, from what was measured and from what the agents did: (what it is, value)."""
     for r in rows.get("numbers", []):
         yield {"of": "number", **{k: r.get(k, "") for k in ("name", "machine", "unit", "better", "group")}}, r["value"]
+    for r in rows.get("disk", []):  # apart from the product's numbers, because an untidy machine says nothing about a release
+        for name, value in {"bloat": sum(r["bloat"].values()), "rest": sum(r["rest"].values()), **r["bloat"]}.items():
+            yield {"of": "disk", "name": name, "machine": r["machine"], "unit": "GB", "better": "lower"}, value
     for r in rows.get("runs", []):
         if r.get("trial"):
             continue
         for of in ["agent"] + ["request"] * bool(r["outcome"] == "landed" and r.get("asked")):
             for name, value in measures({**r, **r.get("total", {})} if of == "request" else r).items():  # a request is all the work on it
-                if value is not None and (of == "request" or name in ("minutes", "cost")):
+                if value is not None and (of == "request" or name in ("minutes", "cost", "disk")):
                     yield {"of": of, "name": name, **({"agent": r["agent"]} if of == "agent" else {})}, value
 
 
 def measures(r):
     since = lambda key: datetime.datetime.fromisoformat(r[key]).timestamp()
-    return {"minutes": r["seconds"] / 60, "cost": r.get("cost_usd"), "waited": (since("landed") - since("asked")) / 60 if r.get("asked") else None,
+    return {"minutes": r["seconds"] / 60, "cost": r.get("cost_usd"), "disk": r.get("disk"), "waited": (since("landed") - since("asked")) / 60 if r.get("asked") else None,
             "first": 100 * bool(r.get("first_try")), **split(r)}
 
 

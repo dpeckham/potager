@@ -7,21 +7,20 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
 import time
 import urllib.request
 
-from . import flow, phases
+from . import disk, flow, phases
 from .github import ALONE
-from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, alive, app, as_app, gh, lock, machine, mirror, out, refresh,
+from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, app, as_app, gh, hold, lock, machine, mirror, out, refresh,
                      settings, sha)
 
 # All that an agent and the project's own commands inherit from this machine.
 PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
-KEPT = ("checkouts", "logins", "loop", "mirror.git", "runs")  # the factory's own folders in .factory/local. To a Mac, Logins is the same
+KEPT = ("checkouts", "logins", "loop", "main-build", "mirror.git", "runs")  # the factory's own folders in .factory/local. To a Mac, Logins is the same
 UPLOADED = re.compile(r"https://github\.com/user-attachments/assets/[\w.-]+")
 TESTS = re.compile(r"(^|/)(tests?|specs?|__tests__|testing)/|(^|/)(test_|conftest)|[._-](tests?|specs?)\.[^/]*$", re.I)
 KINDS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "video/mp4": ".mp4", "video/quicktime": ".mov"}
@@ -49,17 +48,19 @@ def with_pictures(text, folder):
 class Work:
     def __init__(self, name):
         self.started, self.settings, self.machine = time.time(), settings(), machine()
+        as_app()  # signs in, or says what is missing
+        self.author = app().author()
         for again in itertools.count(1):  # one process can do more than one thing in a second
             self.id = time.strftime("%Y%m%d-%H%M%S-") + f"{name}-{os.getpid()}" + (f"-{again}" if again > 1 else "")
             self.dir = LOCAL / "runs" / self.id
             with contextlib.suppress(FileExistsError):
                 self.dir.mkdir(parents=True)
                 break
-        (self.dir / "pid").write_text(str(os.getpid()))
-        self.child, self.claimed, self.user, self.head, self.turns, self.texts, self.answer = None, None, None, "", [], {}, ""
+        self.running = hold(self.dir / "pid", wait=True)
+        self.running.write(str(os.getpid()))
+        self.running.flush()
+        self.child, self.claimed, self.slot, self.place, self.head, self.turns, self.texts, self.answer = None, None, None, None, "", [], {}, ""
         self.checks, self.landing, self.phases = [], 0, phases.own(self.settings)
-        as_app()  # signs in, or says what is missing
-        self.author = app().author()
 
     def say(self, text):
         print(f"[{time.time() - self.started:5.0f}s] {text}", flush=True)
@@ -91,6 +92,7 @@ class Work:
         return mirror("push", "-q", f"--force-with-lease=refs/heads/{branch}:{old}", "origin", f"{new}:refs/heads/{branch}", check=False)
 
     def close(self):
+        """Every run ends here, however it went. Only its log stays."""
         if self.child and self.child.poll() is None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(self.child.pid, signal.SIGTERM)
@@ -100,61 +102,58 @@ class Work:
             self.push(branch, mine, "")
         if self.head:
             mirror("update-ref", "-d", f"refs/factory/{self.id}", check=False)
+        for left in filter(None, (self.place, self.dir / "tmp", self.dir / "no-login")):
+            if not disk.remove(left):
+                self.say(f"couldn't clear {left}, so the `disk` agent does it later")
         (self.dir / "pid").unlink(missing_ok=True)
-        if self.user:
-            self.user.unlink(missing_ok=True)
+        self.running.close()
+        if self.slot:
+            self.slot.close()
 
-    # --- a checkout of its own, kept between jobs so that builds start warm
+    # --- a checkout of its own, which goes away with the job
 
-    def checkout(self, start, alone=False):
-        """`alone` is for doing a finished job again: nothing that came after it can be seen."""
-        home, number = LOCAL / "checkouts", 0
-        home.mkdir(exist_ok=True)
-        with lock("checkouts"):
-            while True:
-                number += 1
-                user = home / f"{number}.pid"
-                if not user.is_file() or not alive(user.read_text()):
-                    user.write_text(str(os.getpid()))
-                    break
-        self.user, self.place, self.alone = user, home / str(number), alone
-        self.make_room(home)
-        inside = self.place / ".git"
-        if inside.is_symlink() or inside.is_file():  # an agent led it somewhere else
-            inside.unlink()
-        if not inside.is_dir():
-            self.place.mkdir(exist_ok=True)
+    def checkout(self, start, alone=False, only=None, fresh=False):
+        """`alone` is for doing a finished job again: nothing that came after it can be seen. `only` is the one checkout that will do, and False is
+        returned if it is taken. It starts from a copy of the build of the base branch, if there is one for this checkout, or from nothing if `fresh`."""
+        taken = disk.take(self.id, only)
+        if not taken:
+            return False
+        (self.seat, self.slot), self.alone = taken, alone
+        self.place = disk.CHECKOUTS / str(self.seat)
+        if disk.built(self.seat) and not fresh:
+            try:
+                disk.copy(disk.BUILDS / str(self.seat), self.place)
+            except Stuck as stuck:  # it is slower without, and no reason to stop
+                self.say(f"starting without the build of the base branch: {stuck}")
+                disk.remove(self.place)
+        if not self.place.is_dir():
+            self.place.mkdir()
             self.git("init", "-q")
         for ref in self.git("for-each-ref", "--format=%(refname)").split():
             self.git("update-ref", "-d", ref)
-        for leftover in ("merge", "revert", "rebase", "cherry-pick"):
-            self.git(leftover, "--abort", check=False)
         self.base = sha(start)
         self.git("fetch", "-q", str(MIRROR), f"+{self.base}:{BASE}")
         self.git("checkout", "-q", "-f", "--detach", BASE)
         self.git("clean", "-qfd")
-        shutil.rmtree(self.place / ".git/show", ignore_errors=True)  # pictures of the job before
-        if (self.place / ".git/show").is_symlink():
-            (self.place / ".git/show").unlink()
         self.fetch()
         if alone:
             self.git("reflog", "expire", "--expire=now", "--all")
         self.start = self.git("rev-parse", "HEAD")
+        return True
 
-    def make_room(self, home):
-        """What builds leave behind makes the next one faster, but it grows without end. When the disk fills up, it goes."""
-        full = lambda: shutil.disk_usage(home).free < .2 * shutil.disk_usage(home).total
-        with lock("checkouts"):
-            for place in [p for p in sorted(home.iterdir()) if (p / ".git").is_dir()]:
-                user = home / f"{place.name}.pid"
-                if full() and (place == self.place or not user.is_file() or not alive(user.read_text())):
-                    self.say(f"the disk is filling up, so what builds left in checkout {place.name} is cleared")
-                    self.git("clean", "-qffdX", place=place)
+    def keep(self, made):
+        """Puts this checkout, with what was built in it, in the place of the build that jobs start from. `made` is when that was last built from nothing."""
+        target, about = disk.BUILDS / str(self.seat), disk.BUILDS / f"{self.seat}.json"
+        disk.BUILDS.mkdir(exist_ok=True)
+        about.unlink(missing_ok=True)  # while it is missing, nobody starts from what is there
+        if not disk.remove(target):
+            raise Stuck(f"the old build in {target} can't be taken away")
+        self.place.rename(target)
+        about.write_text(json.dumps({"commit": self.base, "made": made}))
 
-    def git(self, *args, check=True, place=None):
+    def git(self, *args, check=True):
         """git in a checkout. It does what the setup there says, which can be to start a program, and an agent can write that. So it is in the sandbox too."""
-        place = place or self.place
-        done = out([*self.shield("--write", place, *(["--read", MIRROR] if args[0] == "fetch" else [])), "git", *SAFE, *args], place, self.env(), check=False)
+        done = out([*self.shield("--write", self.place, *(["--read", MIRROR] if args[0] == "fetch" else [])), "git", *SAFE, *args], self.place, self.env(), check=False)
         if check and done.returncode:
             raise Stuck(f"`git {args[0]}` in the checkout failed: {(done.stderr or done.stdout).strip()[-1500:]}")
         return done.stdout.strip() if check else done
@@ -218,6 +217,8 @@ class Work:
             self.child = subprocess.Popen([str(c) for c in command], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=f,
                                           stderr=subprocess.STDOUT, start_new_session=True)
             code = self.child.wait()
+        with contextlib.suppress(ProcessLookupError, PermissionError):  # what it started and left running. There is usually none
+            os.killpg(self.child.pid, signal.SIGKILL)
         self.child = None
         return code, log.read_text(errors="replace")
 

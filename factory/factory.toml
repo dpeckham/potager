@@ -8,6 +8,8 @@ full_check = ""       # every test, however long it takes. The `tests` agent run
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
+keep_main_build = true  # jobs start from a copy of the base branch as it was built last. false: nothing is kept, and every job builds from scratch
+output     = []       # folders that a build makes again, such as "generated", so they can be cleared from copies nobody uses. It knows the usual ones, such as target and node_modules
 
 [github]              # the factory's own GitHub Apps. All it does there is done by them, as their [bot], and never by a person
 client_id = ""        # the builder. Its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
@@ -55,6 +57,7 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 #   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
 #   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
 #   folder  = "tests": uses the prompt and scripts of another agent, so that there can be a `tests-intel` and a `tests-arm`
+#   each    = true: every machine does it for itself, beside whatever runs there. Only for a script that starts at a time
 #   alone   = true: nothing else runs on the machine meanwhile
 #   changes = a pattern for the only files it may change
 
@@ -119,6 +122,16 @@ about = "Clears up after fast work"
 when  = "1w"
 tool  = "claude"
 
+[agents.prebuild]
+about = "Builds the base branch ahead of time, so that jobs start from a copy of that. A script, with no agent"
+when  = "30m"
+each  = true
+
+[agents.disk]
+about = "Clears what other work left on the disk, and counts it. A script, with no agent"
+when  = "1h"
+each  = true
+
 [agents.measure]
 about = "Runs every probe on what just landed. A script, with no agent"
 when  = "main"
@@ -147,5 +160,5 @@ changes = '\.factory/'
 
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
-version = "0.4.0"
+version = "0.5.0"
 commit  = ""          # the commit it was copied from
