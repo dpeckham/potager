@@ -403,6 +403,9 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         self.only("build", "gate", "merge")
         self.commit("only the builder")
         other, state, log = self.at / "other", self.project / ".factory/local/loop.json", self.at / "loop.log"
+        own, queue = self.project / ".factory/local/asked", self.project / ".factory/local/loop/asked"  # a build may have had the first for itself
+        (own / "folder").mkdir(parents=True)
+        (own / "file").write_text("mine")
         self.sh("git", "clone", "-q", self.remote, other)
         with open(log, "w") as f:
             loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=f, stderr=f)
@@ -420,8 +423,8 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
             self.sh("git", "commit", "-qam", "change", cwd=other)
             self.sh("git", "pull", "-q", "--rebase", cwd=other)
             self.sh("git", "push", "-q", "origin", "main", cwd=other)
-            (self.project / ".factory/local/asked").mkdir(exist_ok=True)
-            (self.project / ".factory/local/asked/nobody").touch()  # makes it look at once
+            queue.mkdir(parents=True, exist_ok=True)
+            (queue / "nobody").touch()  # makes it look at once
             wait(say)
         try:
             wait("started build 7")
@@ -439,6 +442,7 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
             loop.terminate()
             loop.wait()
         self.assertEqual(log.read_text().count("reloaded"), 1)
+        self.assertEqual(((own / "file").read_text(), sorted(p.name for p in own.iterdir())), ("mine", ["file", "folder"]))
         self.assertFalse(state.exists())
 
     def test_the_records_stay_small(self):
@@ -580,7 +584,7 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
         self.build()
         self.assertEqual((self.project / ".factory/local/cache/tool/x").read_text(), "mine\nkept\n")
         (self.project / ".factory/local/cache/link").symlink_to("../logins")  # as an agent could, where it may write
-        for bad in ("{local}", "{local}/", "{local}/logins/claude", "{local}/Logins", "{local}/cache/../runs", "{local}/../..", "{local}/github-app.pem", "{local}/cache/link"):
+        for bad in ("{local}", "{local}/", "{local}/logins/claude", "{local}/Logins", "{local}/loop/asked", "{local}/cache/../runs", "{local}/../..", "{local}/github-app.pem", "{local}/cache/link"):
             config.write_text(before.replace("write = []", f'write = ["{bad}"]'))
             self.assertIn("a folder of its own", self.sh(self.project / ".factory/factory", "check", code=1), bad)
 
