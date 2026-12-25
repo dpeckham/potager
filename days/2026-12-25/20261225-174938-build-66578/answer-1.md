@@ -1,0 +1,3 @@
+Long private keys are now hidden when an agent fails, in the terminal, the issue comment, the saved record and notifications. I applied the same protection to other error messages that show only the end of some output, such as a failed check.
+
+One side effect: if some output contains a key's opening line with no closing line, everything after it shows as "(hidden)", which can hide the rest of an error message.
