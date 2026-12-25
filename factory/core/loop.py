@@ -25,7 +25,8 @@ HELD = "FACTORY_LOCK"  # how a factory that reloads hands the lock it holds to i
 STOPS = (signal.SIGTERM, signal.SIGINT)
 
 
-STATE, ASKED = LOCAL / "loop.json", LOCAL / "asked"  # what the factory that runs here is doing, and what a person asked it to run
+# What the factory that runs here is doing, and what a person asked it to run. The queue is emptied, so it is where no build can have a folder.
+STATE, ASKED = LOCAL / "loop.json", LOCAL / "loop" / "asked"
 
 
 def scheduled(when):
