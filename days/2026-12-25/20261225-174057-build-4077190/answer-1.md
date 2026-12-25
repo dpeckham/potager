@@ -1,0 +1,1 @@
+The design document now says `factory release VERSION` is the command that releases the product; before, it left out the version, which only shows what would be released. The change is committed and the tests pass (5 of 89 skipped).
