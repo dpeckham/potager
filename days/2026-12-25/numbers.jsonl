@@ -34,3 +34,6 @@
 {"name": "startup", "value": 66.0, "unit": "ms", "better": "lower", "noise": 20, "group": "Speed", "probe": "suite", "commit": "1065169d30813846e253a0c2c65e0dcebcd79676", "machine": "factory1", "at": "2026-12-25T18:00:18Z"}
 {"name": "tests", "value": 90.0, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests", "probe": "suite", "commit": "1065169d30813846e253a0c2c65e0dcebcd79676", "machine": "factory1", "at": "2026-12-25T18:00:18Z"}
 {"name": "core lines", "value": 2429.0, "unit": "lines", "better": "lower", "noise": 20, "group": "Size", "probe": "suite", "commit": "1065169d30813846e253a0c2c65e0dcebcd79676", "machine": "factory1", "at": "2026-12-25T18:00:18Z"}
+{"name": "startup", "value": 65.0, "unit": "ms", "better": "lower", "noise": 20, "group": "Speed", "probe": "suite", "commit": "6b2f5e5726dce74b326921d5d0f12b178873c6de", "machine": "factory1", "at": "2026-12-25T18:09:25Z"}
+{"name": "tests", "value": 91.0, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests", "probe": "suite", "commit": "6b2f5e5726dce74b326921d5d0f12b178873c6de", "machine": "factory1", "at": "2026-12-25T18:09:25Z"}
+{"name": "core lines", "value": 2429.0, "unit": "lines", "better": "lower", "noise": 20, "group": "Size", "probe": "suite", "commit": "6b2f5e5726dce74b326921d5d0f12b178873c6de", "machine": "factory1", "at": "2026-12-25T18:09:25Z"}
