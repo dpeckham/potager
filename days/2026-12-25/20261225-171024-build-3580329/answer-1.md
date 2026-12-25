@@ -1,0 +1,3 @@
+The style check now catches colours like `#000` on their own line at the end of a gradient in `.vue`, `.svelte` and `.html` files, and in the other UI files it reads. Inside a style block it now treats these colours the same way it does in a `.css` file. All tests that ran passed (5 were skipped), including a new one for this case.
+
+I assumed that a number like `#458` alone on a line in ordinary page text, outside any style block or gradient, should still be read as an issue number rather than reported as a colour.
