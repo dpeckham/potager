@@ -196,7 +196,7 @@ class Run(Work):
             before = self.git("rev-parse", "HEAD")
             self.agent(self.setup, f"{shared('sent-back')}\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
             if self.git("rev-parse", "HEAD") == before:  # it has nothing more to try, so going round again won't help
-                raise Stuck(f"{self.answer}\n\nWhat is still wrong: {wrong}")
+                raise Stuck(f"{hidden(self.answer)}\n\nWhat is still wrong: {wrong}")
         self.record["first_try"] = len(self.turns) <= 1
         self.answer = first or self.answer
 
@@ -222,7 +222,7 @@ class Run(Work):
         self.checkout(BASE)
         if not self.make(asked, shared("every-agent")):
             raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
-        self.open(item.title, f"{self.answer}\n\nCloses #{item.number}.")
+        self.open(item.title, f"{hidden(self.answer)}\n\nCloses #{item.number}.")
 
     def look_after(self):
         """An agent that starts by itself."""
@@ -235,7 +235,7 @@ class Run(Work):
         if not self.make(asked, shared("scheduled-agents") + "\n" + shared("every-agent")):
             return self.done("nothing")
         line = re.sub(r"[*#`]", "", self.answer.splitlines()[0]).strip().rstrip(".") if self.answer else "work"
-        self.open(f"{self.name}: {line}", self.answer)
+        self.open(f"{self.name}: {line}", hidden(self.answer))
 
     def open(self, title, text):
         """The work takes the place of the claim on its branch, and a pull request is opened from there."""
@@ -244,7 +244,7 @@ class Run(Work):
         self.claimed = (branch, commit)  # so that it goes away again if there is no pull request for it
         self.vouch(commit)
         if self.item:  # before there is a pull request, or this issue would seem to have something new to say about it
-            self.tell_issue(f"{self.answer}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number, self.pictures())
+            self.tell_issue(f"{hidden(self.answer)}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number, self.pictures())
         self.record["pull"] = flow.propose(branch, title, f"{text}\n\n{self.small_print()}")
         self.claimed = None
         self.done("proposed")
@@ -288,6 +288,7 @@ class Run(Work):
 
     def send_back(self, name, wrong):
         """The comment is for whoever fixes it, on whichever machine. It is there before the result is, so that nobody starts without it."""
+        wrong = hidden(wrong)  # here and below: before anything goes after it, because an unfinished key hides all that follows
         self.say("sent back: " + wrong.splitlines()[0])
         flow.comment("pr", self.pull.number, f"**Not ready yet**, says {name.removesuffix(flow.FIRST)}: {wrong.splitlines()[0]}\n\n<details><summary>All of it</summary>\n\n{wrong}\n\n</details>\n\n{sent_back(name, self.pull.sha)}")
         flow.mark(self.pull.sha, name, "failure", wrong)
@@ -321,7 +322,7 @@ class Run(Work):
         self.finish(asked, rules)
         commit = self.deliver(pull.branch, pull.sha)
         self.vouch(commit)
-        self.reply(f"{self.answer}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
+        self.reply(f"{hidden(self.answer)}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
         self.done("fixed")
 
     def reply(self, text, spoke):
@@ -429,13 +430,13 @@ class Run(Work):
     def file(self, problem, depth, story):
         """Makes an issue of a problem. It has to stand by itself, because whoever builds it has seen none of this."""
         pull, asks = self.pull, depth > 2  # a repair of a repair that is wrong again: more of the same won't help
-        text = (f"{problem['what']}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
-                f"That was for #{story.number}, {story.title}:\n\n{quoted(plain(story.body))}\n\n<!-- factory: found {depth} -->")
+        text = (f"{hidden(problem['what'])}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
+                f"That was for #{story.number}, {hidden(story.title)}:\n\n{quoted(hidden(plain(story.body)))}\n\n<!-- factory: found {depth} -->")
         if asks:
             text += "\n\nThis is the third time in a row that a repair needed a repair, so the factory stops here. Answer in a comment, and it goes on."
         url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([flow.URGENT] if problem.get("serious") else [])))
         if asks:
-            tell(f"*A repair keeps going wrong:* {problem['title']}\n{url}")
+            tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url
 
     def verdict(self, setup, where):
@@ -464,7 +465,7 @@ class Run(Work):
         where += (f" If all that is wrong is small, at most {most} lines in files it already changes and no tests, repair it and commit, and leave it out of the problems."
                   if may else " Change nothing.")
         problems = self.verdict(self.setup, f"{where}\n\n{extra}" if extra else where)
-        wrong = "\n\n".join(f"{p['title']}\n\n{p['what']}" for p in problems)
+        wrong = "\n\n".join(f"{hidden(p['title'])}\n\n{hidden(p['what'])}" for p in problems)
         if clash and self.unchanged(start) and not wrong:
             wrong = f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."
         if not wrong and not self.unchanged(start):
@@ -474,7 +475,7 @@ class Run(Work):
             self.record["tidied"] = "refused" if wrong else "kept"
             if wrong:
                 change = self.git("diff", start, "--", ".")[:6000]
-                wrong = f"The reviewer's own repair wasn't taken: {wrong}\n\nThis is what it wanted to change:\n\n```diff\n{change}\n```"
+                wrong = f"The reviewer's own repair wasn't taken: {hidden(wrong)}\n\nThis is what it wanted to change:\n\n```diff\n{change}\n```"
             else:
                 commit = self.deliver(pull.branch, pull.sha)
                 self.vouch(commit)
@@ -510,7 +511,7 @@ class Run(Work):
         self.say(f"{outcome}. {summary(self.record)}")
         need = re.search(r"^\W*Needs a person:\W*(.+)", self.answer, re.M | re.S)
         if need and not self.item:
-            text = need[1].strip()
+            text = hidden(need[1].strip())
             url = flow.ask(f"{self.name} asks: {text.splitlines()[0][:120]}", f"{text}\n\nAnswer in a comment, and the factory goes on.")
             tell(f"*The {self.name} agent needs you:* {text}\n{url}")
 
@@ -525,13 +526,13 @@ class Run(Work):
 
     def stuck(self, why):
         """Says so where it is seen: to the person who asked, or for what is nobody's fault, only in the result."""
-        kind = self.setup["when"]
+        kind, why = self.setup["when"], hidden(why)  # before it is cut short, or has more after it
         if not self.again and self.item and kind == "issue":
             self.tell_issue(f"**This didn't land.**\n\n{why}", self.item.number)
-            tell(f"*#{self.item.number} {self.item.title}* needs you: {why[:1500]}\n{self.item.url}")
+            tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {why[:1500]}\n{self.item.url}")
         elif self.pull and kind == "failed":
             flow.comment("pr", self.pull.number, f"**This is waiting for you.**\n\n{why}\n\nAnswer in a comment, and the factory goes on.\n\n{self.small_print()}\n\n{flow.WAITING}")
-            tell(f"*#{self.pull.number} {self.pull.title}* needs you: {why[:1500]}\n{self.pull.url}")
+            tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {why[:1500]}\n{self.pull.url}")
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"
             flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", why)

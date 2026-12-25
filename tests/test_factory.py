@@ -239,6 +239,18 @@ class Path_(Case):
             self.assertIn("(hidden)\nafter", report)
             self.assertNotIn("key-material", report)
 
+    def test_an_unfinished_key_does_not_end_the_wait_for_a_person(self):
+        label = "RSA PRIVATE KEY"
+        unfinished = f"-----BEGIN {label}-----"
+        self.agent(f"echo '{unfinished}' > \"$FACTORY_RUN_DIR/result.md\"")
+        self.idea()
+        self.person_says("Change something", "9", "pr")
+        self.assertEqual(self.go_on(but=("review",))[0], ["fix"])
+        comment = self.said("9", "pr")
+        for kept in ("(hidden)", "Answer in a comment", "<!-- factory: waits for a person -->"):
+            self.assertIn(kept, comment)
+        self.assertEqual((self.main("app"), self.github()["pr"]["9"].get("state", "OPEN")), ("one", "OPEN"))
+
     def test_a_secret_does_not_land(self):
         self.agent(f'[ $TURN = 1 ] || exit 0; echo ghp_{"a" * 36} >> app; keep x')
         self.build(code=1)
