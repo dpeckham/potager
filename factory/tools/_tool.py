@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core.basics import last
 
 RUN = Path(os.environ["FACTORY_RUN_DIR"])
