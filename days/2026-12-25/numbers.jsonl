@@ -1,0 +1,3 @@
+{"name": "startup", "value": 65.0, "unit": "ms", "better": "lower", "noise": 20, "group": "Speed", "probe": "suite", "commit": "d0e335114c389013b6a6ca7b83aedd013bdfdce4", "machine": "factory1", "at": "2026-12-25T15:52:48Z"}
+{"name": "tests", "value": 81.0, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests", "probe": "suite", "commit": "d0e335114c389013b6a6ca7b83aedd013bdfdce4", "machine": "factory1", "at": "2026-12-25T15:52:48Z"}
+{"name": "core lines", "value": 2408.0, "unit": "lines", "better": "lower", "noise": 20, "group": "Size", "probe": "suite", "commit": "d0e335114c389013b6a6ca7b83aedd013bdfdce4", "machine": "factory1", "at": "2026-12-25T15:52:48Z"}
