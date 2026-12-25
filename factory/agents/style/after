@@ -12,7 +12,7 @@ from core.github import ALONE
 from core.work import PLAIN
 
 run, place = Path(os.environ["FACTORY_RUN_DIR"]), Path(os.environ["FACTORY_PLACE"])
-scan = json.loads((run / "scan.json").read_text())
+job = json.loads((run / "job.json").read_text())
 
 
 def shielded(*command):
@@ -29,12 +29,12 @@ def git(*args):
         sys.exit(f"`git {args[0]}` failed: {last(done.stderr, 800)}")
 
 
-if scan["mode"] == "AUDIT":
+if job["mode"] == "AUDIT":
     git("reset", "-q", "--hard", os.environ["FACTORY_START"])
     git("clean", "-qfd")
     sys.exit(0)
 
-guide, wrong = scan["guide_dir"], ""
+guide, wrong = job["guide_dir"], ""
 if (place / guide / "scripts/build_site.py").is_file():
     built = shielded("python3", "-B", f"{guide}/scripts/build_site.py")
     if built.returncode:
