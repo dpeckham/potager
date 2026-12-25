@@ -102,8 +102,7 @@ class Loop:
         waiting = flow.jobs(now, am)  # people first, then what needs the machine to itself
         afterwards = flow.unreviewed(now, am)
         for name, setup in sorted(known.items(), key=lambda a: not a[1].get("alone")):
-            here = not setup.get("on") or setup["on"] in am
-            if setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and here and not setup.get("each") and is_due(name, setup, self.started):
+            if setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and not setup.get("each") and is_due(name, setup, self.started):
                 if not setup.get("alone"):  # reviews go between measuring and the agents that look after something
                     waiting, afterwards = waiting + afterwards, []
                 waiting.append(((name,), None))
@@ -128,7 +127,7 @@ class Loop:
     def beside(self, known, am):
         """What every machine does for itself, such as clearing its disk. It doesn't wait for room, because it is needed most when there is none."""
         for name, setup in known.items():
-            if setup.get("each") and (name,) not in self.running and (not setup.get("on") or setup["on"] in am) and is_due(name, setup, self.started):
+            if setup.get("each") and (name,) not in self.running and flow.runs_on(setup, am) and is_due(name, setup, self.started):
                 self.started[name] = (sha(BASE), time.time())
                 self.start(name)
 

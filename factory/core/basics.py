@@ -17,7 +17,8 @@ PROJECT, LOCAL = HERE.parent, HERE / "local"
 MIRROR = LOCAL / "mirror.git"
 SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false",
         "-c", "user.name=factory", "-c", "user.email=factory@localhost"]
-SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}|\bsk-[\w-]{30,}|\bAKIA[A-Z0-9]{16}\b|"
+SECRET = re.compile(r"-----BEGIN ([A-Z ]*PRIVATE KEY)(?:-----[\s\S]*?(?:-----END \1-----|\Z))?|"
+                    r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_\w{40,}|\bsk-[\w-]{30,}|\bAKIA[A-Z0-9]{16}\b|"
                     r"\bxox[abprs]-[\w-]{20,}|\bsk\.eyJ[\w.-]{30,}")
 OURS = "<!-- by the factory -->"  # on everything it writes on GitHub, so it knows its own words from a person's
 NOTHING = 10  # what a script exits with when there is nothing to do
@@ -32,7 +33,7 @@ class Stuck(Exception):
 def out(command, cwd=None, env=None, check=True, feed=None):
     done = subprocess.run([str(c) for c in command], cwd=cwd, env=env, text=True, capture_output=True, input=feed)
     if check and done.returncode:
-        raise Stuck(f"`{' '.join(str(c) for c in command[:5])}` failed: {(done.stderr or done.stdout).strip()[-1500:]}")
+        raise Stuck(f"`{' '.join(str(c) for c in command[:5])}` failed: {last(done.stderr or done.stdout, 1500)}")
     return done.stdout.strip() if check else done
 
 
@@ -191,7 +192,7 @@ def tell(text):
     """Reaches people, with the script that `notify` names. Not being able to is no reason to stop."""
     name = settings()["project"].get("notify")
     if name:
-        done = subprocess.run([str(HERE / "tools" / name)], input=text, text=True, capture_output=True,
+        done = subprocess.run([str(HERE / "tools" / name)], input=hidden(text), text=True, capture_output=True,
                               env={**os.environ, **{k: str(v) for k, v in machine().get(name, {}).items()}})
         if done.returncode:
             print(f"couldn't reach anybody with {name}: {done.stderr.strip()}")
@@ -199,6 +200,11 @@ def tell(text):
 
 def hidden(text):
     return SECRET.sub("(hidden)", text)
+
+
+def last(text, limit):
+    """The end of a long text. Secrets are hidden first: a cut can take off the start that gives one away."""
+    return hidden(text.strip())[-limit:]
 
 
 def dumps(value):

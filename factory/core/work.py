@@ -15,8 +15,8 @@ import urllib.request
 
 from . import disk, flow, phases
 from .github import ALONE
-from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, app, as_app, gh, hold, lock, machine, mirror, out, refresh,
-                     settings, sha)
+from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, app, as_app, gh, hidden, hold, last, lock, machine, mirror, out,
+                     refresh, settings, sha)
 
 # All that an agent and the project's own commands inherit from this machine.
 PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
@@ -155,7 +155,7 @@ class Work:
         """git in a checkout. It does what the setup there says, which can be to start a program, and an agent can write that. So it is in the sandbox too."""
         done = out([*self.shield("--write", self.place, *(["--read", MIRROR] if args[0] == "fetch" else [])), "git", *SAFE, *args], self.place, self.env(), check=False)
         if check and done.returncode:
-            raise Stuck(f"`git {args[0]}` in the checkout failed: {(done.stderr or done.stdout).strip()[-1500:]}")
+            raise Stuck(f"`git {args[0]}` in the checkout failed: {last(done.stderr or done.stdout, 1500)}")
         return done.stdout.strip() if check else done
 
     def shield(self, *reach):
@@ -170,7 +170,7 @@ class Work:
         """Brings the work to where no agent can reach. What is checked about it there is what lands, whatever git in the checkout says."""
         head = self.git("rev-parse", "HEAD")
         if not re.fullmatch(r"[0-9a-f]{40,64}", head):
-            raise Stuck(f"the checkout has no commit: {head[:200]}")
+            raise Stuck(f"the checkout has no commit: {hidden(head)[:200]}")
         reader = shlex.join([*self.shield("--read", self.place, "--read", MIRROR), "git-upload-pack"])
         with lock("mirror"):
             out(["git", *SAFE, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--upload-pack", reader,
@@ -261,7 +261,7 @@ class Work:
         self.answer = answer.read_text().strip() if answer.is_file() else ""
         self.texts.update({f"prompt-{turn}.md": text, f"answer-{turn}.md": self.answer})
         if code:
-            raise Stuck(f"{tool} stopped with an error ({code}): {(self.answer or log)[-1500:]}")
+            raise Stuck(f"{tool} stopped with an error ({code}): {last(self.answer or log, 1500)}")
 
     # --- is it ready?
 
@@ -295,10 +295,17 @@ class Work:
         if ours:  # does the changed factory still start?
             code, log = self.attempt([self.place / ".factory/factory", "agents", "--names"], "factory")
             if code:
-                return f"The factory doesn't start with this change:\n\n```\n{log[-3000:]}\n```"
+                return f"The factory doesn't start with this change:\n\n```\n{last(log, 3000)}\n```"
             if len(ours) == len(touched):
                 return ""
         return self.fast_check(command)
+
+    def full_check(self):
+        """All the tests, on what is checked out. Returns what is wrong, in words for the agent. What they leave behind is cleared away."""
+        wrong = self.fast_check(self.settings["project"]["full_check"], "`full_check`")
+        self.git("checkout", "-q", "-f", "--detach", self.start)
+        self.git("clean", "-qfd")
+        return wrong
 
     def attempt(self, command, name):
         """One go at the fast check. All of them are kept, because one that takes long or fails is worth knowing about."""
@@ -307,13 +314,13 @@ class Work:
         self.checks.append({"seconds": round(time.time() - before, 1), "passed": not code})
         return code, log
 
-    def fast_check(self, command=None):
+    def fast_check(self, command=None, what="The fast check"):
         command = self.settings["project"].get("check") if command is None else command
         if command:
             self.say(f"checking: {command}")
             code, log = self.attempt(command, "check")
             if code:
-                return f"The fast check, `{command}`, failed with {code}:\n\n```\n{log[-6000:]}\n```"
+                return f"{what}, `{command}`, failed with {code}:\n\n```\n{last(log, 6000)}\n```"
         return ""
 
     # --- where it goes
@@ -330,7 +337,7 @@ class Work:
         if done.returncode:
             if re.search(r"stale info|fetch first|non-fast-forward|cannot lock ref", done.stderr):
                 raise Stuck(f"somebody changed the branch {branch} meanwhile, so this work was left out")
-            raise Stuck(f"it is built and checked, but GitHub didn't take it: {done.stderr.strip()[-800:]}")
+            raise Stuck(f"it is built and checked, but GitHub didn't take it: {last(done.stderr, 800)}")
         mirror("update-ref", f"refs/remotes/origin/{branch}", fresh)
         return fresh
 

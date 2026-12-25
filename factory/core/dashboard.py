@@ -9,7 +9,7 @@ import time
 import webbrowser
 
 from . import disk, flow, phases, records, trials
-from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, web
+from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, sha, web
 
 PAGE = HERE / "core/dashboard.html"
 
@@ -60,10 +60,12 @@ def gather():
     for new, old, verdict in records.compared():
         graphs[("number", new["machine"], "", new["name"])].update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
+    full, head = settings()["project"].get("full_check"), sha(BASE)
+    untested = head[:9] if full and not records.passed(head, full) else ""
     return {"project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
-            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen),
+            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested),
             "agents": [about(name, setup, every, runs, undone) for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "disk": bloat(disks), "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
@@ -82,8 +84,17 @@ def bloat(rows):
     return {"machines": list({r["machine"]: r for r in rows}.values()), "from": sorted(who.values(), key=lambda row: -row["gb"])}
 
 
-def advise(worse, changes, seen):
-    """A suggestion with its reason. It never blocks a release."""
+def advise(worse, changes, seen, untested=""):
+    """A suggestion with its reason. It never blocks a release. `untested` is the latest commit, if `full_check` hasn't passed on it."""
+    advice = judged(worse, changes, seen)
+    if untested:
+        if advice["say"] == "Thumbs up":
+            advice["say"] = "Can't tell yet"
+        advice["why"] += f" `full_check` hasn't passed on the latest commit, {untested}, yet."
+    return advice
+
+
+def judged(worse, changes, seen):
     names = lambda rows: ", ".join(c["name"] for c in rows)
     critical, important = ([c for c in worse if c["counts"] == level] for level in ("critical", "important"))
     if not changes:

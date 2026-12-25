@@ -1,0 +1,153 @@
+"""What the tests of the whole path share: a project of its own, with a fake GitHub and a fake agent, so it costs nothing."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests/fake"))
+import github_app
+
+
+def _can_confine():
+    if sys.platform == "darwin":
+        return True
+    bwrap = shutil.which("bwrap")
+    return bool(bwrap and subprocess.run([bwrap, "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+
+
+CAN_CONFINE = _can_confine()
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.at = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.at)
+        self.remote, self.project = self.at / "remote.git", self.at / "demo"
+        (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
+        self.env = dict(os.environ, FAKE_GH=str(self.at / "gh.json"), PATH=f"{ROOT}/tests/fake:{os.environ['PATH']}", GH_TOKEN="write-token",
+                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at.parent}", PYTHONDONTWRITEBYTECODE="1")
+        self.sh("git", "init", "-q", "--bare", "-b", "main", self.remote, cwd=self.at)
+        self.sh("git", "clone", "-q", self.remote, self.project, cwd=self.at)
+        shutil.copytree(ROOT / "factory", self.project / ".factory")
+        (self.project / ".factory/local").mkdir()
+        for key in ("github-app.pem", "github-approver.pem"):
+            shutil.copy(github_app.KEY, self.project / ".factory/local" / key)
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
+        config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
+        if not CAN_CONFINE:
+            config.write_text(config.read_text().replace("[reach]", "[reach]\nconfine = false", 1))
+        (self.project / "check").write_text("! grep -q bad app\n")
+        (self.project / "app").write_text("one\n")
+        self.commit("start")
+        self.github(issue={"7": {"title": "Add two"}}, protected=True)
+
+    def sh(self, *args, cwd=None, code=0):
+        done = subprocess.run([str(a) for a in args], cwd=cwd or self.project, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return (done.stdout + done.stderr).strip()
+
+    def commit(self, message, branch="main"):
+        self.sh("git", "add", "-A")
+        self.sh("git", "commit", "-qm", message)
+        self.sh("git", "push", "-q", "origin", f"HEAD:{branch}")
+
+    def github(self, **new):
+        path = self.at / "gh.json"
+        if new:
+            path.write_text(json.dumps(new))
+        return json.loads(path.read_text())
+
+    def person_says(self, text, number="7", kind="issue"):
+        data = self.github()
+        said = data[kind][number].setdefault("comments", [])
+        said.append({"author": {"login": "dana"}, "body": text, "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() // 1000 % 1000000:06d}Z"})
+        self.github(**data)
+
+    def agent(self, script, reviewer="""say '{"problems": []}'"""):
+        """The fake agent: a script run in the checkout. TURN says how often it has been called. When it is asked to review, it is `reviewer` instead."""
+        path = self.project / ".factory/tools/fake"
+        path.write_text(f'#!/bin/bash\nset -eu\ncd "$FACTORY_WORKDIR"\nTURN=${{FACTORY_RUN_DIR##*-}}\nsay() {{ echo "$*" > "$FACTORY_RUN_DIR/result.md"; }}\n'
+                        f'keep() {{ git add -A; git commit -qm "$1"; }}\nsay done\n'
+                        f'if grep -q "`take_out` is for" "$FACTORY_RUN_DIR/prompt.md"; then\n{reviewer}\nexit 0; fi\n{script}\n'.replace("`", "\\`"))
+        path.chmod(0o755)
+
+    def sees(self, name):
+        """A folder that is still there after a job, which $SEEN names for the agent and the check. Their checkout goes away with the job."""
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace("write = []", f'write = ["{{local}}/{name}"]').replace("MISE_TRUSTED", f'SEEN = "{{local}}/{name}"\nMISE_TRUSTED'))
+        self.commit("see")
+        return self.project / ".factory/local" / name
+
+    def only(self, *names):
+        """Takes out every agent but these."""
+        config = self.project / ".factory/factory.toml"
+        config.write_text(re.sub(rf"^\[agents\.(?!({'|'.join(names)})\]).*?(?=^\[)", "", config.read_text(), flags=re.S | re.M))
+        for folder in (self.project / ".factory/agents").iterdir():
+            if folder.name not in (*names, "_shared"):
+                shutil.rmtree(folder)
+
+    def build(self, number=7, code=0):
+        return self.sh(self.project / ".factory/factory", "run", "build", number, code=code)
+
+    def jobs(self, where=None):
+        """What a machine would do now about issues and pull requests, and then about what was merged."""
+        script = ("import json, sys; sys.path.insert(0, '.factory'); from core import basics, flow; basics.refresh(); n = flow.now(); am = {*basics.machine().get('is', [])}\n"
+                  "print(json.dumps([[*w] for w, _ in flow.jobs(n, am) + flow.unreviewed(n, am)]))")
+        return json.loads(self.sh("python3", "-c", script, cwd=where).splitlines()[-1])
+
+    def go_on(self, where=None, but=()):
+        """Does all of it, one after another, until there is nothing left. Returns what was done, and all that was said."""
+        did, said = [], ""
+        for _ in range(40):
+            job = next((j for j in self.jobs(where) if j[0] not in but), None)
+            if not job:
+                return did, said
+            done = subprocess.run([str((where or self.project) / ".factory/factory"), "run", *job], cwd=where or self.project, env=self.env, capture_output=True, text=True)
+            did.append(job[0])
+            said += done.stdout + done.stderr
+        self.fail(f"it never ends: {did}\n{said}")
+
+    def land(self, number=7):
+        """From an issue to the base branch, without the review after it."""
+        said = self.build(number)
+        return said + self.go_on(but=("review", "build"))[1]
+
+    def run_(self, *args, code=0):
+        return self.sh(self.project / ".factory/factory", *args, code=code)
+
+    def records(self, name="runs"):
+        git = lambda *a: self.sh("git", "--git-dir", self.remote, *a).splitlines()
+        return [json.loads(line) for p in git("ls-tree", "-r", "--name-only", "factory-records") if p.startswith("days/") and p.endswith(f"/{name}.jsonl")
+                for line in git("show", f"factory-records:{p}")]
+
+    def main(self, file):
+        return self.sh("git", "--git-dir", self.remote, "show", f"main:{file}")
+
+    def said(self, number="7", kind="issue"):
+        return self.github()[kind][number]["comments"][-1]["body"]
+
+    def branches(self):
+        return self.sh("git", "--git-dir", self.remote, "branch", "--format=%(refname:short)").split()
+
+    def idea(self, text="one\nidea\n", file="app", title="An idea", **more):
+        """A pull request that a person made while exploring."""
+        self.sh("git", "checkout", "-qB", "idea", "origin/main")
+        if text is None:  # it takes the file away
+            self.sh("git", "rm", "-q", file)
+        else:
+            (self.project / file).parent.mkdir(exist_ok=True)
+            (self.project / file).write_text(text)
+            self.sh("git", "add", file)
+        self.sh("git", "commit", "-qm", "idea")
+        self.sh("git", "push", "-qf", "origin", "HEAD:idea")
+        self.sh("git", "checkout", "-q", "main")
+        self.github(protected=True, pr={"9": {"title": title, "headRefName": "idea", "author": "dana", **more}})

@@ -11,6 +11,9 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from core.basics import last
+
 RUN = Path(os.environ["FACTORY_RUN_DIR"])
 WORKDIR = os.environ["FACTORY_WORKDIR"]
 HOME = os.environ["FACTORY_TOOL_HOME"]
@@ -40,12 +43,12 @@ def program(name):
     done = subprocess.run(["mise", "exec", f"{name}@{version}", "--", "sh", "-c", 'command -v "$0"', name], cwd="/", text=True, capture_output=True,
                           env={**os.environ, "MISE_ACTIVATE_AGGRESSIVE": "1"})  # or another one that is earlier on the PATH is found
     if done.returncode:
-        finish(1, "", error=f"mise couldn't get {name} {version}: {done.stderr.strip()[-1500:]}")
+        finish(1, "", error=f"mise couldn't get {name} {version}: {last(done.stderr, 1500)}")
     # Without the tool, mise can still go on, and then this finds the person's own.
     found = done.stdout.strip()
     where = subprocess.run(["mise", "where", f"{name}@{version}"], cwd="/", text=True, capture_output=True)
     if where.returncode or not Path(found).resolve().is_relative_to(Path(where.stdout.strip()).resolve()):
-        finish(1, "", error=f"mise doesn't have {name} {version}, and {found or 'nothing'} is what would run instead. `mise install {name}@{version}` gets it. {done.stderr.strip()[-1500:]}")
+        finish(1, "", error=f"mise doesn't have {name} {version}, and {found or 'nothing'} is what would run instead. `mise install {name}@{version}` gets it. {last(done.stderr, 1500)}")
     return found
 
 

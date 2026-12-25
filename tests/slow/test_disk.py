@@ -7,13 +7,13 @@ import sys
 import time
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_factory
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from case import Case
 
 BIG = "head -c 300000 /dev/zero > big"  # more than nothing, in GB with four digits
 
 
-class Disk(test_factory.Case):
+class Disk(Case):
     def setUp(self):
         super().setUp()
         self.local = self.project / ".factory/local"
@@ -131,6 +131,18 @@ class Disk(test_factory.Case):
         self.run_("run", "prebuild")
         did = self.python(f"from core import basics, work; basics.refresh(); w = work.Work('build'); w.checkout('{start}', alone=True); print((w.place / 'out').exists()); w.close()")
         self.assertEqual(did, "False")
+
+    def test_a_release_is_tested_without_the_build_of_a_later_commit(self):
+        self.prebuilds('mkdir -p out; cp app out/app\n', at_once=1)
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('full_check = ""', 'full_check = "sh full"'))
+        (self.project / "full").write_text("[ ! -e out/app ]\n")
+        self.commit("long tests")
+        ready = self.sh("git", "rev-parse", "HEAD").strip()
+        (self.project / "app").write_text("later\n")
+        self.commit("later")
+        self.run_("run", "prebuild")
+        self.python(f"from core import basics, commands; basics.refresh(); commands.test_first('{ready}')")
 
     def test_a_base_that_is_broken_does_not_replace_the_build(self):
         self.prebuilds("! grep -q bad app\n", at_once=1)

@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-from .basics import LOCAL, MACHINE, MIRROR, PROJECT, SAFE, Stuck, dumps, hold, lock, machine, mirror, out, refresh, settings, working
+from .basics import LOCAL, MACHINE, MIRROR, PROJECT, SAFE, Stuck, dumps, hold, last, lock, machine, mirror, out, refresh, settings, working
 
 CHECKOUTS, BUILDS, RUNS, LEDGER = LOCAL / "checkouts", LOCAL / "main-build", LOCAL / "runs", LOCAL / "bloat.jsonl"
 CAUSES = {"unclean": "jobs that ended without clearing up", "crashed": "jobs that crashed or were killed", "lab": "copies left behind after exploring",
@@ -305,7 +305,7 @@ def names(place, *args):
     """What git lists with `-z`, each name exactly as it is on the disk. A space at its start or end is part of it, and taking it away names another file."""
     done = subprocess.run(["git", "--no-optional-locks", *SAFE, "-C", str(place), *args], capture_output=True)
     if done.returncode:
-        raise Stuck(f"`git {args[0]}` in {place} failed: {os.fsdecode(done.stderr).strip()[-1500:]}")
+        raise Stuck(f"`git {args[0]}` in {place} failed: {last(os.fsdecode(done.stderr), 1500)}")
     return [os.fsdecode(name) for name in done.stdout.split(b"\0")]
 
 
@@ -478,8 +478,8 @@ def keeps_coming(rows, since):
     """The causes that left something on each of the last three days. `rows` are the days of one machine. `since` says for a cause what no longer counts."""
     found = []
     for cause in CAUSES:
-        last = [r for r in rows if r["at"] > since.get(cause, "")][-3:]
-        days = [datetime.date.fromisoformat(r["at"][:10]) for r in last]
-        if len(last) == 3 and (days[-1] - days[0]).days == 2 and all(r.get("bytes", r["bloat"]).get(cause, 0) > 0 for r in last):
+        recent = [r for r in rows if r["at"] > since.get(cause, "")][-3:]
+        days = [datetime.date.fromisoformat(r["at"][:10]) for r in recent]
+        if len(recent) == 3 and (days[-1] - days[0]).days == 2 and all(r.get("bytes", r["bloat"]).get(cause, 0) > 0 for r in recent):
             found.append(cause)
     return found

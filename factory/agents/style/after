@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""After writing a guide: builds its page, and says what to commit it with. After an audit: takes back whatever was changed, because the answer is the report.
+
+What is in the checkout was just written by an agent, so it, and git there, run only in the sandbox, without any login."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from core.basics import HERE, LOCAL, PROJECT, SAFE, machine, last, settings
+from core.github import ALONE
+from core.work import PLAIN
+
+run, place = Path(os.environ["FACTORY_RUN_DIR"]), Path(os.environ["FACTORY_PLACE"])
+job = json.loads((run / "job.json").read_text())
+
+
+def shielded(*command):
+    confine = machine().get("reach", {}).get("confine", settings().get("reach", {}).get("confine", True))
+    env = {**{k: os.environ[k] for k in PLAIN if k in os.environ}, **ALONE, "GH_CONFIG_DIR": str(run / "no-login"),
+           "FACTORY_REACH": json.dumps({"confine": confine, "cover": [str(PROJECT), str(LOCAL)]})}
+    return subprocess.run([sys.executable, str(HERE / "tools/shield"), "--write", str(place), "--", *command], cwd=place, env=env,
+                          text=True, capture_output=True, timeout=600)
+
+
+def git(*args):
+    done = shielded("git", *SAFE, *args)
+    if done.returncode:
+        sys.exit(f"`git {args[0]}` failed: {last(done.stderr, 800)}")
+
+
+if job["mode"] == "AUDIT":
+    git("reset", "-q", "--hard", os.environ["FACTORY_START"])
+    git("clean", "-qfd")
+    sys.exit(0)
+
+guide, wrong = job["guide_dir"], ""
+if (place / guide / "scripts/build_site.py").is_file():
+    built = shielded("python3", "-B", f"{guide}/scripts/build_site.py")
+    if built.returncode:
+        wrong = f"\n\nIts page couldn't be built:\n\n{last(built.stderr or built.stdout, 1500)}"
+    elif (place / guide / "dist/index.html").is_file():
+        git("add", "-f", f"{guide}/dist/index.html")  # projects often ignore `dist`, and this one is for people to open
+print(f"Add the brand and style guide in {guide}{wrong}")

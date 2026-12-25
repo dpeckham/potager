@@ -4,7 +4,7 @@
 [project]
 base       = "main"   # the branch work lands in
 check      = ""       # the fast check, before anything lands. As light or as heavy as this project needs: does it compile, start, pass the quick tests?
-full_check = ""       # every test, however long it takes. The `tests` agent runs it
+full_check = ""       # every test, however long it takes. The `tests` agent runs it, and nothing is released that it hasn't passed on
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
@@ -113,7 +113,7 @@ when  = "1d"
 tool  = "codex"
 
 [agents.tests]
-about = "Runs the whole test suite, which is too slow for the path to main, and repairs what broke"
+about = "Runs the whole test suite, which is too slow for the path to main. An agent is only woken to repair what broke"
 when  = "1d"
 tool  = "claude"
 
@@ -131,6 +131,13 @@ each  = true
 about = "Clears what other work left on the disk, and counts it. A script, with no agent"
 when  = "1h"
 each  = true
+
+# [agents.style]        # take the # away to have a style guide written, and the product held to it afterwards
+# about = "Writes the brand and style guide, and finds where the product left it"
+# when  = "1w"        # or "pull", to check every pull request against the guide
+# tool  = "claude"
+# guide_dir     = "docs/style-guide"
+# sources       = ["https://example.com"]  # outside places that show the brand
 
 [agents.measure]
 about = "Runs every probe on what just landed. A script, with no agent"

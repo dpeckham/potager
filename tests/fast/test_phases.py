@@ -1,11 +1,11 @@
-"""Where a run's time went, and what a command is for. Run: python3 -m unittest discover tests"""
+"""Where a run's time went, and what a command is for. Run: python3 -m unittest discover tests/fast"""
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "factory"))
 from core import phases
