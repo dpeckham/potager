@@ -25,6 +25,10 @@ details{margin:8px 0}summary{cursor:pointer;color:var(--soft)}pre{white-space:pr
 button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
 .board th:first-child{width:45%}h3 .dot{width:8px;height:8px;margin-right:7px}
 .pick{display:flex;flex-wrap:wrap;gap:6px;margin:40px 0 -24px}.pick button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.next{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:10px;margin-bottom:14px}
+.next>div{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--fill)}
+.filter{display:flex;gap:6px;margin:0 0 8px}.filter button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.agents td:first-child{width:36%;min-width:220px}button:disabled{cursor:default;color:var(--soft)}
 @media print{#tip,button{display:none}}
 </style></head><body><main id="main"></main><div id="tip" role="status"></div>
 <script>
@@ -99,6 +103,31 @@ function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!D.may_fix&&!trie
     table(["What happened to it","#Landed","#Reviewed after","#Problems found then","#Serious ones","#Taken out again","#Work on each","#Cost of each"],
       d.ways.map(w=>[w.way,w.pulls,w.reviewed,w.problems,w.serious,w.undone,w.pulls?time(Math.round(w.seconds/w.pulls)):"",w.pulls?money(w.cost/w.pulls):""])),
     el("p",{className:"soft",textContent:(tried?`It tried ${plural(tried,"repair")}, and ${d.refused} ${d.refused==1?"was":"were"} refused as not small. `:"It hasn’t tried one yet. ")+"It is worth it while its repairs are found wrong no more often than the others, and take less work than sending things back. Turn it off with may_fix = \"never\" in .factory/factory.toml."})]}
+// Every agent, what starts it and when it starts next. Those that run by the clock can be started by hand, where the factory runs.
+const SHOW={All:()=>true,Scheduled:a=>a.scheduled,"Event-driven":a=>!a.scheduled},ORDER=["running","queued","due","upcoming","event"];
+let show="All";try{const kept=sessionStorage.getItem("agents");if(kept in SHOW)show=kept}catch{}
+const redraw=()=>{const y=scrollY;draw();scrollTo(0,y)};
+const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?`${d}d${h?` ${h}h`:""}`:h?`${h}h${m%60?` ${m%60}m`:""}`:`${m}m`};
+function upNext(a){const n=a.next;
+  if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued","next free slot"];
+  if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];
+  if(n.state=="upcoming")return["In "+span((new Date(n.at)-new Date(D.at))/1000),when(n.at)];
+  return[n.say,""]}
+const soonest=()=>[...D.agents].sort((a,b)=>ORDER.indexOf(a.next.state)-ORDER.indexOf(b.next.state)||(b.next.overdue??Infinity)-(a.next.overdue??Infinity)||(a.next.at||"").localeCompare(b.next.at||""));
+const nextCell=a=>{const[main,more]=upNext(a);return el("div",{},el("div",{textContent:main}),more?el("div",{className:"soft",textContent:more}):"")};
+let problem="";
+async function runNow(a){const was=a.next;a.next={state:"queued"};problem="";redraw();
+  try{const r=await fetch("/api/run/"+encodeURIComponent(a.name),{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(r.statusText)}
+  catch(e){a.next=was;problem=`${a.name} couldn’t be queued: ${e.message}.`;redraw()}}
+function runButton(a){if(!D.live||!a.scheduled)return"";const busy=a.next.state=="running",queued=a.next.state=="queued";
+  return el("button",{textContent:busy?"Running…":"Run now",disabled:busy||queued||!a.here,title:a.here?"":`Runs only on a machine that is ${a.on}`,"aria-label":`Run ${a.name} now`,onclick:()=>runNow(a)})}
+function agentList(){const all=soonest(),clock=all.filter(a=>a.scheduled),rows=all.filter(SHOW[show]),button=D.live&&rows.some(a=>a.scheduled);
+  return[clock.length?[el("h3",{textContent:"Next scheduled runs"}),el("div",{className:"next"},clock.slice(0,4).map(a=>el("div",{},el("b",{textContent:a.name}),nextCell(a))))]:"",
+    el("h3",{textContent:"Agents"}),el("div",{className:"filter",role:"group","aria-label":"Which agents"},Object.keys(SHOW).map(k=>el("button",{textContent:k,"aria-pressed":k==show,onclick:()=>{show=k;try{sessionStorage.setItem("agents",k)}catch{}redraw()}}))),
+    problem?el("p",{role:"alert",textContent:problem}):"",
+    el("div",{className:"agents"},table(["Agent","Schedule","Last run","Next run",...button?[""]:[]],rows.map(a=>[
+      el("div",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about}),el("div",{className:"soft",textContent:[a.tool?`${a.tool} ${a.model}`.trim():"script",a.alone?"alone":"",a.on?`only on ${a.on}`:""].filter(Boolean).join(" · ")})),
+      a.schedule,when(a.last)||"never",nextCell(a),...button?[runButton(a)]:[]])))]}
 const section=(title,note,...kids)=>[el("h2",{textContent:title}),note?el("p",{className:"soft",textContent:note}):"",...kids];
 
 function page(){
@@ -121,9 +150,9 @@ return[
   section("The product",numbers.length?{month:"Every version that was measured.",day:"The average of each day.",week:"The average of each week."}[RANGES[range][0]]+(lastRelease?" The dashed line is where it was at the last release.":""):"Nothing has been measured yet. Add a probe to .factory/probes.",
     ...groups.flatMap(n=>[el("h3",{textContent:n}),el("div",{className:"charts"},numbers.filter(g=>g.group==n).map(g=>chart(g,machines.size>1?`${g.name} (${g.machine})`:g.name)))])),
   section("The factory",`${D.delivered} requests delivered in the last 30 days. Every run together took ${time(D.runs.reduce((n,r)=>n+r.seconds,0))} and ${money(paid)||"no recorded cost"}.`,
-    el("div",{className:"charts",style:"margin-top:14px"},asked("waited","From “I want this” to “I have it”","min"),asked("minutes","Work on each request","min"),asked("ai","The AI’s part of it","min"),asked("programs","The programs’ part of it","min"),asked("check","The fast check, one of those programs","min"),asked("cost","Cost of each request","$"),asked("first","Right first time","%")),
-    el("h3",{textContent:"Agents, last 30 days"}),table(["Agent","Starts","#Runs","#Landed","#Found nothing","#Stuck","#Undone","#Time","#Cost","Last run"],D.agents.map(a=>[el("span",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about})),
-      ({issue:"when asked",main:"when something lands",pull:"on every pull request",failed:"when one is sent back",ready:"when every check passed",merged:"after it is merged"}[a.when]||"every "+a.when)+(a.tool?`, ${a.tool} ${a.model}`:", a script"),a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost),when(a.last)||"never"])),
+      ...agentList(),
+    el("div",{className:"charts",style:"margin-top:22px"},asked("waited","From “I want this” to “I have it”","min"),asked("minutes","Work on each request","min"),asked("ai","The AI’s part of it","min"),asked("programs","The programs’ part of it","min"),asked("check","The fast check, one of those programs","min"),asked("cost","Cost of each request","$"),asked("first","Right first time","%")),
+    el("h3",{textContent:"Activity and cost, last 30 days"}),table(["Agent","#Runs","#Landed","#Found nothing","#Stuck","#Undone","#Time","#Cost"],D.agents.map(a=>[a.name,a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost)])),
     timings(),...repairs(),work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
   section("Trials",D.trials.length+D.finished.length?"A change to the factory, on the same jobs as the factory as it is. It takes over only when the difference can't be luck.":"No change to the factory is being tried.",
     ...D.trials.map(t=>el("div",{},el("h3",{textContent:t.name}),el("p",{textContent:t.hunch}),el("p",{textContent:`Better on ${t.wins} jobs, worse on ${t.losses}. ${{PROVEN:"Proven better.",WORSE:"Proven worse."}[t.proof]||`Not proven yet: the evidence is ${num(t.odds)}, and 20 is needed.`}`}),
@@ -134,5 +163,7 @@ return[
 ].flat(3).filter(Boolean)}
 document.title=D.project+" factory";
 const draw=()=>document.getElementById("main").replaceChildren(...page());draw();
-if(location.protocol.startsWith("http"))setTimeout(()=>{if(![...document.querySelectorAll("details")].some(d=>d.open))location.reload()},60000);
+// Sooner while something waits to start, so that it is seen to.
+if(location.protocol.startsWith("http")){const at=Date.now(),tick=()=>{const due=Date.now()-at>=(D.agents.some(a=>a.next.state=="queued")?10000:60000);
+  if(due&&![...document.querySelectorAll("details")].some(d=>d.open))location.reload();else setTimeout(tick,2000)};tick()}
 </script></body></html>

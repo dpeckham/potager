@@ -3,8 +3,8 @@
 
 [project]
 base       = "main"   # the branch work lands in
-check      = "python3 -m unittest discover tests"  # the fast check, before anything lands
-full_check = ""       # all tests already run in `check`
+check      = "python3 -m unittest discover tests/fast"  # the fast check, before anything lands
+full_check = "python3 -m unittest discover tests"  # every test, fast and slow. The `tests` agent runs it, and nothing is released that it hasn't passed on
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
@@ -15,7 +15,9 @@ approver  = "Iv23li5EfvA6IRJBPnel"  # another app, which approves and merges, be
                       # local/github-approver.pem, or where `approver_key` says. Without one the builder merges, and nothing is approved
 
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
-"tests"      = "critical"
+"fast tests" = "critical"
+"slow tests" = "critical"
+"fast check" = "important"
 "startup"    = "important"
 "core lines" = "nice"
 
@@ -114,6 +116,15 @@ tool  = "codex"
 edit = ".factory/*"
 why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
 
+[agents.tests]
+about = "Runs the whole test suite, which is too slow for the path to main. An agent is only woken to repair what broke"
+when  = "1h"
+tool  = "claude"
+
+[[agents.tests.deny]]
+edit = ".factory/*"
+why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+
 [agents.tidy]
 about = "Clears up after fast work"
 when  = "1w"
@@ -156,4 +167,4 @@ changes = '\.factory/'
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "ee452c3ef30ec2a0b07aa88830d65ec3328f5f25"
+commit  = "eba06b710986f7526330fe0bd364345caf8e30f3"
