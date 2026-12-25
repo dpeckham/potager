@@ -26,7 +26,7 @@ Add a weekly `compat` caretaker agent to the factory to catch changes since the 
 
 ## Test quality and coverage gaps
 
-Inspects newly landed work for untested critical paths, missing edge cases, and flaky or brittle tests—going beyond `tests`, which only runs the existing suite.
+Inspects newly landed work for untested critical paths, missing edge cases, and flaky or brittle tests—going beyond `tests`, which runs the whole suite and repairs what broke, including tests that are wrong.
 
 **Suggested schedule:** Weekly (`1w`), gated on recent non-test changes.
 
