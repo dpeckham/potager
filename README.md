@@ -22,9 +22,9 @@ project.* Your copy remembers where it came from, so the agent knows where to se
 
 | | |
 |---|---|
-| [`factory/agents/`](factory/agents) | A folder for each agent, with its prompt, its schedule and its scripts |
+| [`factory/agents/`](factory/agents) | A folder for each agent, with its prompt and scripts. Schedules are in `factory.toml` |
 | `factory/` | What a project gets, as `.factory`: the agents, the command, its settings, and the machinery |
-| `skills/` | What the people's own agents get: **explore** and **submit** |
+| `skills/` | What the people's own agents get: **explore**, **submit** and **add-agent** |
 | `tests/` | `python3 -m unittest discover tests`. They use no network and no real agent |
 
 MIT licensed. Every copy carries the [license](LICENSE).
