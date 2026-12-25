@@ -1,0 +1,1 @@
+Go on. With the pull request now renamed to start with "Factory:", it's ready to go through the check again, and I changed nothing. The settings turn on the style agent to run weekly, as you asked, and its own tests pass; I didn't run the rest of the tests.
