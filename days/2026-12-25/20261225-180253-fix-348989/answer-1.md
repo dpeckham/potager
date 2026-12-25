@@ -1,0 +1,1 @@
+I fixed the leak review found: if starting an agent fails with a long private key in the error, the key now shows as "(hidden)" in the terminal, issue comment, saved record and notification. I added a test for this case; it failed before the fix, and the full test run now passes with five tests skipped.

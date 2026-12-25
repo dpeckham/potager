@@ -1,0 +1,3 @@
+Long private keys are now hidden when an agent fails, including when it fails while starting up, which is what the review flagged. This covers the terminal, issue comments, saved records and notifications, and the change now includes the newer work on `main`. The tests pass, with 5 of 92 skipped.
+
+If an error message contains a key's first line but not its last, everything after it in that output shows as "(hidden)", so you may lose some of the error detail. The factory's own wording, including its request for your answer, still shows.
