@@ -1,0 +1,3 @@
+Needs a person: please rename this pull request to **"Factory: Enable the style agent for this repository"**, then send it through the check again. It was sent back because, without "Factory:" at the start, it's treated as a product change, which isn't allowed to change the factory's settings.
+
+I changed nothing, because removing those files would remove the whole point of the request, so the weekly style agent isn't turned on yet.
