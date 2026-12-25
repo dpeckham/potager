@@ -123,6 +123,15 @@ tool  = "claude"
 edit = ".factory/*"
 why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
 
+[agents.style]
+about = "Writes the brand and style guide, and finds where the product left it"
+when  = "1w"
+tool  = "claude"
+
+[[agents.style.deny]]
+edit = ".factory/*"
+why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+
 [agents.measure]
 about = "Runs every probe on what just landed. A script, with no agent"
 when  = "main"
