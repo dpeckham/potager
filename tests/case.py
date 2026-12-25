@@ -131,15 +131,16 @@ class Case(unittest.TestCase):
     def branches(self):
         return self.sh("git", "--git-dir", self.remote, "branch", "--format=%(refname:short)").split()
 
-    def idea(self, text="one\nidea\n", file="app", title="An idea", **more):
+    def idea(self, text="one\nidea\n", file="app", title="An idea", also=(), **more):
         """A pull request that a person made while exploring."""
         self.sh("git", "checkout", "-qB", "idea", "origin/main")
         if text is None:  # it takes the file away
             self.sh("git", "rm", "-q", file)
         else:
             (self.project / file).parent.mkdir(exist_ok=True)
-            (self.project / file).write_text(text)
-            self.sh("git", "add", file)
+            for name in (file, *also):
+                (self.project / name).write_text(text)
+                self.sh("git", "add", name)
         self.sh("git", "commit", "-qm", "idea")
         self.sh("git", "push", "-qf", "origin", "HEAD:idea")
         self.sh("git", "checkout", "-q", "main")

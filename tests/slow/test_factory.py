@@ -44,6 +44,16 @@ class Path_(Case):
         self.assertNotIn("# x", self.main(".factory/factory.toml"))
         self.assertEqual(self.main("app"), "one\ntwo")
 
+    def test_a_run_that_changed_the_factory_is_not_tried_again(self):
+        self.agent("echo two > .factory/note; keep x")
+        self.build()
+        self.go_on()
+        self.assertEqual(self.main(".factory/note"), "two")
+        trial = self.project / ".factory/trials/cheap"
+        trial.mkdir(parents=True)
+        (trial / "trial.toml").write_text('hunch = "Cheaper"\nchange = { model = "cheap" }\n')
+        self.run_("run", "trial", code=10)
+
     def test_private_keys_stay_out_of_reports(self):
         config = self.project / ".factory/factory.toml"
         config.write_text(config.read_text().replace('notify     = ""', 'notify     = "capture"'))
@@ -227,7 +237,7 @@ git config filter.x.clean '{note}; cat'; git config filter.x.smudge '{note}; cat
 git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/attributes""")
         self.assertIn("password or key", self.build(code=1))
         self.agent('[ $TURN = 1 ] || exit 0; git mv .factory/LICENSE elsewhere; keep x')
-        self.assertIn("can't also change the factory", self.build(code=1))
+        self.assertIn("can't alter both the factory and the product", self.build(code=1))
         self.assertEqual(self.main("app"), "one")
 
     def probe(self, script):
@@ -365,7 +375,7 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         self.run_("run", "trial", code=10)
         self.assertIn("PROVEN", self.run_("trials"))
         self.run_("run", "judge")
-        self.go_on(but=("review",))
+        self.go_on()  # it changes the factory, so it is reviewed before it is merged
         self.assertEqual(set(self.main(".factory/factory.toml").splitlines()) - set(before.splitlines()), {'model = "cheap"'})
         self.assertIn("Half the cost", self.main(".factory/trials/done/cheap/decision.md"))
 

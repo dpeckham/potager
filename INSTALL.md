@@ -82,7 +82,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
 10. **Run `.factory/factory run measure`**, so there is something to compare with.
 11. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
     and keeps it going; and that `.factory/factory dashboard` shows what needs them, where everything is, and the numbers. Ask whether anything should be
-    reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review]`.
+    reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review]`. Changes to
+    `.factory` always are.
 
 It needs `git` 2.38 or newer, `gh`, `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
 
