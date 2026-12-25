@@ -63,6 +63,22 @@ class Style(Case):
         self.assertIn("One raw red", self.records()[-1]["said"])
         self.assertIn("nothing new", self.run_("run", "style", code=10))
 
+    def test_it_finds_css_however_it_is_written(self):
+        self.enable()
+        self.guide()
+        (self.project / "ui.css").write_text(".a { background: linear-gradient(\n  #000 0%,\n  #111\n); }\n"
+                                             "a { color: RGB(100, 20, 20); font: 16px Arial; }\n"
+                                             "b { FONT: italic bold 1.2rem/1.5 system-ui }\n"
+                                             "c { font: 16px var(--face); }\nd { font: inherit }\n/* see #456 */\n")
+        (self.project / "ui.tsx").write_text("  #222 50%,\n// fixed in #789\nlog('issue #987')\n")
+        self.commit("ui")
+        self.agent('say "Some."')
+        self.run_("run", "style")
+        said = self.prompt()
+        for value in ("#000", "#111", "#222", "RGB(100, 20, 20)", "font: 16px Arial", "FONT: italic bold 1.2rem/1.5 system-ui"):
+            self.assertIn(f'"value": "{value}"', said)
+        self.assertIn('"total": 6', said)
+
     def test_as_a_gate_it_passes_what_has_no_ui_and_judges_what_has(self):
         self.enable("pull")
         self.guide()
