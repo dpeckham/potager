@@ -103,6 +103,6 @@ tool    = "codex"
 changes = '\.factory/'
 
 [upstream]            # where this copy came from
-source  = "https://github.com/dpeckham/new-factory"
+source  = "https://github.com/dpeckham/factory"
 version = "0.3.0"
 commit  = ""          # the commit it was copied from
