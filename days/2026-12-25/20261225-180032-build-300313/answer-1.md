@@ -1,0 +1,3 @@
+A private key written straight after "Needs a person:" is now replaced with "(hidden)", both in the GitHub issue and in the notification you get. The rest of the request still comes through, and the tests pass, with five skipped.
+
+This fix doesn't remove anything already published, so if a real key ever reached an issue or notification this way, replace that key. There was nothing visual to take a picture of.

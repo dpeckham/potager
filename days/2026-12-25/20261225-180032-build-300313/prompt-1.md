@@ -1,0 +1,24 @@
+Build what this asks for.
+
+You are in a checkout of your own. Nobody is watching and nobody can answer, so decide for yourself, and don't ask.
+Commit your work. Don't push: a script checks it and lands it after you.
+If you can't sensibly go on without something only a person can give, commit nothing and say what you need.
+If you changed something people see and can make a picture of it, put it in `.git/show`: only what changed, at normal size rather than double, and no two that show the same. Never commit it.
+End with two or three plain sentences for the person who asked, who doesn't read code: what they will notice, and anything you assumed that they might want otherwise. Leave out how it was done.
+
+The product in this repository is `factory/` (along with `skills/`, `tests/`, and the root docs). `.factory/` is the running factory instance for this repo — never edit `.factory/` unless the request is explicitly about this repo's factory (a `Factory:` issue).
+Keep `factory/` stdlib-only Python 3.11+ with no external runtime dependencies, and ensure `python3 -m unittest discover tests` passes with no network and no real agent calls.
+
+---
+
+# Requests for human help can still publish private keys (#29)
+
+In factory/core/run.py, Run.done uses `Needs a person:\W*(.+)` to extract a request. When a private key immediately follows the colon, `\W*` consumes the opening dashes, so the redactor no longer recognizes the key. I ran the security agent with `Needs a person: ` followed by a complete fake RSA key and confirmed that its body appeared in the newly created GitHub issue. The same extracted text is sent to the notifier.
+
+
+
+Found in the review of #25, which was merged as 329b84eae4bbdf472a67f1fa56151ab3cfa0c569. That was for #25, security: Fixed and committed a confirmed private-key leak:
+
+> Fixed and committed a confirmed private-key leak.
+> 
+> Before the fix, a fake private key appeared in comments, notifications, terminal output and saved records. Those reports now hide the key, even when it is incomplete. All 80 available tests passed, with nine skipped.
