@@ -1,5 +1,5 @@
-{"of": "agent", "name": "minutes", "agent": "build", "sum": 25.6333, "n": 11}
-{"of": "agent", "name": "cost", "agent": "build", "sum": 2.5231, "n": 11}
+{"of": "agent", "name": "minutes", "agent": "build", "sum": 27.1166, "n": 12}
+{"of": "agent", "name": "cost", "agent": "build", "sum": 2.744, "n": 12}
 {"of": "agent", "name": "minutes", "agent": "merge", "sum": 1.5334, "n": 10}
 {"of": "request", "name": "minutes", "sum": 26.3334, "n": 10}
 {"of": "request", "name": "cost", "sum": 2.2973, "n": 10}
