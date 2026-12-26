@@ -12,7 +12,7 @@
 {"of": "request", "name": "check", "sum": 79.4533, "n": 21}
 {"of": "agent", "name": "minutes", "agent": "fix", "sum": 70.9834, "n": 9}
 {"of": "agent", "name": "cost", "agent": "fix", "sum": 2.8183, "n": 7}
-{"of": "agent", "name": "minutes", "agent": "review", "sum": 50.8331, "n": 27}
+{"of": "agent", "name": "minutes", "agent": "review", "sum": 51.5331, "n": 28}
 {"of": "agent", "name": "minutes", "agent": "build", "sum": 192.5665, "n": 21}
 {"of": "agent", "name": "cost", "agent": "build", "sum": 5.8596, "n": 21}
 {"of": "request", "name": "cost", "sum": 6.2398, "n": 20}
