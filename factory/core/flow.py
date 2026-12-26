@@ -187,8 +187,11 @@ def one(number):
 
 def beside(number):
     """What the owner or the factory wrote beside the code of a pull request, newest last."""
-    found = json.loads(gh("api", f"repos/{app().repository}/pulls/{number}/comments?sort=created&direction=desc&per_page={PAGE}"))
-    return [c for c in reversed(found) if c.get("author_association") == "OWNER" or (c.get("user") or {}).get("login") in bots()]
+    found, page, more = [], 1, True
+    while more:  # all of them, because any number by strangers can come after the owner's
+        got = json.loads(gh("api", f"repos/{app().repository}/pulls/{number}/comments?sort=created&direction=asc&per_page={PAGE}&page={page}"))
+        found, page, more = found + got, page + 1, len(got) == PAGE
+    return [c for c in found if c.get("author_association") == "OWNER" or (c.get("user") or {}).get("login") in bots()]
 
 
 # --- who is at work
