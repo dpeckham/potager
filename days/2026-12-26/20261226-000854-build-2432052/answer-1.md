@@ -1,0 +1,3 @@
+I fixed the lock bypass and committed it; the new test fails without the fix, and I'm now writing up the result.
+
+Setting `FACTORY_LOCK` by hand no longer lets a second factory start while one is already running here: it now says the factory is already running. Reloading after a factory change should work as before, and I assumed a wrong value should simply be ignored rather than reported as an error of its own.
