@@ -183,8 +183,10 @@ def passed(commit, command, name):
     """Whether all the tests, run with this command, have passed on exactly this commit for this tests agent: run by it, or before a release,
     and either way on a kind of machine that it may run on. A pass of another agent says nothing about this one's machines."""
     on = agents().get(name, {}).get("on")
-    return any(r["commit"] == commit and r["command"] == command and r.get("agent", "") in (name, "") and (not on or on in r.get("is", []))
-               for r in read("passed"))
+    # A record from before passes named their agent says that one of them ran it, not which. So it counts once: for `tests`, or the only one.
+    old = name == "tests" or testers() == [name]
+    return any(r["commit"] == commit and r["command"] == command and (r["agent"] in (name, "") if "agent" in r else old)
+               and (not on or on in r.get("is", [])) for r in read("passed"))
 
 
 def untested(commit, command):
