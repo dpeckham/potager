@@ -1,0 +1,3 @@
+I updated the installed style agent to match the current version. Its weekly check now compares recent changes directly against the style guide, instead of running the old scanner for hand-written colours and fonts, and a new guide no longer has to include the extra CSS colour file.
+
+The style agent's tests and the quick tests pass. I didn't run the agent for real, so you'll first see the new behaviour at its next weekly run after this lands.
