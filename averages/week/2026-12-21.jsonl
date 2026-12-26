@@ -3,19 +3,19 @@
 {"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 64854.0, "n": 26}
 {"of": "agent", "name": "minutes", "agent": "measure", "sum": 2.4501, "n": 9}
 {"of": "agent", "name": "minutes", "agent": "gate", "sum": 19.95, "n": 8}
-{"of": "agent", "name": "minutes", "agent": "merge", "sum": 4.35, "n": 29}
-{"of": "request", "name": "minutes", "sum": 252.8667, "n": 25}
-{"of": "request", "name": "waited", "sum": 569.0502, "n": 25}
-{"of": "request", "name": "first", "sum": 2100, "n": 25}
-{"of": "request", "name": "ai", "sum": 22.8201, "n": 25}
-{"of": "request", "name": "programs", "sum": 230.0465, "n": 25}
-{"of": "request", "name": "check", "sum": 79.7066, "n": 25}
+{"of": "agent", "name": "minutes", "agent": "merge", "sum": 4.5, "n": 30}
+{"of": "request", "name": "minutes", "sum": 264.4334, "n": 26}
+{"of": "request", "name": "waited", "sum": 665.0669, "n": 26}
+{"of": "request", "name": "first", "sum": 2200, "n": 26}
+{"of": "request", "name": "ai", "sum": 25.8851, "n": 26}
+{"of": "request", "name": "programs", "sum": 238.5482, "n": 26}
+{"of": "request", "name": "check", "sum": 79.7933, "n": 26}
 {"of": "agent", "name": "minutes", "agent": "fix", "sum": 86.8001, "n": 12}
 {"of": "agent", "name": "cost", "agent": "fix", "sum": 3.9227, "n": 9}
 {"of": "agent", "name": "minutes", "agent": "review", "sum": 57.4164, "n": 32}
 {"of": "agent", "name": "minutes", "agent": "build", "sum": 211.4832, "n": 27}
 {"of": "agent", "name": "cost", "agent": "build", "sum": 7.4461, "n": 27}
-{"of": "request", "name": "cost", "sum": 6.7672, "n": 24}
+{"of": "request", "name": "cost", "sum": 7.6005, "n": 25}
 {"of": "agent", "name": "minutes", "agent": "docs", "sum": 9.0667, "n": 1}
 {"of": "agent", "name": "cost", "agent": "docs", "sum": 0.5814, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "security", "sum": 10.5167, "n": 1}
