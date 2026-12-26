@@ -1,4 +1,5 @@
 """The longer ways along the whole path, and what can go wrong on them. Run: python3 -m unittest discover tests/slow"""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -485,6 +486,19 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         self.assertEqual(log.read_text().count("reloaded"), 1)
         self.assertEqual(((own / "file").read_text(), sorted(p.name for p in own.iterdir())), ("mine", ["file", "folder"]))
         self.assertFalse(state.exists())
+
+    def test_the_lock_cannot_be_bypassed_with_the_variable_of_a_reload(self):
+        local = self.project / ".factory/local"
+        local.mkdir(exist_ok=True)
+        with open(local / "loop.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            for value in ("1", "0", "99", "-1", "9" * 30, "x"):
+                with open(self.at / "output", "w") as output:  # what the second one would lock instead
+                    done = subprocess.run([str(self.project / ".factory/factory")], cwd=self.project, env={**self.env, "FACTORY_LOCK": value}, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, timeout=30)
+                said = (self.at / "output").read_text()
+                self.assertEqual(done.returncode, 1, said)
+                self.assertIn("already running", said)
+                self.assertFalse((local / "loop.json").exists())
 
     def test_the_records_stay_small(self):
         """A month in full, then an average for each day, then for each week. What the last release measured is kept."""
