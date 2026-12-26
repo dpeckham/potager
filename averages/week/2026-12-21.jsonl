@@ -2,7 +2,7 @@
 {"of": "number", "name": "tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 1406.0, "n": 16}
 {"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 91913.0, "n": 36}
 {"of": "agent", "name": "minutes", "agent": "measure", "sum": 3.9835, "n": 13}
-{"of": "agent", "name": "minutes", "agent": "gate", "sum": 19.95, "n": 8}
+{"of": "agent", "name": "minutes", "agent": "gate", "sum": 20.15, "n": 9}
 {"of": "agent", "name": "minutes", "agent": "merge", "sum": 5.4167, "n": 36}
 {"of": "request", "name": "minutes", "sum": 273.1501, "n": 31}
 {"of": "request", "name": "waited", "sum": 677.4169, "n": 31}
