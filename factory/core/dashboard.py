@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import time
+import urllib.parse
 import webbrowser
 
 from . import flow, loop, phases, records, trials
@@ -271,7 +272,7 @@ def serve(*args):
             if self.headers.get("X-Factory") != "run":
                 return self.send_error(403)
             parts = self.path.strip("/").split("/")
-            code, why = run_now(parts[2]) if len(parts) == 3 and parts[:2] == ["api", "run"] else (404, "nothing is there")
+            code, why = run_now(urllib.parse.unquote(parts[2])) if len(parts) == 3 and parts[:2] == ["api", "run"] else (404, "nothing is there")
             if code != 202:
                 return self.send_error(code, why)
             self.send_response(code)
