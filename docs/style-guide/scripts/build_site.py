@@ -75,7 +75,8 @@ def markdown(source):
                     items.append(line[2:])
                 else:
                     items[-1] += " " + line.strip()
-            out.append("<ul>" + "".join(f"<li>{inline(re.sub(r'^\\[ \\] ', '☐ ', i))}</li>" for i in items) + "</ul>")
+            boxed = [re.sub(r"^\[ \] ", "☐ ", i) for i in items]
+            out.append("<ul>" + "".join(f"<li>{inline(i)}</li>" for i in boxed) + "</ul>")
         else:
             out.append(f"<p>{inline(' '.join(lines))}</p>")
     return "\n".join(out)
