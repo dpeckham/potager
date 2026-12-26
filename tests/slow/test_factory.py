@@ -458,9 +458,10 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
                 time.sleep(0.1)
             self.fail(f"never said {text!r}:\n{log.read_text()}")
 
-        def change(old, new, say):
+        def change(old, new, say, *more):
             path = other / ".factory/core/loop.py"
-            path.write_text(path.read_text().replace(old, new))
+            for a, b in ((old, new), *more):
+                path.write_text(path.read_text().replace(a, b))
             self.sh("git", "commit", "-qam", "change", cwd=other)
             self.sh("git", "pull", "-q", "--rebase", cwd=other)
             self.sh("git", "push", "-q", "origin", "main", cwd=other)
@@ -479,9 +480,17 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
             self.assertIn("already running", self.run_(code=1))
             change("import uuid\n", "import uuid\nimport no_such_module\n", "the new one doesn't start")
             self.assertIsNone(loop.poll())
+            # One from before the lock was handed on, as going back can bring: it locks for itself, and can still be stopped.
+            change("import no_such_module\n", "", "Older.", ('"FACTORY_LOCK"', '"UNKNOWN"'), ("Changed.", "Older."),
+                   ("signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a reload", "pass  # a reload"))
+            self.assertIsNone(loop.poll())
+            self.assertIn("already running", self.run_(code=1))
         finally:
             loop.terminate()
-            loop.wait()
+            try:
+                loop.wait(30)
+            finally:
+                loop.kill()
         self.assertEqual(log.read_text().count("reloaded"), 1)
         self.assertEqual(((own / "file").read_text(), sorted(p.name for p in own.iterdir())), ("mine", ["file", "folder"]))
         self.assertFalse(state.exists())
