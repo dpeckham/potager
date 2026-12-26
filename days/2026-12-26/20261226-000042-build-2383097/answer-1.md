@@ -1,0 +1,1 @@
+**Run now** should now work for agents with accented names, such as résumé, instead of being rejected as not found. Other names with spaces or special characters that the button encodes are handled the same way. The dashboard looks the same, so there is no picture.
