@@ -1,0 +1,11 @@
+The change does what was asked, with one real gap: when two `tests` agents run on different machine types, only one of them now tests each commit.
+
+**What I checked**
+- **Reviewer's repair (`6ab3d5e`):** it's fine. The dashboard now says `full_check` hasn't passed even when there is nothing new since the last release.
+- **Tests:** the fast set ran 12 tests in under 5 seconds. The whole suite ran 96 tests in about 4 minutes, with 5 skipped and none failing. Comparing test names before and after the split, none were lost.
+- **Release gate:** `factory release` runs `full_check` on the exact commit it would release, if that hasn't passed yet, and stops before tagging if it fails.
+
+**The gap**
+I reproduced it in a scratch project with `tests-intel` and `tests-arm`. After `tests-intel` passed, `tests-arm` reported "nothing new since the long tests last ran" and never ran them. The factory's settings describe exactly this setup. The default setup has a single `tests` agent and isn't affected.
+
+{"problems": [{"title": "A second tests agent on another kind of machine never runs the long tests", "what": "factory/factory.toml documents `folder = \"tests\"` so a project can have `tests-intel` and `tests-arm` agents, each limited to its own kind of machine with `on`. The new factory/agents/tests/before exits with nothing to do when `records.passed(head, command)` is true, and that record (factory/core/records.py, passed/note_pass) matches only on commit and command, not on the agent or kind of machine. So once one of them passes on a commit, the other skips it, and breakage that only shows on its platform is no longer found. Before this change each agent ran on whatever was new to it. `factory release` also accepts that single pass, even if the other platform's agent had failed on the same commit. To see it: set full_check = \"true\", add two agents with folder = \"tests\", run `factory run tests-intel` (it passes), then `factory run tests-arm`: it says \"nothing new since the long tests last ran\" and exits 10. I reproduced this with the test harness in tests/.", "serious": false, "take_out": false}]}
