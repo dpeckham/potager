@@ -92,7 +92,9 @@ did, or the factory is changing itself.
 2. **Gates.** Every gate has to say yes to exactly this version. At first there is one, which runs the project's fast check. How much that checks is up to
    the project: "does it compile" is a gate, and so is an hour of tests on two kinds of machine. A script also looks for secrets, and for changes to the
    product that change the factory too.
-3. **Fix.** A no goes to an agent, not to a person. After two repairs that weren't enough, it asks a person.
+3. **Fix.** A no goes to an agent, not to a person. After two repairs that weren't enough, it asks a person. An agent writes
+   down what there is to decide, with at most three options for each, their pros and cons, and the one it recommends first.
+   The person can answer `1A, 2B`, and can also accept what a reviewer found. A check that fails can't be accepted.
 4. **Merge.** If `main` moved on meanwhile, git puts the two together first and the gates look again. So what was checked is what lands.
 5. **Review,** once it is in `main`. An agent reads it, preferably with another model than the one that built it.
 

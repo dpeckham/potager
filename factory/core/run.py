@@ -16,8 +16,8 @@ import subprocess
 import sys
 import time
 
-from . import flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, out, refresh, settings, sha, tell
+from . import asking, flow, phases, records, trials
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -25,8 +25,16 @@ class Refused(Exception):
     """A script looked at a pull request, and it isn't good enough. The message says why."""
 
 
-def shared(name):
-    return (HERE / "agents/_shared" / f"{name}.md").read_text().strip()
+class Asks(Stuck):
+    """Only a person can say how it goes on. `decisions` are what they choose between, and `details` what it is based on."""
+
+    def __init__(self, why, details, decisions):
+        super().__init__(f"{why}\n\n{details}")
+        self.why, self.details, self.decisions = why, details, decisions
+
+
+def shared(*names):
+    return "\n".join((HERE / "agents/_shared" / f"{name}.md").read_text().strip() for name in names)
 
 
 class Run(Work):
@@ -51,7 +59,7 @@ class Run(Work):
         prompt = next((p for p in (HERE / "trials" / (trial or "-") / "prompt.md", folder(name) / "prompt.md") if p.is_file()), None)
         text = prompt.read_text().strip() if prompt else ""
         rules = dumps(settings().get("deny", []))
-        return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent") + rules).encode()).hexdigest()[:10]
+        return setup, text, hashlib.sha256((dumps(setup) + text + shared("every-agent", "needs-human") + rules).encode()).hexdigest()[:10]
 
     def script(self, name, *args):
         """One of the agent's own scripts. It is the project's, not something an agent just wrote, so it can use the factory's login.
@@ -200,7 +208,7 @@ class Run(Work):
         self.claim(f"trial-{self.trial}-{self.again['number']}")
         self.say(f"#{self.item.number}: {self.item.title}")
         self.checkout(self.again["start"], alone=True)
-        if not self.make(self.again["asked_text"], shared("every-agent")):
+        if not self.make(self.again["asked_text"], shared("every-agent", "needs-human")):
             raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
         self.done("compared")
 
@@ -213,7 +221,7 @@ class Run(Work):
         self.about(item)
         asked = self.conversation(item)
         self.checkout(BASE)
-        if not self.make(asked, shared("every-agent")):
+        if not self.make(asked, shared("every-agent", "needs-human")):
             raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
         self.open(item.title, f"{hidden(self.answer)}\n\nCloses #{item.number}.")
 
@@ -233,10 +241,10 @@ class Run(Work):
                 self.record.update(looked=self.start, tool="", model="")
                 return self.done("passed")
             asked += f"\n\n{wrong}"
-        if not self.make(asked, shared("scheduled-agents") + "\n" + shared("every-agent")):
+        if not self.make(asked, shared("scheduled-agents", "every-agent", "needs-human")):
             return self.done("nothing")
         line = re.sub(r"[*#`]", "", self.answer.splitlines()[0]).strip().rstrip(".") if self.answer else "work"
-        self.open(f"{self.name}: {line}", hidden(self.answer))
+        self.open(f"{self.name}: {line}", asking.split(self.answer)[0])  # what it asks a person goes into an issue
 
     def open(self, title, text):
         """The work takes the place of the claim on its branch, and a pull request is opened from there."""
@@ -305,10 +313,10 @@ class Run(Work):
         wrong = re.sub(r"</?details>|<summary>.*?</summary>|<!--.*?-->", "", wrong, flags=re.S).strip()
         tries = self.setup.get("tries", 2)
         if not spoke and pull.count(flow.FIXED) >= tries:
-            raise Stuck(f"It was repaired {tries} times, and still isn't right.\n\n{wrong}")
+            raise Asks(f"It was repaired {tries} times, and still isn't right.", wrong, self.decisions(self.setup, wrong, pull.sha))
         if pull.elsewhere:
             raise Stuck(f"It comes from another repository, where the factory can't change it.\n\n{wrong}")
-        asked, rules = self.whole_story(), shared("every-agent")
+        asked, rules = self.whole_story(), shared("every-agent", "needs-human")
         if spoke:
             beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
             wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + "\n".join(beside) if beside else "")) if w)
@@ -317,15 +325,41 @@ class Run(Work):
         self.record["start"] = self.start
         self.agent(self.setup, f"{self.prompt}\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
         if self.unchanged(self.start):
-            if not (spoke and not bad and re.match(r"\W*go on\b", self.answer, re.I)):
+            if not (spoke and all(self.judged(name) for name in bad) and re.match(r"\W*go on\b", self.answer, re.I)):
                 raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
-            self.reply("Then it goes on as it is.", spoke)
-            return self.done("nothing")
+            if not bad:
+                self.reply("Then it goes on as it is.", spoke)
+                return self.done("nothing")
+            # A reviewer looks once at each version. With a new one it looks again, and now it reads what the person accepted.
+            self.git("commit", "-q", "--allow-empty", "-m", "Keep it as it is, as a person decided")
         self.finish(asked, rules)
         commit = self.deliver(pull.branch, pull.sha)
         self.vouch(commit)
         self.reply(f"{hidden(self.answer)}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
         self.done("fixed")
+
+    @staticmethod
+    def judged(name):
+        """Did an agent say no, and not a script? A person can accept what an agent found. A check that fails still fails."""
+        return bool(agents().get(name.removesuffix(flow.FIRST), {}).get("tool"))
+
+    def decisions(self, setup, wrong, commit=None):
+        """What a person could choose, now that repairing it didn't help. Without an answer that can be used there is nothing, and they get what was found as it is."""
+        answer = self.answer
+        try:
+            if commit:
+                self.checkout(commit)
+            self.agent(setup, f"The factory couldn't get this right by itself, so a person has to decide how it goes on. Change nothing: look at what is wrong, and write "
+                              f"what they have to decide.\n\n{shared('needs-human')}\n\n---\n\nWhat is wrong:\n\n{wrong}\n\n---\n\nWhat was asked for:\n\n{self.whole_story()}\n")
+            found = asking.split(self.answer)[1]
+            if not found:
+                self.say("the agent gave no decisions that a script can read, so the person gets what was found as it is")
+            return found
+        except Stuck as stuck:
+            self.say(f"no decisions could be written, so the person gets what was found as it is: {hidden(str(stuck))}")
+            return []
+        finally:
+            self.answer = answer
 
     def reply(self, text, spoke):
         flow.comment("pr", self.pull.number, text)
@@ -432,10 +466,12 @@ class Run(Work):
     def file(self, problem, depth, story):
         """Makes an issue of a problem. It has to stand by itself, because whoever builds it has seen none of this."""
         pull, asks = self.pull, depth > 2  # a repair of a repair that is wrong again: more of the same won't help
-        text = (f"{hidden(problem['what'])}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
-                f"That was for #{story.number}, {hidden(story.title)}:\n\n{quoted(hidden(plain(story.body)))}\n\n<!-- factory: found {depth} -->")
+        what = hidden(problem["what"])
         if asks:
-            text += "\n\nThis is the third time in a row that a repair needed a repair, so the factory stops here. Answer in a comment, and it goes on."
+            why = "This is the third time in a row that a repair needed a repair, so the factory stops here."
+            what = asking.page(why, self.decisions(self.setup, f"{problem['title']}\n\n{problem['what']}")) + f"\n\n### What the review found\n\n{what}"
+        text = (f"{what}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
+                f"That was for #{story.number}, {hidden(story.title)}:\n\n{quoted(hidden(plain(story.body)))}\n\n<!-- factory: found {depth} -->")
         url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([flow.URGENT] if problem.get("serious") else [])))
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
@@ -503,7 +539,7 @@ class Run(Work):
         for key in ("tokens_in", "tokens_cached", "tokens_out", "cost_usd"):
             if any(key in t for t in self.turns):
                 self.record[key] = round(sum(t.get(key, 0) for t in self.turns), 4)
-        self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, checks=self.checks, said=(why or self.answer)[:4000],
+        self.record.update(outcome=outcome, seconds=round(time.time() - self.started), turns=self.turns, checks=self.checks, said=asking.told(*asking.split(why or self.answer))[:4000],
                            landed=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
         self.record["phases"] = phases.of_run(self.record["seconds"], self.turns, self.checks, self.landing)
         if outcome == "landed":
@@ -513,11 +549,12 @@ class Run(Work):
         if outcome != "done" or self.answer:
             records.add({"runs": [self.record]}, {f"{self.record['folder']}/{name}": text for name, text in self.texts.items()})
         self.say(f"{outcome}. {summary(self.record)}")
-        need = re.search(r"^\W*Needs a person:[\s*_]*(.+)", self.answer, re.M | re.S)  # not \W after the colon: it would eat the dashes a key starts with
-        if need and not self.item:
-            text = hidden(need[1].strip())
-            url = flow.ask(f"{self.name} asks: {text.splitlines()[0][:120]}", f"{text}\n\nAnswer in a comment, and the factory goes on.")
-            tell(f"*The {self.name} agent needs you:* {text}\n{url}")
+        said, found = asking.split(self.answer)
+        need = re.search(r"^\W*Needs a person:[\s*_]*(.+)", said, re.M | re.S)  # not \W after the colon: it would eat the dashes a key starts with
+        if (need or found) and not self.item:
+            text = need[1].strip() if need else ""
+            url = flow.ask(f"{self.name} asks: {(text or found[0]['name']).splitlines()[0][:120]}", asking.page(text, found))
+            tell(f"*The {self.name} agent needs you:* {asking.told(text, found)}\n{url}")
 
     def tell_issue(self, text, number, pictures=()):
         text = f"{text.strip()}\n\n{self.small_print()}"
@@ -528,18 +565,23 @@ class Run(Work):
                 text = text.replace("\n\n<sub>", f"\n\n(It made pictures, but GitHub didn't take them from this app. They are on {MACHINE}, in `{self.dir}`.)\n\n<sub>", 1)
             flow.comment("issue", number, text)
 
-    def stuck(self, why):
+    def stuck(self, stuck):
         """Says so where it is seen: to the person who asked, or for what is nobody's fault, only in the result."""
-        kind, why = self.setup["when"], hidden(why)  # before it is cut short, or has more after it
+        kind, details = self.setup["when"], ""
+        if isinstance(stuck, Asks):
+            why, details, found = hidden(stuck.why), hidden(stuck.details), stuck.decisions
+        else:
+            why, found = asking.split(str(stuck))
+        short = asking.told(why, found) if found or not details else f"{why}\n\n{details}"
         if not self.again and self.item and kind == "issue":
-            self.tell_issue(f"**This didn't land.**\n\n{why}", self.item.number)
-            tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {why[:1500]}\n{self.item.url}")
+            self.tell_issue(asking.page(f"**This didn't land.**\n\n{why}", found), self.item.number)
+            tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {short[:1500]}\n{self.item.url}")
         elif self.pull and kind == "failed":
-            flow.comment("pr", self.pull.number, f"**This is waiting for you.**\n\n{why}\n\nAnswer in a comment, and the factory goes on.\n\n{self.small_print()}\n\n{flow.WAITING}")
-            tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {why[:1500]}\n{self.pull.url}")
+            flow.comment("pr", self.pull.number, f"{asking.page(why, found, details)}\n\n{self.small_print()}\n\n{flow.WAITING}")
+            tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {short[:1500]}\n{self.pull.url}")
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"
-            flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", why)
+            flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", short)
 
     def pictures(self):
         """The ones the agent made of its work. It keeps them out of the commits."""
@@ -560,7 +602,7 @@ class Run(Work):
             if not self.item and self.number:  # it didn't get as far as knowing what this is about
                 return 1
             self.done("stuck", str(stuck))
-            self.stuck(str(stuck))
+            self.stuck(stuck)
             return 1
         finally:
             self.close()
@@ -581,14 +623,7 @@ def sent_back(name, commit):
 
 def last_json(text):
     """The last JSON object in an answer."""
-    reader, found, at = json.JSONDecoder(), None, text.find("{")
-    while at >= 0:
-        try:
-            value, end = reader.raw_decode(text, at)
-            found, at = value, text.find("{", end)
-        except ValueError:
-            at = text.find("{", at + 1)
-    return found
+    return next((value for value, _, _ in reversed([*objects(text)])), None)
 
 
 def summary(record):

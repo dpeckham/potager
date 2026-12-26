@@ -16,6 +16,7 @@ import json
 import re
 import time
 
+from . import asking
 from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, gh, hidden, last, machine, mirror, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
@@ -306,7 +307,7 @@ def names(results):
 def question(text):
     """The first thing the factory said, without the small print."""
     plain = [line.strip("*# ") for line in re.sub(r"<!--.*?-->|<details>.*?</details>", "", text, flags=re.S).splitlines()]
-    return next((line for line in plain if line and line != "This is waiting for you."), "")[:300]
+    return next((line for line in plain if line and not asking.HEADING.fullmatch(line)), "")[:300]
 
 
 def jobs(state, am):

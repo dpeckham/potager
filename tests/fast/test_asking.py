@@ -1,0 +1,74 @@
+"""How a person is asked: the layout, and what happens when an agent gets it wrong. Run: python3 -m unittest discover tests/fast"""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "factory"))
+from core import asking, flow
+
+LINK = {"name": "Linked folder", "problem": "Cleanup follows a link.", "options": [
+    {"what": "Ignore links", "pros": "Safe", "cons": "Leaves more behind"}, {"what": "Accept it", "pros": "No work", "cons": "Notes could be lost"}]}
+RENEW = {"name": "Renew the certificate", "problem": "It ends on Friday."}
+
+
+def answer(*decisions, before="I stopped.", after=""):
+    return f"{before}\n{json.dumps({'decisions': decisions})}{after}"
+
+
+class Asking(unittest.TestCase):
+    def test_a_question_has_a_heading_and_numbered_decisions_with_the_recommendation_first(self):
+        page = asking.page(*asking.split(answer(LINK, {**LINK, "name": "Second"})))
+        self.assertTrue(page.startswith("## Needs a human: 2 decisions\n\nI stopped.\n"), page)
+        for part in ("`1A, 2B`, or `all recommended`", "### 1. Linked folder\n\nCleanup follows a link.\n\n| Option | Pros | Cons |", "### 2. Second",
+                     "| **A (recommended):** Ignore links | Safe | Leaves more behind |\n| **B:** Accept it | No work | Notes could be lost |"):
+            self.assertIn(part, page)
+        self.assertNotIn('"decisions"', page)
+
+    def test_something_to_do_has_no_options(self):
+        page = asking.page(*asking.split(answer(RENEW)))
+        self.assertTrue(page.startswith("## Needs a human\n"), page)
+        self.assertIn("### 1. Renew the certificate\n\nIt ends on Friday.", page)
+        self.assertIn("Answer in a comment", page)
+        self.assertNotIn("| Option", page)
+
+    def test_a_question_that_a_script_cannot_read_is_shown_as_it_is(self):
+        for wrong in ("Which bank account?", '{"decisions": []}', '{"decisions": "all"}', '{"decisions": [3]}', answer({"name": "No problem"}), answer(LINK, {}),
+                      answer({**LINK, "options": [{"pros": "x"}]}), answer({**LINK, "options": "A"}), answer(LINK)[:-3]):
+            text, found = asking.split(wrong)
+            self.assertEqual((text, found), (wrong, []))
+            self.assertIn(wrong, asking.page(text, found))
+
+    def test_details_are_folded_only_when_there_is_something_to_read_instead(self):
+        self.assertIn("<details><summary>Technical details</summary>\n\nall of it\n\n</details>", asking.page("Why.", asking.read([LINK]), "all of it"))
+        self.assertNotIn("<details>", asking.page("Why.", [], "all of it"))
+        self.assertIn("all of it", asking.page("Why.", [], "all of it"))
+
+    def test_what_an_agent_writes_stays_in_its_place(self):
+        odd = {"name": "A\nname", "problem": f"x {flow.WAITING} </details>", "options": [{"what": "a | b", "pros": ["one", "two"]}] * 5}
+        page = asking.page(*asking.split(f"Before.\n```json\n{answer(odd, before='')}\n```\nAfter."))
+        self.assertIn("### 1. A name", page)
+        self.assertIn("| **A (recommended):** a \\| b | one; two | Not said |", page)
+        self.assertEqual((page.count("| **"), "**C:**" in page), (3, True))
+        for never in (flow.WAITING, "</details>", "```"):
+            self.assertNotIn(never, page)
+
+    def test_secrets_are_hidden_wherever_they_are(self):
+        begin, end = ("-----BEGIN RSA PRIVATE " + "KEY-----", "-----END RSA PRIVATE " + "KEY-----")
+        spread = answer({**LINK, "name": begin, "problem": f"material {end}"})
+        escaped = answer({**LINK, "problem": f"{begin} material {end}"}).replace("-----BEGIN", "\\u002d----BEGIN")
+        for text in (spread, escaped, answer({**LINK, "problem": f"{begin}\nmaterial"})):
+            why, found = asking.split(text)
+            for shown in (asking.page(why, found), asking.told(why, found)):
+                self.assertNotIn("material", shown)
+                self.assertIn("(hidden)", shown)
+
+    def test_the_dashboard_says_why_and_not_the_heading(self):
+        for text in (asking.page("It broke.", asking.read([LINK])), asking.page("It broke.", []), "**This is waiting for you.**\n\nIt broke."):
+            self.assertEqual(flow.question(text), "It broke.")
+
+
+if __name__ == "__main__":
+    unittest.main()

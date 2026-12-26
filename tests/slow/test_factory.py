@@ -32,6 +32,7 @@ class Path_(Case):
     def test_a_question_reaches_the_person(self):
         self.agent('say "Which bank account?"')
         self.build(code=1)
+        self.assertIn("## Needs a human", self.said())
         self.assertIn("Which bank account?", self.said())
 
     def test_uncommitted_work_is_not_lost(self):
@@ -377,6 +378,18 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
         self.agent("say $'Looked around.\\nNeeds a person: renew the certificate'")
         self.run_("run", "security")
         self.assertIn("renew the certificate", self.github()["issue"]["8"]["body"])
+
+    def test_what_an_agent_asks_a_person_is_laid_out_and_stays_out_of_its_pull_request(self):
+        self.agent("""echo two >> app; keep two; say 'Added two.
+Needs a person: the certificate ends on Friday.
+{"decisions": [{"name": "Old certificate", "problem": "It ends on Friday.", "options": [{"what": "Renew it", "pros": "Nothing changes", "cons": "Costs money"}]}]}'""")
+        self.run_("run", "security")
+        data = self.github()
+        (issue,), (pull,) = [i for n, i in data["issue"].items() if n != "7"], data["pr"].values()
+        for part in ("## Needs a human: 1 decision", "the certificate ends on Friday.", "### 1. Old certificate", "**A (recommended):** Renew it"):
+            self.assertIn(part, issue["body"])
+        self.assertIn("Added two.", pull["body"])
+        self.assertNotIn("decisions", pull["body"])
 
     def test_a_private_key_in_a_request_for_a_person_is_hidden(self):
         config = self.project / ".factory/factory.toml"
