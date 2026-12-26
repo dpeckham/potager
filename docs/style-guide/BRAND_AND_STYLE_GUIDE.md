@@ -177,8 +177,8 @@ No `P0` was found: all text meets 4.5:1 in both themes and no state is shown by 
 
 ## Platform Style Guide Alignment & Critical Divergence Review
 
-The dashboard is one web page, and the rest is a terminal program for Mac, Linux and Windows. No native app is built, so the platform guides apply as they
-would to a web page and a command line tool.
+The dashboard is one web page, and the rest is a terminal program for Mac and Linux; Windows isn't supported yet.
+No native app is built, so the platform guides apply as they would to a web page and a command line tool.
 
 | Habit | Apple HIG (macOS, iOS) | Fluent (Windows) | Material 3 (Android) | Justified? |
 |---|---|---|---|---|
