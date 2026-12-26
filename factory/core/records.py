@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from . import phases
-from .basics import BASE, HERE, MACHINE, Stuck, agents, dumps, hidden, last, lock, machine, mirror, sha
+from .basics import BASE, HERE, MACHINE, Stuck, agents, dumps, folder as agent_folder, hidden, last, lock, machine, mirror, sha
 
 BRANCH, REF = "factory-records", "refs/remotes/origin/factory-records"
 ABOUT = "# What the factory did\n\n" + "\n".join(line.strip() for line in __doc__.strip().splitlines()[2:]) + "\n\n`factory dashboard` draws it.\n"
@@ -176,7 +176,7 @@ def kept(parent, gone, rows):
 
 def testers():
     """The agents that run all the tests. Without any, [""]: then only a release runs them."""
-    return [name for name, setup in agents().items() if setup.get("folder", name) == "tests"] or [""]
+    return [name for name in agents() if agent_folder(name).name == "tests"] or [""]
 
 
 def passed(commit, command, name):

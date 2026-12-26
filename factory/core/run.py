@@ -17,7 +17,7 @@ import sys
 import time
 
 from . import flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, hidden, last, mirror, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -27,11 +27,6 @@ class Refused(Exception):
 
 def shared(name):
     return (HERE / "agents/_shared" / f"{name}.md").read_text().strip()
-
-
-def folder(name):
-    """Where an agent's prompt and scripts are. Two agents can share one, such as the same job on two kinds of machine."""
-    return HERE / "agents" / agents()[name].get("folder", name)
 
 
 class Run(Work):
