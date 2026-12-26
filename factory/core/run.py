@@ -249,7 +249,7 @@ class Run(Work):
             self.tell_issue(f"{hidden(self.answer)}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number, self.pictures())
         self.record["pull"] = flow.propose(branch, title, f"{text}\n\n{self.small_print()}")
         self.claimed = None
-        self.record["factory"] = self.changed_factory
+        self.record["changed_factory"] = self.changed_factory
         self.done("proposed")
 
     def vouch(self, commit):
