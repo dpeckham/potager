@@ -1,0 +1,3 @@
+The factory now listens only to you (the repository owner) and its own GitHub apps. Issues, pull requests, comments and reviews from anyone else are ignored: they start nothing, never reach an agent, and don't show on the dashboard, even if someone pastes in the factory's hidden marker.
+
+"Only the owner" also shuts out collaborators, and in a repository owned by an organization no person's requests would be heard at all, so say if you install it anywhere like that. A pull request that you open yourself from a fork is still handled.

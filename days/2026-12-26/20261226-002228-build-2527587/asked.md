@@ -1,0 +1,22 @@
+# Only act on issues, pull requests, and comments from the repo owner and the factory's own apps (#41)
+
+We want to make this repository public soon, without letting strangers trigger the factory, inject instructions into agents, or get pull requests checked and merged.
+
+## What it should do
+
+Keep it simple: only trust the repository owner (`OWNER`) and the factory's own GitHub Apps (builder and approver).
+
+- **Issues:** Ignore issues not authored by the repository owner or the factory's own GitHub Apps.
+- **Pull requests:** Ignore pull requests not authored by the repository owner or the factory's own GitHub Apps (including pull requests from forks), so gates, fixes, merges, and reviews leave them alone.
+- **Comments and reviews:** Ignore comments and reviews (including inline PR review comments) from anyone other than the repository owner or the factory's own GitHub Apps. This applies both when deciding whether a person spoke (triggering a build or fix) and when building the conversation text passed to agents, so a stranger commenting on an owner's issue or PR cannot wake up an agent or inject prompt instructions.
+- **Verify the factory's own bots by identity, not just the HTML marker:** The factory's own apps open issues, PRs, and comments as bots (`authorAssociation == "NONE"`). On a public repo, an outsider could paste `` into an issue or comment, so the factory should recognize its own work using its actual GitHub App bot identities rather than trusting the comment marker alone.
+- Update `DESIGN.md` where public repositories are currently noted as out of scope.
+
+## What was turned down
+
+- **Label-based triage for outside issues/PRs:** Not wanted until there is a flood of outside work that makes triage useful.
+- **Separate username allowlist config:** Unnecessary for now since `OWNER` covers a personal repository with no extra configuration.
+
+## dpeckham said
+
+Ready to build — please pick this up.
