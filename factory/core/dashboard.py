@@ -64,7 +64,7 @@ def gather():
         graphs[("number", new["machine"], "", new["name"])].update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
-    untested = head[:9] if full and not records.passed(head, full) else ""
+    untested = head[:9] if full and records.untested(head, full) else ""
     return {"project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],

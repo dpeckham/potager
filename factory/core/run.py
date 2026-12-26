@@ -230,7 +230,7 @@ class Run(Work):
         if self.folder.name == "tests" and command:  # no agent is paid to watch tests pass
             wrong = self.full_check()
             if not wrong:
-                records.note_pass(self.start, command)
+                records.note_pass(self.start, command, self.name)
                 self.record.update(looked=self.start, tool="", model="")
                 return self.done("passed")
             asked += f"\n\n{wrong}"

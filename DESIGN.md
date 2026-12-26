@@ -153,7 +153,7 @@ a short prompt that says what to care about. It works on `main`, and its repairs
 is nothing new to look at.
 
 Long tests need no judgement while they pass. The factory runs `full_check` itself and notes the commit it passed on, and the `tests` agent
-is only woken when it fails.
+is only woken when it fails. A pass counts only for the agent that ran it, so one kind of machine never stands in for another.
 
 Adding one is a few lines in `factory.toml` and a folder with its name. Removing it is deleting both.
 
@@ -182,7 +182,8 @@ This is the person's one real decision about what customers get. The dashboard s
 - whether the latest commit has passed `full_check`
 
 It may suggest an answer. It never blocks one. `factory try` runs the product, and `factory release VERSION` releases it. The one thing a release
-has to have is a pass of `full_check`, if there is one: on a commit that hasn't passed yet, it is run first.
+has to have is a pass of `full_check`, if there is one: on a commit that hasn't passed yet, it is run first. With tests agents for several
+kinds of machine, it has to have passed for each.
 
 ## The factory improves itself
 
