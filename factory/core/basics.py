@@ -63,6 +63,11 @@ def agents():
     return settings().get("agents", {})
 
 
+def folder(name):
+    """Where an agent's prompt and scripts are. Two agents can share one, such as the same job on two kinds of machine."""
+    return HERE / "agents" / agents()[name].get("folder", name)
+
+
 def with_setting(text, table, key, value):
     """The text of a TOML file with one setting changed, and everything a person wrote around it kept."""
     lines = text.splitlines()

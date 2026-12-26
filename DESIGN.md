@@ -372,6 +372,9 @@ check = "mise exec -- make test"   # without this, the project's own
   copy that no agent can reach.
 - **On GitHub the factory is itself.** It acts as its own GitHub Apps, `NAME[bot]`, with tokens for one repository that last an hour. It never acts as a person,
   so what people did and what the factory did are never confused. Without an app it stops.
+- **It listens to the repository's owner and its own apps, and to nobody else.** So a repository can be public. Issues, pull requests, comments and reviews
+  by anybody else are as if they weren't there: they start nothing, no agent is told of them, and no pull request of a stranger's is checked, fixed,
+  merged or reviewed. The factory knows its own words by who GitHub says wrote them, never by a mark in the text, which anybody can paste.
 - **One app builds and another approves,** because GitHub lets nobody approve their own work. The builder pushes and opens pull requests. The approver says what
   each gate found, approves and merges. So GitHub itself can refuse whatever hasn't been through the gates, also from the factory.
 - **Prompts start almost empty.** We add a line when we have seen an agent go wrong without it, and try again without it when a better
@@ -416,7 +419,7 @@ Nothing updates by itself.
 
 ## Out of scope
 
-- **Public repositories.** We assume a private one, where anybody who can open an issue may ask for work. Somebody who wants the factory on a public
-  repository has to decide whose requests count.
+- **Work from outside.** Only the owner's requests count, so a repository that an organization owns has nobody who can ask. There is no list of other
+  people to trust, and no label that lets an outsider's issue in. That is worth it when there is enough outside work to sort through.
 - **Sharing numbers between projects.** Each project learns from its own.
 - **How a reply in Slack gets back to the issue.** Each project uses whatever connector suits it.

@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from . import phases
-from .basics import BASE, HERE, MACHINE, Stuck, agents, dumps, hidden, last, lock, machine, mirror, sha
+from .basics import BASE, HERE, MACHINE, Stuck, agents, dumps, folder as agent_folder, hidden, last, lock, machine, mirror, sha
 
 BRANCH, REF = "factory-records", "refs/remotes/origin/factory-records"
 ABOUT = "# What the factory did\n\n" + "\n".join(line.strip() for line in __doc__.strip().splitlines()[2:]) + "\n\n`factory dashboard` draws it.\n"
@@ -183,15 +183,17 @@ def kept(parent, gone, rows):
 
 def testers():
     """The agents that run all the tests. Without any, [""]: then only a release runs them."""
-    return [name for name, setup in agents().items() if setup.get("folder", name) == "tests"] or [""]
+    return [name for name in agents() if agent_folder(name).name == "tests"] or [""]
 
 
 def passed(commit, command, name):
     """Whether all the tests, run with this command, have passed on exactly this commit for this tests agent: run by it, or before a release,
     and either way on a kind of machine that it may run on. A pass of another agent says nothing about this one's machines."""
     on = agents().get(name, {}).get("on")
-    return any(r["commit"] == commit and r["command"] == command and r.get("agent", "") in (name, "") and (not on or on in r.get("is", []))
-               for r in read("passed"))
+    # A record from before passes named their agent says that one of them ran it, not which. So it counts once: for `tests`, or the only one.
+    old = name == "tests" or testers() == [name]
+    return any(r["commit"] == commit and r["command"] == command and (r["agent"] in (name, "") if "agent" in r else old)
+               and (not on or on in r.get("is", [])) for r in read("passed"))
 
 
 def untested(commit, command):

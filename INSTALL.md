@@ -13,6 +13,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - `base` is the branch work lands in. The project's remote `origin` must be on GitHub. In a fork, that is the fork: the factory never
      touches the project it was forked from. GitHub turns issues off in a new fork, and the factory takes its work from them, so have the person turn them on
      under *Settings, General, Features*, or with `gh repo edit OWNER/FORK --enable-issues`.
+   - The factory only listens to the repository's owner and its own apps. Issues, pull requests and comments by anybody else, collaborators too, are left
+     alone. So the repository has to belong to the person who asks for work: in one that an organization owns, nobody can. Tell the person if that is so.
    - `check` is the fast check, which every pull request has to pass: does it build, start and pass the quick tests? Not the whole suite. How much it does is for the
      person to say: only compiling or linting is fine to start with. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.

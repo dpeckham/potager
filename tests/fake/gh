@@ -5,13 +5,14 @@ It keeps the rules that matter here: nobody approves their own pull request, and
 base branch takes only what the approver approved."""
 import fcntl, json, os, subprocess, sys, time
 WHO = {"app-token": "demo-factory", "approver-token": "demo-approver"}
+OWNER = "dana"  # the person whose repository it is, and who opened whatever doesn't say otherwise
 who = WHO.get(os.environ.get("GH_TOKEN"))
 if not who:
     sys.exit("this isn't the factory's app")
 if not os.environ.get("GH_REPO", "").endswith("/remote"):
     sys.exit("which repository?")  # in a fork, the real one can choose the wrong one
 path, args = os.environ["FAKE_GH"], sys.argv[1:]
-remote = os.path.join(os.path.dirname(path), "remote.git")
+remote = os.path.join(os.path.dirname(path), OWNER, "remote.git")
 busy = open(path + ".lock", "w")
 fcntl.flock(busy, fcntl.LOCK_EX)  # the real one does one thing at a time too
 db = json.load(open(path))
@@ -36,7 +37,16 @@ def full(kind, n, i):
         head = i.get("headRefOid") or git("rev-parse", "-q", "--verify", f"refs/heads/{whole['headRefName']}", check=False)
         last = {s["context"]: s for s in db.get("statuses", {}).get(head, [])}
         whole.update(headRefOid=head, statusCheckRollup=[*last.values(), *i.get("checks", [])])
+        whole["reviews"] = [{"authorAssociation": association(r), **r} for r in whole["reviews"]]
+    # As the real one writes them: an app is `app/name` where it opened something, and only `name` where it said something.
+    by = i.get("author", OWNER)
+    whole["author"] = {"login": f"app/{by}", "is_bot": True} if by in WHO.values() else {"login": by, "is_bot": False}
+    whole["comments"] = [{"authorAssociation": association(c), "viewerDidAuthor": c["author"]["login"] == who, **c} for c in whole["comments"]]
     return whole
+
+
+def association(said):
+    return "OWNER" if said["author"]["login"] == OWNER else "NONE"
 
 
 kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
@@ -49,14 +59,16 @@ if kind == "api":
     elif parts[3:4] == ["pulls"]:
         pull = db["pr"][parts[4]]
         if parts[5] == "comments":
-            print(json.dumps(pull.get("beside", [])))
+            print(json.dumps(pull.get("beside", [])[::-1]))  # asked for newest first
         elif parts[5] == "reviews" and "event" in given:
             if pull.get("author") == who:
                 sys.exit("gh: Can not approve your own pull request (HTTP 422)")
             pull.setdefault("reviews", []).append({"commit_id": given["commit_id"], "state": "APPROVED", "body": given["body"], "author": {"login": who}, "submittedAt": stamp()})
             save()
         elif parts[5] == "reviews":
-            print(json.dumps([{"commit_id": "", **r} for r in pull.get("reviews", [])]))
+            logins = {r["author"]["login"] for r in pull.get("reviews", [])}
+            users = {login: {"login": f"{login}[bot]" if login in WHO.values() else login} for login in logins}
+            print(json.dumps([{"commit_id": "", "user": users[r["author"]["login"]], **r} for r in pull.get("reviews", [])]))
         elif parts[5] == "merge":
             now = full("pr", parts[4], pull)
             if now["headRefOid"] != given["sha"]:
@@ -81,7 +93,8 @@ if kind == "label":
     sys.exit()
 if verb == "list":
     state, head = option("--state").upper(), option("--head")
-    print(json.dumps([f for f in (full(kind, n, i) for n, i in db.get(kind, {}).items()) if state in ("ALL", f["state"]) and head in ("", f.get("headRefName"))]))
+    found = [f for f in (full(kind, n, i) for n, i in db.get(kind, {}).items()) if state in ("ALL", f["state"]) and head in ("", f.get("headRefName"))]
+    print(json.dumps([{**f, "comments": f["comments"][:100]} for f in found]))  # a list stops after a page
     sys.exit()
 if verb == "create":
     n = str(1 + max((int(n) for k in ("issue", "pr") for n in db.get(k, {})), default=0))

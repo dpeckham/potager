@@ -3,11 +3,10 @@
 
 It asks once, as an issue, when there is enough to see: after 10 repairs, or 4 weeks after the first. The records are kept in full for a month, so later is too late.
 """
-import json
 import re
 import sys
 from core import dashboard, flow, records
-from core.basics import BASE, NOTHING, gh, mirror, settings, tell
+from core.basics import BASE, NOTHING, mirror, settings, tell
 
 ENOUGH, LATEST = 10, 28 * 86400
 TITLE = "Is it worth letting the reviewer make small repairs itself?"
@@ -21,7 +20,7 @@ tried = seen["kept"] + seen["refused"]
 if not tried or tried < ENOUGH and flow.since(seen["since"]) < LATEST:
     print("not enough to see yet")
     sys.exit(NOTHING)
-if any(i["title"].lower().endswith(TITLE.lower()) for i in json.loads(gh("issue", "list", "--state", "all", "--search", f'in:title "{TITLE}"', "--limit", "50", "--json", "title"))):
+if any(i["title"].lower().endswith(TITLE.lower()) for i in flow.listed("issue", "all", "title,author", "--search", f'in:title "{TITLE}"', "--limit", "1000")):
     print("it was asked already")
     sys.exit(NOTHING)
 rows = "\n".join(f"| {w['way']} | {w['pulls']} | {w['reviewed']} | {w['problems']} | {w['serious']} | {w['undone']} | {w['seconds'] / 60 / max(1, w['pulls']):.0f} min | ${w['cost'] / max(1, w['pulls']):.2f} |" for w in seen["ways"])

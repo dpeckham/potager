@@ -537,9 +537,11 @@ for back in (2, 1):
 (disk.LEDGER).write_text(basics.dumps({"at": real(), "cause": "unclean", "what": "checkouts/1", "agent": "build", "gb": 5}) + "\\n")
 """
         self.python(script)
+        title = "Factory: disk space is lost to jobs that ended without clearing up"
+        self.github(issue={**self.github()["issue"], "3": {"title": title, "author": "mallory"}})  # a stranger's counts for nothing
         self.run_("run", "disk")
         titles = lambda: [i["title"] for i in self.github()["issue"].values()]
-        self.assertEqual(titles()[1:], ["Factory: disk space is lost to jobs that ended without clearing up"])
+        self.assertEqual(titles()[1:], [title, title])
         self.assertIn("| build | 5.00 |", self.github()["issue"]["8"]["body"])
         self.assertEqual(self.left(), [])
         self.assertEqual([d["bloat"]["unclean"] for d in self.records("disk")], [5, 5, 5])

@@ -3,9 +3,9 @@ import re
 import subprocess
 
 from . import dashboard, disk, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, app, as_app, machine, mirror, out, refresh, settings, sha, working
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, app, as_app, folder, machine, mirror, out, refresh, settings, sha, working
 from .loop import Loop
-from .run import Run, folder, summary
+from .run import Run, summary
 from .work import Work
 
 

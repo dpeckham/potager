@@ -30,10 +30,10 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.at = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.at)
-        self.remote, self.project = self.at / "remote.git", self.at / "demo"
+        self.remote, self.project = self.at / "dana/remote.git", self.at / "demo"  # dana's repository
         (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
         self.env = dict(os.environ, FAKE_GH=str(self.at / "gh.json"), PATH=f"{ROOT}/tests/fake:{os.environ['PATH']}", GH_TOKEN="write-token",
-                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at.parent}", PYTHONDONTWRITEBYTECODE="1")
+                        GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at}", PYTHONDONTWRITEBYTECODE="1")
         self.sh("git", "init", "-q", "--bare", "-b", "main", self.remote, cwd=self.at)
         self.sh("git", "clone", "-q", self.remote, self.project, cwd=self.at)
         shutil.copytree(ROOT / "factory", self.project / ".factory")
@@ -66,10 +66,10 @@ class Case(unittest.TestCase):
             path.write_text(json.dumps(new))
         return json.loads(path.read_text())
 
-    def person_says(self, text, number="7", kind="issue"):
+    def person_says(self, text, number="7", kind="issue", who="dana"):
         data = self.github()
         said = data[kind][number].setdefault("comments", [])
-        said.append({"author": {"login": "dana"}, "body": text, "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() // 1000 % 1000000:06d}Z"})
+        said.append({"author": {"login": who}, "body": text, "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() // 1000 % 1000000:06d}Z"})
         self.github(**data)
 
     def agent(self, script, reviewer="""say '{"problems": []}'"""):

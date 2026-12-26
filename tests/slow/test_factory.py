@@ -323,10 +323,10 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
         self.run_("run", "tests")
         self.assertNotIn("sh full", self.run_("release", "1"))
 
-    def two_kinds(self):
+    def two_kinds(self, folder="tests"):
         """A tests agent for each of two kinds of machine, and what says which of them this one is."""
         config = self.project / ".factory/factory.toml"
-        config.write_text(config.read_text() + "".join(f'\n[agents.tests-{k}]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "tests"\non = "{k}"\n'
+        config.write_text(config.read_text() + "".join(f'\n[agents.tests-{k}]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "{folder}"\non = "{k}"\n'
                                                        for k in ("intel", "arm")))
         config.write_text(re.sub(r"^\[agents\.tests\]\n.*?\n\n", "", config.read_text(), flags=re.S | re.M))
         self.full_check()
@@ -334,7 +334,7 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
 
     def test_a_pass_on_one_kind_of_machine_does_not_count_for_another(self):
         self.probe("""echo '{"name":"size","value":1}'""")
-        am = self.two_kinds()
+        am = self.two_kinds("tests/")  # the same folder as "tests"
         self.run_("run", "measure")
         am("intel")
         self.run_("run", "tests-intel")

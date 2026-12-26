@@ -3,10 +3,9 @@
 
 The number should go to zero. So when the same cause leaves something three days in a row, it asks for that to be repaired, once.
 """
-import json
 import sys
 from core import disk, flow, records
-from core.basics import MACHINE, NOTHING, gh
+from core.basics import MACHINE, NOTHING
 
 if disk.LOCAL.is_symlink():  # the ledger is in it, so it is neither read nor cleared
     print(f"{disk.LOCAL} is a link, so nothing in it is cleared or counted. Put the folder itself there to have it done")
@@ -24,7 +23,8 @@ records.add({"disk": [day]})
 disk.forget(len(found))
 
 title = lambda cause: f"Factory: disk space is lost to {disk.CAUSES[cause]}"
-asked = {i["title"]: i for i in json.loads(gh("issue", "list", "--state", "all", "--search", 'in:title "Factory: disk space is lost to"', "--limit", "100", "--json", "title,state,closedAt"))[::-1]}
+found_issues = flow.listed("issue", "all", "title,state,closedAt,author", "--search", 'in:title "Factory: disk space is lost to"', "--limit", "1000")
+asked = {i["title"]: i for i in found_issues[::-1]}
 since = {cause: asked[title(cause)].get("closedAt") or "" for cause in disk.CAUSES if title(cause) in asked}
 days = [*mine, day]
 for cause in disk.keeps_coming(days, since):
