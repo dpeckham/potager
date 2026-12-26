@@ -18,3 +18,5 @@
 {"of": "agent", "name": "minutes", "agent": "measure", "sum": 1.9834, "n": 4}
 {"of": "agent", "name": "minutes", "agent": "fix", "sum": 47.6668, "n": 6}
 {"of": "agent", "name": "cost", "agent": "fix", "sum": 2.2844, "n": 4}
+{"of": "agent", "name": "minutes", "agent": "style", "sum": 2.45, "n": 1}
+{"of": "agent", "name": "cost", "agent": "style", "sum": 0.6075, "n": 1}
