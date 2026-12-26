@@ -8,7 +8,7 @@
 {"of": "request", "name": "ai", "sum": 9.3016, "n": 14}
 {"of": "request", "name": "programs", "sum": 23.7484, "n": 14}
 {"of": "request", "name": "check", "sum": 1.1783, "n": 14}
-{"of": "agent", "name": "minutes", "agent": "review", "sum": 24.4999, "n": 23}
+{"of": "agent", "name": "minutes", "agent": "review", "sum": 24.7499, "n": 24}
 {"of": "agent", "name": "cost", "agent": "review", "sum": 0.6835, "n": 2}
 {"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 1116.0, "n": 17}
 {"of": "number", "name": "fast tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 252.0, "n": 17}
