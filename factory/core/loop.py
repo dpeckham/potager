@@ -29,6 +29,17 @@ STOPS = (signal.SIGTERM, signal.SIGINT)
 STATE, ASKED = LOCAL / "loop.json", LOCAL / "loop" / "asked"
 
 
+def inherited(path):
+    """The descriptor of the lock that a factory which reloads left open for this one, or None.
+
+    Anyone can set the variable, so it counts only when the descriptor really is that file. The lock is still taken on it afterwards."""
+    try:
+        number = int(os.environ.pop(HELD, ""))
+        return number if os.path.samestat(os.fstat(number), path.stat()) else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def scheduled(when):
     """Does an agent with this `when` run by the clock?"""
     return when[-1:] in UNITS and when[:-1].replace(".", "", 1).isdigit()
@@ -219,8 +230,9 @@ class Loop:
         os.execv(sys.executable, [sys.executable, str(HERE / "factory")])
 
     def serve(self):
-        held = os.environ.pop(HELD, "")  # set when this is a reload
-        with open(int(held) if held else LOCAL / "loop.lock", "w") as f:
+        path = LOCAL / "loop.lock"
+        held = inherited(path)  # there is one when this is a reload
+        with open(path if held is None else held, "w") as f:
             os.set_inheritable(f.fileno(), False)
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -229,7 +241,7 @@ class Loop:
             for number in STOPS:
                 signal.signal(number, lambda *_: setattr(self, "stopping", True))
             signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a reload holds them back until here
-            if held:
+            if held is not None:
                 self.started = (live() or {}).get("started", {})
                 print("reloaded; the new factory runs now", flush=True)
             else:
