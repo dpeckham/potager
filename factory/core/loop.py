@@ -213,8 +213,13 @@ class Loop:
         """Replaces this process with one that runs the new code. The number stays, and so does the lock, so no other factory can start in between."""
         self.page.terminate()
         self.page.wait()
-        os.set_inheritable(held.fileno(), True)
-        os.environ[HELD] = str(held.fileno())
+        if HELD in (HERE / "core" / "loop.py").read_text():
+            os.set_inheritable(held.fileno(), True)
+            os.environ[HELD] = str(held.fileno())
+        else:  # an older one, which going back can bring: it takes the lock itself, so this one lets go, and it doesn't know that stopping is held back
+            for number in STOPS:
+                signal.signal(number, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
         sys.stdout.flush()
         os.execv(sys.executable, [sys.executable, str(HERE / "factory")])
 
