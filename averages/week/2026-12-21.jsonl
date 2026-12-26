@@ -1,6 +1,6 @@
-{"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 2021.0, "n": 31}
+{"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 2093.0, "n": 32}
 {"of": "number", "name": "tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 1406.0, "n": 16}
-{"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 75555.0, "n": 30}
+{"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 78276.0, "n": 31}
 {"of": "agent", "name": "minutes", "agent": "measure", "sum": 2.4501, "n": 9}
 {"of": "agent", "name": "minutes", "agent": "gate", "sum": 19.95, "n": 8}
 {"of": "agent", "name": "minutes", "agent": "merge", "sum": 4.5, "n": 30}
@@ -27,6 +27,6 @@
 {"of": "agent", "name": "minutes", "agent": "improver", "sum": 4.8167, "n": 1}
 {"of": "agent", "name": "cost", "agent": "improver", "sum": 0.1711, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "trial", "sum": 6.2667, "n": 1}
-{"of": "number", "name": "fast tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 180.0, "n": 14}
-{"of": "number", "name": "slow tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 1268.0, "n": 14}
-{"of": "number", "name": "fast check", "machine": "factory1", "unit": "s", "better": "lower", "group": "Speed", "sum": 69.1, "n": 14}
+{"of": "number", "name": "fast tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 195.0, "n": 15}
+{"of": "number", "name": "slow tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 1369.0, "n": 15}
+{"of": "number", "name": "fast check", "machine": "factory1", "unit": "s", "better": "lower", "group": "Speed", "sum": 74.2, "n": 15}
