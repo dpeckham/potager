@@ -323,6 +323,47 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
         self.run_("run", "tests")
         self.assertNotIn("sh full", self.run_("release", "1"))
 
+    def two_kinds(self):
+        """A tests agent for each of two kinds of machine, and what says which of them this one is."""
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text() + "".join(f'\n[agents.tests-{k}]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "tests"\non = "{k}"\n'
+                                                       for k in ("intel", "arm")))
+        config.write_text(re.sub(r"^\[agents\.tests\]\n.*?\n\n", "", config.read_text(), flags=re.S | re.M))
+        self.full_check()
+        return lambda kind: (self.project / ".factory/local/machine.toml").write_text(f'name = "{kind}"\nis = ["{kind}"]\n')
+
+    def test_a_pass_on_one_kind_of_machine_does_not_count_for_another(self):
+        self.probe("""echo '{"name":"size","value":1}'""")
+        am = self.two_kinds()
+        self.run_("run", "measure")
+        am("intel")
+        self.run_("run", "tests-intel")
+        self.assertIn("nothing new", self.run_("run", "tests-intel", code=10))
+        self.assertIn("one that is `arm`", self.run_("release"))
+        self.assertIn("nothing was released", self.run_("release", "1", code=1))
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "tag"), "")
+        am("arm")
+        self.run_("run", "tests-arm")
+        self.assertEqual([r["agent"] for r in self.records("passed")], ["tests-intel", "tests-arm"])
+        self.assertIn("released v1", self.run_("release", "1"))
+
+    def test_a_release_runs_the_tests_on_each_kind_of_machine_it_is_asked_on(self):
+        self.probe("""echo '{"name":"size","value":1}'""")
+        am = self.two_kinds()
+        self.run_("run", "measure")
+        am("intel")
+        self.assertIn("one that is `arm`", self.run_("release", "1", code=1))
+        am("arm")
+        self.assertIn("released v1", self.run_("release", "1"))
+
+    def test_a_second_tests_agent_runs_after_the_first_passed(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text() + '\n[agents.tests-other]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "tests"\n')
+        self.full_check()
+        self.run_("run", "tests")
+        self.run_("run", "tests-other")
+        self.assertEqual([r["agent"] for r in self.records("passed")], ["tests", "tests-other"])
+
     def test_an_agent_with_nothing_new_to_look_at_does_not_start(self):
         self.agent('say "All fine"')
         self.run_("run", "security")
