@@ -503,6 +503,20 @@ l.running = {}; l.look(); print(started[0], agent('docs')['next']['state'], loop
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), [
             "409 due False", "404 404", "due True On new issue when something lands", "upcoming 202 queued", "[] queued", "('docs',) running []"])
 
+    def test_an_agent_with_an_open_pull_request_is_not_running(self):
+        script = """
+import sys, types; sys.path.insert(0, '.factory')
+from core import basics, dashboard
+basics.refresh()
+setup = basics.agents()['docs']
+for by, branches in (('', ['factory/docs']), ('other', [])):
+    now = types.SimpleNamespace(claims={'docs': by}, pulls=[types.SimpleNamespace(branch=b) for b in branches])
+    for wanted in (set(), {'docs'}):
+        found = dashboard.schedule('docs', setup, [], {'running': [], 'started': {}}, wanted, now)
+        print(found['next']['state'], found['held'])
+"""
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["due True", "queued True", "running False", "running False"])
+
     def test_the_dashboard_is_a_page_and_an_api(self):
         self.agent("echo two >> app; keep two")
         self.land()

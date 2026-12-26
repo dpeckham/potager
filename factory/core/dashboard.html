@@ -109,7 +109,7 @@ let show="All";try{const kept=sessionStorage.getItem("agents");if(kept in SHOW)s
 const redraw=()=>{const y=scrollY;draw();scrollTo(0,y)};
 const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?`${d}d${h?` ${h}h`:""}`:h?`${h}h${m%60?` ${m%60}m`:""}`:`${m}m`};
 function upNext(a){const n=a.next;
-  if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued","next free slot"];
+  if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];
   if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];
   if(n.state=="upcoming")return["In "+span((new Date(n.at)-new Date(D.at))/1000),when(n.at)];
   return[n.say,""]}
@@ -164,6 +164,6 @@ return[
 document.title=D.project+" factory";
 const draw=()=>document.getElementById("main").replaceChildren(...page());draw();
 // Sooner while something waits to start, so that it is seen to.
-if(location.protocol.startsWith("http")){const at=Date.now(),tick=()=>{const due=Date.now()-at>=(D.agents.some(a=>a.next.state=="queued")?10000:60000);
+if(location.protocol.startsWith("http")){const at=Date.now(),tick=()=>{const due=Date.now()-at>=(D.agents.some(a=>a.next.state=="queued"&&!a.held)?10000:60000);
   if(due&&![...document.querySelectorAll("details")].some(d=>d.open))location.reload();else setTimeout(tick,2000)};tick()}
 </script></body></html>

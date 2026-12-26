@@ -200,8 +200,11 @@ def schedule(name, setup, every, state, wanted, now):
         last = max(last, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started[name][1])))
     found["last"] = last
     if found["scheduled"]:
+        # A pull request it opened keeps its claim, with no machine: it isn't at work, but it can't start again yet.
+        claim = flow.lock((name,))
+        found["held"] = bool(now) and any(p.branch == f"factory/{claim}" for p in now.pulls)
         before, due = loop.due_at(name, when, every, started)
-        if name in (state or {}).get("running", []) or now and flow.lock((name,)) in now.claims:
+        if name in (state or {}).get("running", []) or now and now.claims.get(claim):
             found["next"] = {"state": "running"}
         elif state and name in wanted:
             found["next"] = {"state": "queued"}
