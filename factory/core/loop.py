@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -216,6 +217,11 @@ class Loop:
         tried = out([sys.executable, HERE / "factory", "agents", "--names"], PROJECT, check=False)
         if tried.returncode:
             print(f"the factory changed, but the new one doesn't start, so this one goes on: {last(tried.stderr or tried.stdout, 1500)}", flush=True)
+        # An older loop, as going back can bring, has its queue in a folder that a build may have for itself. It deletes the files
+        # there, and stops at a folder. What it runs is the new code all the same, since each run is a process of its own.
+        elif re.search(r'^STATE, ASKED = .*LOCAL / "asked"', (HERE / "core" / "loop.py").read_text(), re.M):
+            print("the factory changed, but the new loop would delete what is in .factory/local/asked, so this one goes on. "
+                  "Move that folder away before you start the factory again", flush=True)
         else:
             self.reload = True
             print("the factory changed; it reloads when what runs now is finished", flush=True)

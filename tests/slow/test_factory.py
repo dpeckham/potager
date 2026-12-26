@@ -481,8 +481,11 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
             self.assertIn("already running", self.run_(code=1))
             change("import uuid\n", "import uuid\nimport no_such_module\n", "the new one doesn't start")
             self.assertIsNone(loop.poll())
+            # One that has its queue where a build may have a folder would empty that, so it is never started.
+            change("import no_such_module\n", "", "would delete", ('"loop.json", LOCAL / "loop" / "asked"', '"loop.json", LOCAL / "asked"'))
+            self.assertIsNone(loop.poll())
             # One from before the lock was handed on, as going back can bring: it locks for itself, and can still be stopped.
-            change("import no_such_module\n", "", "Older.", ('"FACTORY_LOCK"', '"UNKNOWN"'), ("Changed.", "Older."),
+            change('"loop.json", LOCAL / "asked"', '"loop.json", LOCAL / "loop" / "asked"', "Older.", ('"FACTORY_LOCK"', '"UNKNOWN"'), ("Changed.", "Older."),
                    ("signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a reload", "pass  # a reload"))
             self.assertIsNone(loop.poll())
             self.assertIn("already running", self.run_(code=1))
