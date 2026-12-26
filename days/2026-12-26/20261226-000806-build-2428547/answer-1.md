@@ -1,0 +1,3 @@
+Undoing an update no longer stops the factory. If it goes back to an older version, that version now starts up and keeps running, the dashboard comes back, and you can still stop it as usual.
+
+If the version it goes back to is from before the factory could restart itself, you'll need to restart it by hand to pick up later updates. During that one switch there is also a split second when a second copy started by hand could take over instead, but two would never run at once.
