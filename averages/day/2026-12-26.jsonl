@@ -21,6 +21,6 @@
 {"of": "agent", "name": "minutes", "agent": "style", "sum": 2.45, "n": 1}
 {"of": "agent", "name": "cost", "agent": "style", "sum": 0.6075, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "tests", "sum": 5.4667, "n": 1}
-{"of": "agent", "name": "minutes", "agent": "performance", "sum": 0.5333, "n": 1}
-{"of": "agent", "name": "cost", "agent": "performance", "sum": 0.263, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "performance", "sum": 0.95, "n": 2}
+{"of": "agent", "name": "cost", "agent": "performance", "sum": 0.4837, "n": 2}
 {"of": "agent", "name": "minutes", "agent": "gate", "sum": 0.2, "n": 1}
