@@ -1,0 +1,3 @@
+I committed nothing, because taking those three files out removes the whole fix. The out-of-date style checker would stay as it is, and the request could be marked done without anything changing.
+
+**What I need from you:** rename request #58 to "Factory: The installed style agent is out of date" and run it again. That marks it as a change to the factory, so the same update is allowed through. The update already prepared makes the installed copy match the current version, and the style agent's tests pass.

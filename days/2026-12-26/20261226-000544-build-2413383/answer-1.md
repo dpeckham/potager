@@ -1,0 +1,3 @@
+The weekly style check now runs the current version. When a style guide exists, it compares changed code directly with the guide, instead of first scanning for hand-written colours and fonts. A new guide no longer has to include a separate stylesheet file of colour and font settings.
+
+The schedule and edit restriction are unchanged. The quick tests and style tests pass, but I didn't run a real style check with an AI agent.
