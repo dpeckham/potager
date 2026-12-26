@@ -52,14 +52,17 @@ def association(said):
 kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
 if kind == "api":
     given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-f")
-    parts = next(a for a in args[1:] if a.startswith("repos/") or a == "markdown").split("?")[0].split("/")
+    address, _, query = next(a for a in args[1:] if a.startswith("repos/") or a == "markdown").partition("?")
+    parts, asked = address.split("/"), dict(a.split("=", 1) for a in query.split("&") if a)
     if parts[3:4] == ["statuses"]:
         db.setdefault("statuses", {}).setdefault(parts[4], []).append({"context": given["context"], "state": given["state"].upper(), "startedAt": stamp(), "description": given["description"], "by": who})
         save()
     elif parts[3:4] == ["pulls"]:
         pull = db["pr"][parts[4]]
         if parts[5] == "comments":
-            print(json.dumps(pull.get("beside", [])[::-1]))  # asked for newest first
+            found, size, page = pull.get("beside", []), min(int(asked.get("per_page", 30)), 100), int(asked.get("page", 1))  # kept oldest first
+            found = found[::-1] if asked.get("direction") == "desc" else found
+            print(json.dumps(found[(page - 1) * size:page * size]))
         elif parts[5] == "reviews" and "event" in given:
             if pull.get("author") == who:
                 sys.exit("gh: Can not approve your own pull request (HTTP 422)")
