@@ -1,0 +1,3 @@
+I fixed all five problems. Cleanup now leaves alone another repository or a personal file standing in for the factory's copy of GitHub, folders that only look like its own notes, and another project's worktree. If the factory's local folder is a link, `factory clean` and the disk caretaker only tell you so. The quick tests and the cleanup, job and workflow tests pass, with four skipped on this Linux machine.
+
+I assumed that if any of the factory's records inside its copy of GitHub are also another file, as some backup tools arrange, jobs should stop and ask you to remove the copy, after which it is made again.
