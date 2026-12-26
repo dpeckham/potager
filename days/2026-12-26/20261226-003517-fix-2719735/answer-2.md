@@ -1,0 +1,3 @@
+The newer work from main is now combined with the cleanup work and committed, ready for the landing check. The quick tests and the cleanup, main job, flow and tool tests pass, with four skipped on this Linux machine.
+
+You'll notice one change from combining them: since the factory now listens only to the repository's owner and its own apps, a stranger's issue with a matching title can no longer stop cleanup from raising its own disk-space issue.
