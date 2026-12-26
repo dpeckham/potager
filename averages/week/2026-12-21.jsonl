@@ -1,7 +1,7 @@
 {"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 2356.0, "n": 36}
 {"of": "number", "name": "tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 1406.0, "n": 16}
 {"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 89181.0, "n": 35}
-{"of": "agent", "name": "minutes", "agent": "measure", "sum": 3.4501, "n": 11}
+{"of": "agent", "name": "minutes", "agent": "measure", "sum": 3.7668, "n": 12}
 {"of": "agent", "name": "minutes", "agent": "gate", "sum": 19.95, "n": 8}
 {"of": "agent", "name": "minutes", "agent": "merge", "sum": 5.1167, "n": 34}
 {"of": "request", "name": "minutes", "sum": 272.4834, "n": 30}
