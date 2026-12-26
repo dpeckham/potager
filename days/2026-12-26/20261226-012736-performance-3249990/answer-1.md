@@ -1,0 +1,5 @@
+I changed nothing: the growth in the product's code is almost all new things and safety fixes, and I found no cut worth making without losing some of them.
+
+The core went from 2,408 to 2,732 non-blank lines. I read through what changed and ran a rough search for unused functions and imports, which turned up nothing to remove. There is a little repetition, but tidying it wouldn't shrink the count enough to register (the measure ignores changes under 20 lines). Squeezing code onto fewer lines would improve the number and make the product harder to look after. I committed nothing and didn't run the tests, since no code changed.
+
+You'll notice no difference, and the size measure will still show as worse than at the last release. I assumed you want to keep what that extra size bought, such as the "Run now" button, listening only to you and the factory, and running all the tests before a release.
