@@ -1,0 +1,28 @@
+# Finished agents appear to still be running (#50)
+
+In factory/core/dashboard.py, schedule() treats every entry in now.claims as a running agent. An agent that finishes by opening a pull request leaves an entry with an empty machine name until the pull request closes. I verified that an open factory/docs pull request makes an idle docs agent show Running now, even when it has a queued request. This also disables Run now for the lifetime of the pull request.
+
+
+
+Found in the review of #44, which was merged as eba06b710986f7526330fe0bd364345caf8e30f3. That was for #43, Show configured agents, schedules, next run, and a Run now button in the dashboard:
+
+> In the dashboard, make it easy to see which agents are configured, what their schedule is, when each scheduled agent will run next, and let a person trigger any scheduled agent on demand.
+> 
+> ### What it should show
+> In **The factory** section (upgrading the existing Agents area):
+> - A compact **Next scheduled runs** summary at the top showing the soonest scheduled agents at a glance (running, queued, due now, or upcoming).
+> - Filter buttons to view **All**, **Scheduled**, or **Event-driven** agents, with agents sorted by next run (running → queued → due now → upcoming → event-driven).
+> - For every configured agent:
+>   - Name, short description, what runs it (e.g. `claude`, `codex`, `script`), and any notable constraint (such as `alone`).
+>   - **Schedule** in plain language (e.g. `every 1d`, `every 1w`, `when asked`, `every pull request`, `when something lands`, `after merge`).
+>   - **Last run** time (or `never`).
+>   - **Next run**:
+>     - For scheduled agents: `Running now`, `Queued` (`next free slot`), `Due now` (with how overdue it is, or that it hasn't run yet), or relative time plus timestamp (e.g. `In 1h 40m` / `Dec 26, 12:40 AM`).
+>     - For event-driven agents: the event that triggers them (e.g. `On new issue`, `On pull request`, `On land`).
+> - Keep the existing 30-day activity/cost numbers accessible alongside this view.
+> 
+> ### "Run now" for scheduled agents
+> - Every scheduled agent has a **Run now** button (event-driven agents do not).
+> - Clicking **Run now** queues that agent to run in the next free slot rather than bypassing normal concurrency limits.
+> - Once clicked, the agent shows as **Queued** (`next free slot`) with the button disabled until it starts and finishes (and shows **Running…** while running).
+> - When viewing a static dashboard snapshot where no live factory is running, hide the **Run now** button.
