@@ -1,6 +1,7 @@
 """Where everything is on its way from "I want this" to `main`, and what it needs next.
 
-It is worked out from GitHub each time and kept nowhere else, so any machine can go on where another one stopped:
+It is worked out from GitHub each time and kept nowhere else, so any machine can go on where another one stopped. Only the repository's owner and the
+factory's own apps are listened to. Whatever anybody else opens or says is as if it weren't there, because on a public repository anybody can.
 
   an issue           is asked for while the last word on it is a person's, or when the factory filed it as work
   factory/<name>     a branch that says who is at work. While its newest commit is a claim, that run has the job. For an issue the finished work
@@ -15,7 +16,7 @@ import json
 import re
 import time
 
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, base, gh, hidden, last, machine, mirror, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, gh, hidden, last, machine, mirror, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -25,7 +26,9 @@ WORK, URGENT = "factory:work", "factory:urgent"  # labels. The first is on what 
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
 AWAY = 900  # seconds without a word from a machine before it counts as off
-FIELDS = "number,title,body,url,createdAt,comments,labels"
+MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
+PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
+FIELDS = "number,title,body,url,author,createdAt,comments,labels"
 PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeCommit"
 
 
@@ -38,14 +41,48 @@ def pattern(path, patterns):
     return any(fnmatch.fnmatchcase(path, p) for p in patterns)
 
 
+def bots():
+    """The names of the factory's own apps, the builder's and the approver's, as they are on GitHub: `name[bot]`, which no person can be called."""
+    for who in ("builder", "approver"):
+        as_app(who)  # signing in tells the name
+    return {app(who).name for who in ("builder", "approver")}
+
+
+def owner(login):
+    return (login or "").lower() == app().repository.split("/")[0].lower()
+
+
+def trusted(data):
+    """Did the owner or the factory open this issue or pull request? gh writes an app as `app/name`, and no person can be called that."""
+    author = data.get("author") or {}
+    if author.get("is_bot"):
+        return author.get("login") in {f"app/{name.removesuffix('[bot]')}" for name in bots()}
+    return owner(author.get("login"))
+
+
+def persons(text):
+    """A person's words. A mark of the factory's in them, such as in a quote, doesn't make them the factory's."""
+    return MARKS.sub("", text or "")
+
+
 class Item:
-    """An issue, with what was said about it."""
+    """An issue, with what the owner and the factory said about it."""
 
     def __init__(self, data):
         self.data = data
-        self.number, self.title, self.url, self.body = data["number"], data["title"], data["url"], data["body"] or ""
+        self.number, self.title, self.url = data["number"], data["title"], data["url"]
+        self.body = data["body"] or "" if (data.get("author") or {}).get("is_bot") else persons(data["body"])
         self.labels = {label["name"] for label in data.get("labels") or []}
-        said = [(c.get("createdAt") or "", (c.get("author") or {}).get("login", "somebody"), c["body"]) for c in data["comments"]]
+        said = []
+        for c in data["comments"]:
+            # Only the builder comments, and GitHub says which comments are its own. A name or a mark in the text could be anybody's.
+            if c.get("viewerDidAuthor"):
+                text = c["body"] if OURS in c["body"] else f"{c['body']}\n\n{OURS}"
+            elif c.get("authorAssociation") == "OWNER":
+                text = persons(c["body"])
+            else:
+                continue
+            said.append((c.get("createdAt") or "", (c.get("author") or {}).get("login", "somebody"), text))
         self.said = sorted(said, key=lambda s: s[0])
 
     @property
@@ -69,11 +106,10 @@ class Pull(Item):
         self.sha, self.branch, self.state = data["headRefOid"], data["headRefName"], data.get("state", "OPEN")
         self.elsewhere, self.draft = data.get("isCrossRepository"), data.get("isDraft") or data["baseRefName"] != base()
         self.merged = (data.get("mergeCommit") or {}).get("oid", "")
-        # Other programs comment on pull requests too, and only a person's words are a request.
-        for word in (r for r in data.get("reviews") or [] if r["body"] or r["state"] == "CHANGES_REQUESTED"):
-            self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), word["body"] or "See what is written beside the code."))
-        machines = {(c.get("author") or {}).get("login") for c in data["comments"] if c.get("authorAssociation") == "NONE"}
-        self.said = sorted((s for s in self.said if OURS in s[2] or s[1] not in machines), key=lambda s: s[0])
+        # The factory's own reviews are approvals, which ask for nothing.
+        for word in (r for r in data.get("reviews") or [] if r.get("authorAssociation") == "OWNER" and (r["body"] or r["state"] == "CHANGES_REQUESTED")):
+            self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), persons(word["body"]) or "See what is written beside the code."))
+        self.said.sort(key=lambda s: s[0])
         self.results, self.others = {}, {}
         for one in data.get("statusCheckRollup") or []:
             name = one.get("context") or one.get("name") or ""
@@ -124,7 +160,10 @@ class Now:
 
 
 def listed(kind, state, fields, *more):
-    return json.loads(gh(kind, "list", "--state", state, "--json", fields, *more))
+    """The issues or pull requests that the owner or the factory opened, each with all that was said. `fields` has to name `author`."""
+    found = [d for d in json.loads(gh(kind, "list", "--state", state, "--json", fields, *more)) if trusted(d)]
+    # A list stops after a page, and then comments by strangers could push the owner's and the factory's own out of sight.
+    return [json.loads(gh(kind, "view", str(d["number"]), "--json", fields)) if any(len(d.get(k) or []) >= PAGE for k in ("comments", "reviews")) else d for d in found]
 
 
 def now():
@@ -141,7 +180,15 @@ def merged():
 
 
 def one(number):
-    return Pull(json.loads(gh("pr", "view", str(number), "--json", PULL)))
+    """A pull request, or nothing if neither the owner nor the factory opened it."""
+    data = json.loads(gh("pr", "view", str(number), "--json", PULL))
+    return Pull(data) if trusted(data) else None
+
+
+def beside(number):
+    """What the owner or the factory wrote beside the code of a pull request, newest last."""
+    found = json.loads(gh("api", f"repos/{app().repository}/pulls/{number}/comments?sort=created&direction=desc&per_page={PAGE}"))
+    return [c for c in reversed(found) if c.get("author_association") == "OWNER" or (c.get("user") or {}).get("login") in bots()]
 
 
 # --- who is at work
@@ -314,7 +361,7 @@ def approve(pull):
     if app("approver") is app():
         return
     seen = json.loads(gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews?per_page=100", who="approver"))
-    if any(r["commit_id"] == pull.sha and r["state"] == "APPROVED" and OURS in (r["body"] or "") for r in seen):
+    if any(r["commit_id"] == pull.sha and r["state"] == "APPROVED" and (r.get("user") or {}).get("login") == app("approver").name for r in seen):
         return
     gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews", "-f", "event=APPROVE", "-f", f"commit_id={pull.sha}",
        "-f", f"body=Every check passed.\n\n{OURS}", who="approver")

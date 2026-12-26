@@ -92,9 +92,10 @@ class Run(Work):
         return with_pictures(text, self.dir / "pictures")
 
     def issue(self, number):
-        """An issue, open or closed, or nothing if there is none."""
+        """An issue of the owner's or the factory's, open or closed, or nothing if there is none."""
         done = gh("issue", "view", str(number), "--json", flow.FIELDS + ",state", check=False)
-        return flow.Item(json.loads(done.stdout)) if done.returncode == 0 else None
+        data = json.loads(done.stdout) if done.returncode == 0 else None
+        return flow.Item(data) if data and flow.trusted(data) else None
 
     def about(self, item):
         """What the record says this run was for."""
@@ -109,6 +110,9 @@ class Run(Work):
         if not self.number:
             raise SystemExit(f"which pull request? `factory run {self.name} NUMBER`")
         self.pull = flow.one(self.number)
+        if not self.pull:
+            self.say(f"#{self.number} isn't from the repository's owner or the factory, so it is left alone")
+            raise SystemExit(NOTHING)
         if not sha(self.pull.sha):
             refresh()
         asked = self.issue(self.pull.issue) if self.pull.issue else None
@@ -208,7 +212,7 @@ class Run(Work):
     def build(self):
         item = self.issue(self.number)
         if not item or "/pull/" in item.url:
-            raise SystemExit(f"#{self.number} isn't an issue. A pull request goes through the gates by itself")
+            raise SystemExit(f"#{self.number} isn't an issue by the repository's owner or the factory. A pull request goes through the gates by itself")
         if item.data["state"] != "OPEN":
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
         self.about(item)
@@ -311,7 +315,7 @@ class Run(Work):
             raise Stuck(f"It comes from another repository, where the factory can't change it.\n\n{wrong}")
         asked, rules = self.whole_story(), shared("every-agent")
         if spoke:
-            beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in json.loads(gh("api", f"repos/{app().repository}/pulls/{pull.number}/comments?per_page=100"))]
+            beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
             wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + "\n".join(beside) if beside else "")) if w)
         self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
         self.checkout(pull.sha)
