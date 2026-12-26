@@ -407,6 +407,55 @@ disk.clean()""")
         self.assertIn("would clear main-build/9", said)
         self.assertEqual(there(), before)
 
+    def test_a_copy_of_github_that_is_not_its_own_does_not_touch_the_project(self):
+        place = self.lab()
+        for file in ("mine/notes", ".env"):
+            (place / file).unlink()
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        self.sh("git", "tag", "only-here")
+        config, mirror = (self.project / ".git/config").read_text(), self.local / "mirror.git"
+        for damage in (f'mkdir "{mirror}"', f'ln -s "{self.project}/.git" "{mirror}"',
+                       f'git init -q --bare "{mirror}"; rm -rf "{mirror}/refs"; ln -s "{self.project}/.git/refs" "{mirror}/refs"'):
+            self.sh("sh", "-c", f'rm -rf "{mirror}"; {damage}')
+            for script in ("disk.clean(dry=True)", "disk.clean()"):
+                self.assertIn("left alone, for a person to decide: mirror.git:", self.python(self.old(30) + "from core import disk; " + script))
+            self.assertEqual(((self.project / ".git/config").read_text(), self.sh("git", "tag").split(), place.exists()), (config, ["only-here"], True), damage)
+
+    def test_only_logs_are_cleared_in_the_folder_of_the_running_factory(self):
+        loop = self.local / "loop"
+        for file in ("notes.log/only", "asked/build", "notes", "old.log"):
+            (loop / file).parent.mkdir(parents=True, exist_ok=True)
+            (loop / file).write_text("mine")
+        (loop / "link.log").symlink_to(loop / "notes")
+        said = self.clean(30)
+        for what in ("notes.log", "notes", "link.log"):
+            self.assertIn(f"left alone, for a person to decide: loop/{what}:", said)
+        self.assertNotIn("asked", said)
+        self.assertEqual(sorted(p.name for p in loop.iterdir()), ["asked", "link.log", "notes", "notes.log"])
+        self.assertTrue((loop / "notes.log/only").exists())
+
+    def test_a_linked_runs_folder_is_not_read(self):
+        run = "20260101-000000-build-1"
+        (self.project / run).mkdir()
+        (self.project / run / "pid").write_bytes(b"\xff\xfe")
+        self.sh("rm", "-rf", self.local / "runs")
+        (self.local / "runs").symlink_to(self.project)
+        (self.local / "checkouts/1").mkdir(parents=True)
+        (self.local / "checkouts/1.lock").write_text(run)
+        for script in ("disk.clean(dry=True)", "disk.clean()"):
+            self.assertIn("clear", self.python("from core import disk; " + script))
+        self.assertEqual([cause for cause, _, _ in self.left()], ["unclean"])  # not "crashed": the `pid` there is not the factory's
+        self.assertTrue((self.project / run / "pid").exists())
+
+    def test_status_names_the_jobs_that_run(self):
+        run = self.local / "runs/20260101-000000-build-1"
+        run.mkdir(parents=True)
+        job = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "factory"])
+        self.addCleanup(job.wait)
+        self.addCleanup(job.kill)
+        (run / "pid").write_text(str(job.pid))
+        self.assertIn("running 20260101-000000-build-1", self.python("from core import commands; commands.status()"))
+
     # --- keeping count
 
     def test_a_day_is_recorded_also_when_there_was_nothing(self):

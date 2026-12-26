@@ -3,7 +3,7 @@ import re
 import subprocess
 
 from . import dashboard, disk, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, app, as_app, machine, mirror, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, app, as_app, machine, mirror, out, refresh, settings, sha, working
 from .loop import Loop
 from .run import Run, folder, summary
 from .work import Work
@@ -54,7 +54,7 @@ def show_agents(names=""):
 
 def status():
     for path in sorted((LOCAL / "runs").glob("*/pid")):
-        if working(path.read_text()):
+        if working(path.read_text(errors="replace")):
             print("running", path.parent.name)
     refresh()
     for group in dashboard.board(flow.now()):

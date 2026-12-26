@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-from .basics import LOCAL, MACHINE, MIRROR, PROJECT, SAFE, Stuck, dumps, hold, last, lock, machine, mirror, out, refresh, settings, working
+from .basics import LOCAL, MACHINE, MIRROR, PROJECT, SAFE, Stuck, dumps, hold, last, lock, machine, mirror, out, own_mirror, refresh, settings, working
 
 CHECKOUTS, BUILDS, RUNS, LEDGER = LOCAL / "checkouts", LOCAL / "main-build", LOCAL / "runs", LOCAL / "bloat.jsonl"
 CAUSES = {"unclean": "jobs that ended without clearing up", "crashed": "jobs that crashed or were killed", "lab": "copies left behind after exploring",
@@ -153,7 +153,7 @@ def sound(build):
 def before(number):
     """Whether a run of a factory from before there were locks is still in a checkout."""
     try:
-        return working((CHECKOUTS / f"{number}.pid").read_text())
+        return working((CHECKOUTS / f"{number}.pid").read_text(errors="replace"))
     except OSError:
         return False
 
@@ -212,14 +212,25 @@ def unused(number, dry):
         with mine or contextlib.nullcontext():
             yield last_run(mine) if mine else None
         return
-    run = path.read_text().strip() if path.is_file() else ""
-    pid = RUNS / run / "pid"
-    yield None if run and pid.is_file() and working(pid.read_text()) else run
+    run = path.read_text(errors="replace").strip() if path.is_file() else ""
+    pid = pid_of(run)
+    yield None if pid is not None and working(pid) else run
 
 
 def whose(run):
     """Why something was left in a checkout, and by which agent. A run that ended by itself took its `pid` away."""
-    return "crashed" if run and (RUNS / run / "pid").exists() else "unclean", agent(run)
+    return "unclean" if pid_of(run) is None else "crashed", agent(run)
+
+
+def pid_of(run):
+    """What the `pid` of a run says, or nothing if there is none. It is read only in a run's own folder, never through a link."""
+    if Path(run).name != run or linked(RUNS) or not is_run(RUNS / run):
+        return None
+    path = RUNS / run / "pid"
+    try:
+        return path.read_text(errors="replace") if plain(path) else None
+    except OSError:
+        return None
 
 
 def agent(run):
@@ -277,6 +288,8 @@ def leftovers(dry=False):
         return
     if not plain(LEDGER):
         yield "unknown", "", LEDGER, LEDGER.name, None
+    if os.path.lexists(MIRROR) and not own_mirror():
+        yield "unknown", "", MIRROR, MIRROR.name, None
     yield from checkouts(dry)
     yield from builds(dry)
     yield from runs(dry)
@@ -329,7 +342,7 @@ def runs(dry):
             yield "unknown", "", pid, f"pid of {run.name}", None
             continue
         if pid.exists():
-            if working(pid.read_text()) or time.time() - run.stat().st_mtime < 60:
+            if working(pid.read_text(errors="replace")) or time.time() - run.stat().st_mtime < 60:
                 continue
             if not dry:
                 mine = hold(pid)
@@ -344,9 +357,19 @@ def runs(dry):
                 yield "crashed" if died else "unclean", agent(run.name), run / part, f"{part} of {run.name}", remove
         if time.time() - run.stat().st_mtime > LOGS:
             yield None, "", run, f"the log of {run.name}", remove
-    for log in [] if (LOCAL / "loop").is_symlink() else sorted((LOCAL / "loop").glob("*.log")):
-        if time.time() - log.stat().st_mtime > LOGS:
-            yield None, "", log, f"the log {log.name}", remove
+    yield from loop_logs()
+
+
+def loop_logs():
+    """What the running factory keeps: logs, which go when they are old, and the folder of what people asked it to run."""
+    loop = LOCAL / "loop"
+    for path in [] if loop.is_symlink() else sorted(loop.glob("*")):
+        if path.name == "asked" and path.is_dir() and not path.is_symlink():
+            continue
+        if path.suffix != ".log" or path.is_symlink() or not path.is_file() or not plain(path):
+            yield "unknown", "", path, f"loop/{path.name}", None
+        elif time.time() - path.stat().st_mtime > LOGS:
+            yield None, "", path, f"the log {path.name}", remove
 
 
 def copies(dry):
@@ -398,6 +421,9 @@ def ask_github():
 
 def last_known():
     """For a dry run, which changes nothing: whether there is a copy of GitHub from before to go by."""
+    if os.path.lexists(MIRROR) and not own_mirror():
+        print("old copies are kept, because the factory's copy of GitHub is a link, or damaged", file=sys.stderr)
+        return False
     there = MIRROR.is_dir()
     print("what is on GitHub is as last fetched, and is asked again before an old copy goes" if there else
           "can't tell which old copies would go, because nothing was fetched from GitHub yet", file=sys.stderr)
@@ -568,10 +594,10 @@ def clean(dry=False, say=print):
         for run in RUNS.glob("*/pid"):  # what they left is cleared and counted
             if not is_run(run.parent) or not plain(run):
                 continue
-            mine = None if working(run.read_text()) else hold(run)
+            mine = None if working(run.read_text(errors="replace")) else hold(run)
             if mine and time.time() - run.parent.stat().st_mtime >= 60:
                 run.unlink(missing_ok=True)
-        if MIRROR.is_dir():
+        if own_mirror():
             for ref in mirror("for-each-ref", "--format=%(refname)", "refs/factory/").split():
                 if not (RUNS / ref.removeprefix("refs/factory/") / "pid").exists():
                     mirror("update-ref", "-d", ref, check=False)

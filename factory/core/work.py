@@ -15,7 +15,7 @@ import urllib.request
 
 from . import disk, flow, phases
 from .github import ALONE
-from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, app, as_app, gh, hidden, hold, last, lock, machine, mirror, out,
+from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, app, as_app, gh, hidden, hold, in_mirror, last, lock, machine, mirror, out,
                      refresh, settings, sha)
 
 # All that an agent and the project's own commands inherit from this machine.
@@ -187,7 +187,7 @@ class Work:
             raise Stuck(f"the checkout has no commit: {hidden(head)[:200]}")
         reader = shlex.join([*self.shield("--read", self.place, "--read", MIRROR), "git-upload-pack"])
         with lock("mirror"):
-            out(["git", *SAFE, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--upload-pack", reader,
+            out([*in_mirror(), "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--upload-pack", reader,
                  str(self.place), f"+{head}:refs/factory/{self.id}"], MIRROR, self.env())
         return head
 

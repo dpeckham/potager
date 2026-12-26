@@ -136,7 +136,7 @@ def own_file(path):
     what is written would replace what may be somebody's only copy of something."""
     flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
     try:
-        f = os.fdopen(os.open(path, flags, 0o666), "a+")
+        f = os.fdopen(os.open(path, flags, 0o666), "a+", errors="replace")
     except OSError as error:
         if error.errno != errno.ELOOP:
             raise
@@ -163,7 +163,7 @@ def alive(pid):
         os.kill(int(pid), 0)
     except PermissionError:
         return True
-    except (OSError, ValueError):
+    except (OSError, ValueError, OverflowError):
         return False
     return True
 
@@ -176,12 +176,30 @@ def working(pid):
 def mirror(*args, check=True, feed=None, env=None):
     """git as the factory's app. It never runs inside a checkout, where an agent could have changed git's setup."""
     own = as_app() if args[0] in ("push", "fetch", "commit-tree", "tag") else {**os.environ, **ALONE}
-    return out(["git", *SAFE, *args], MIRROR, env={**own, **(env or {})}, check=check, feed=feed)
+    return out([*in_mirror(), *args], MIRROR, env={**own, **(env or {})}, check=check, feed=feed)
+
+
+def in_mirror():
+    """git in the factory's copy of GitHub. It is told where the repository is: left to look for one, it goes upwards, and finds the project's."""
+    if os.path.lexists(MIRROR) and not own_mirror():
+        raise Stuck(f"{MIRROR} isn't the factory's own copy of GitHub: it is a link, or damaged. Take it away, and it is made again")
+    return ["git", *SAFE, f"--git-dir={MIRROR}"]
+
+
+def own_mirror():
+    """Whether the copy of GitHub is there as a bare repository with all of its own, so that nothing done to it reaches another one, such as the project's."""
+    if MIRROR.is_symlink() or os.path.lexists(MIRROR / "commondir"):
+        return False
+    if not (MIRROR / "HEAD").is_file() or not all((MIRROR / name).is_dir() for name in ("objects", "refs")):
+        return False
+    links = [p for p in [*MIRROR.iterdir(), *(MIRROR / "objects").iterdir()] if p.name != "hooks" and p.is_symlink()]
+    return not links and not any(os.path.islink(os.path.join(at, name)) for part in ("refs", "logs")
+                                 for at, folders, files in os.walk(MIRROR / part) for name in folders + files)
 
 
 def refresh():
     with lock("mirror"):
-        if not MIRROR.is_dir():
+        if not os.path.lexists(MIRROR):
             out(["git", "init", "-q", "--bare", MIRROR])
         mirror("config", "remote.origin.url", f"{SERVER}/{app().repository}.git")
         mirror("fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*",
