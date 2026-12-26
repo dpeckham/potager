@@ -97,11 +97,26 @@ class Flow(case.Case):
         self.assertEqual(self.jobs(), [["merge", "8"]])
 
     def test_a_pull_request_cannot_smuggle_in_a_secret_or_a_change_to_the_factory(self):
-        for text, file, said in ((f"ghp_{'a' * 36}\n", "app", "password or key"), ("x\n", ".factory/new", "can't also change the factory")):
-            self.idea(text, file)
-            self.assertEqual(self.go_on(but=("fix",))[0], ["gate"])
-            self.assertIn(said, self.said("9", "pr"))
-        self.idea("x\n", ".factory/agents/docs/note", title="Factory: a note")
+        self.idea(f"ghp_{'a' * 36}\n")
+        self.assertEqual(self.go_on(but=("fix",))[0], ["gate"])
+        self.assertIn("password or key", self.said("9", "pr"))
+
+    def test_the_files_say_whether_it_is_the_factory_that_changes(self):
+        self.idea("x\n", ".factory/new", also=("other",))
+        self.assertEqual(self.go_on(but=("fix", "review"))[0], ["gate"])
+        self.assertIn("can't alter both the factory and the product", self.said("9", "pr"))
+
+    def test_a_change_to_the_factory_is_reviewed_before_it_is_merged(self):
+        self.agent("exit 1")  # only the reviewer is needed
+        self.idea("x\n", ".factory/agents/docs/note", also=("AGENTS.md",))
+        self.assertEqual(sorted(j for j, _ in self.jobs()), ["gate", "review"])
+        did, said = self.go_on()
+        self.assertEqual(sorted(did), ["gate", "merge", "review"], said)
+        self.assertEqual(did[-1], "merge")
+        self.assertEqual(self.main(".factory/agents/docs/note"), "x")
+
+    def test_a_change_to_the_product_may_change_shared_files(self):
+        self.idea("x\n", "AGENTS.md", also=("other",))
         self.assertEqual(self.go_on(but=("review",))[0], ["gate", "merge"])
 
     def test_a_secret_cannot_hide_in_how_a_conflict_was_settled(self):

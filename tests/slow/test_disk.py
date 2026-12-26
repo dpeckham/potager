@@ -309,6 +309,56 @@ class Disk(Case):
         self.assertEqual(self.clean(30), "")
         self.assertTrue((place / "target").exists())
 
+    def test_a_linked_folder_of_the_factory_is_not_looked_into(self):
+        mine = [self.project / "1/only", self.project / "2.json", self.project / "20260101-000000-build-1/tmp/only", self.project / "old.log"]
+        for file in mine:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("mine")
+        for name in ("checkouts", "main-build", "runs", "loop"):
+            self.sh("rm", "-rf", self.local / name)
+            (self.local / name).symlink_to(self.project)
+        said = self.clean(30)
+        for name in ("checkouts", "main-build", "runs", "loop"):
+            self.assertIn(f"left alone, for a person to decide: {name}:", said)
+        self.assertEqual([f.read_text() for f in mine], ["mine"] * len(mine))
+
+    def test_a_linked_local_folder_is_not_looked_into(self):
+        there = self.at / "there"
+        (there / "checkouts/1").mkdir(parents=True)
+        (self.at / "link").symlink_to(there)
+        script = f"from core import disk; from pathlib import Path; disk.LOCAL = Path('{self.at / 'link'}'); disk.CHECKOUTS = disk.LOCAL / 'checkouts'; disk.clean()"
+        self.assertIn("left alone, for a person to decide: link:", self.python(script))
+        self.assertEqual(sorted(p.name for p in there.rglob("*")), ["1", "checkouts"])
+
+    def test_a_copy_that_cannot_be_looked_through_stays_whole(self):
+        for name, mode in (("unread", 0o300), ("unwritten", 0o500)):
+            place = self.lab(name)
+            (place / "mine/notes").unlink()
+            (place / ".env").unlink()
+            self.sh("git", "push", "-q", "origin", name, cwd=place)
+            (place / "mine/private").write_text("only here")
+            (place / "mine").chmod(mode)
+            self.addCleanup((place / "mine").chmod, 0o700)
+        said = self.clean(30)
+        for name in ("unread", "unwritten"):
+            self.assertIn(f"left alone, for a person to decide: {name}:", said)
+            self.sh("git", "status", cwd=self.at / name)  # still a worktree
+
+    def test_a_dry_run_changes_nothing(self):
+        place = self.lab()
+        for file in ("mine/notes", ".env"):
+            (place / file).unlink()
+        self.sh("git", "push", "-q", "origin", "idea", cwd=place)
+        (self.local / "checkouts/1").mkdir(parents=True)
+        (self.local / "main-build/9").mkdir(parents=True)
+        self.sh("rm", "-rf", self.local / "mirror.git", self.local / "mirror.lock")
+        there = lambda: sorted(str(p) for p in self.local.rglob("*") if "__pycache__" not in p.parts)
+        before = there()
+        said = self.python(self.old(30) + "from core import disk; disk.clean(dry=True)")
+        self.assertIn("would clear checkouts/1", said)
+        self.assertIn("would clear main-build/9", said)
+        self.assertEqual(there(), before)
+
     # --- keeping count
 
     def test_a_day_is_recorded_also_when_there_was_nothing(self):
@@ -370,6 +420,13 @@ class Disk(Case):
         script = ("from core import disk\nday = disk.summed(disk.ledger())\n"
                   "print(day['bloat']['unclean'], disk.keeps_coming([{**day, 'at': f'2026-01-0{n}T00:00:00Z'} for n in (1, 2, 3)], {}))")
         self.assertEqual(self.python(script), "0.0 ['unclean']")
+
+    def test_something_that_takes_no_room_counts_too(self):
+        (self.local / "checkouts").mkdir(parents=True, exist_ok=True)
+        (self.local / "checkouts/short").symlink_to("x")
+        script = ("from core import disk\nday = disk.summed(disk.clean(say=lambda text: None))\n"
+                  "print(disk.keeps_coming([{**day, 'at': f'2026-01-0{n}T00:00:00Z'} for n in (1, 2, 3)], {}))")
+        self.assertEqual(self.python(script), "['unknown']")
 
     def test_what_keeps_coming_is_asked_to_be_repaired_once(self):
         script = """

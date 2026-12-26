@@ -20,6 +20,7 @@ from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, 
 
 # All that an agent and the project's own commands inherit from this machine.
 PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
+FACTORY = r"\.factory/|\.agents/|\.claude/|\.github/|(?:AGENTS|CLAUDE)\.md\Z"  # what a change that touches .factory may also change
 KEPT = ("checkouts", "logins", "loop", "main-build", "mirror.git", "runs")  # the factory's own folders in .factory/local. To a Mac, Logins is the same
 UPLOADED = re.compile(r"https://github\.com/user-attachments/assets/[\w.-]+")
 TESTS = re.compile(r"(^|/)(tests?|specs?|__tests__|testing)/|(^|/)(test_|conftest)|[._-](tests?|specs?)\.[^/]*$", re.I)
@@ -144,6 +145,8 @@ class Work:
     def keep(self, made):
         """Puts this checkout, with what was built in it, in the place of the build that jobs start from. `made` is when that was last built from nothing."""
         target, about = disk.BUILDS / str(self.seat), disk.BUILDS / f"{self.seat}.json"
+        if disk.linked(disk.BUILDS):
+            raise Stuck(f"no build is kept, because {disk.BUILDS} is reached through a link")
         disk.BUILDS.mkdir(exist_ok=True)
         about.unlink(missing_ok=True)  # while it is missing, nobody starts from what is there
         if not disk.remove(target):
@@ -268,7 +271,8 @@ class Work:
     def problem(self, only="", command=None):
         """The fast check, on the work together with the newest base. Returns what is wrong, in words for the agent.
 
-        `only` is a pattern for the files it may change. Without it, everything but the factory. `command` is another check than the project's own."""
+        `only` is a pattern for the files it may change. A change that touches `.factory` is one to the factory, and may only touch what belongs
+        to that. Any other may touch anything. `command` is another check than the project's own."""
         if not self.alone:
             with contextlib.suppress(Stuck):
                 refresh()
@@ -282,12 +286,15 @@ class Work:
             self.head = self.hand_over()
         if conflicts or mirror("merge-base", "--is-ancestor", self.base, self.head, check=False).returncode:
             return f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."
-        touched = [t for t in mirror("diff", "--name-only", "--no-renames", "-z", f"{self.base}...{self.head}").split("\0") if t]
+        touched = mirror("diff", "--name-status", "--no-renames", "-z", f"{self.base}...{self.head}").split("\0")[1::2]
         ours = [t for t in touched if t.startswith(".factory/")]
-        wrong = [t for t in touched if not re.match(only, t)] if only else ours
+        self.changed_factory = bool(ours)
+        wrong = [t for t in touched if not re.match(FACTORY, t)] if ours else []
         if wrong:
-            about = "This is work on the factory, and it can't also change the product" if only else "A change to the product can't also change the factory"
-            return f"{about}. Take these out:\n\n" + "\n".join(wrong)
+            return ("A change can't alter both the factory and the product. Keep what was asked for, and take the other out.\n\nThe factory:\n\n"
+                    + "\n".join(ours) + "\n\nThe product:\n\n" + "\n".join(wrong))
+        if only and (wrong := [t for t in touched if not re.match(only, t)]):
+            return "This work may only change some files. Take these out:\n\n" + "\n".join(wrong)
         # Of a merge, that is what isn't from either side: what was written to settle it.
         for line in mirror("log", "-p", "--diff-merges=remerge", "--format=", f"{self.base}..{self.head}").splitlines():
             if line.startswith("+") and SECRET.search(line):

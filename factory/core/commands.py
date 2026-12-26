@@ -3,7 +3,7 @@ import re
 import subprocess
 
 from . import dashboard, disk, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, app, as_app, mirror, out, refresh, settings, sha, working
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, app, as_app, machine, mirror, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, folder, summary
 from .work import Work
@@ -120,8 +120,12 @@ def release(version=""):
             print(f"  {c['commit'][:9]} {c['title']}{'' if c['measured'] else '   (not measured yet)'}{'   (not reviewed yet)' if c['reviewed'] is False else ''}")
         print(f"\n`factory release VERSION` releases {ready[:9] or 'nothing: no version has been measured yet'}.")
         full = settings()["project"].get("full_check")
-        if full and ready and not records.passed(ready, full):
+        missing = records.untested(ready, full) if full and ready else []
+        here, elsewhere = split_testers(missing)
+        if here:
             print(f"`full_check` hasn't passed on {ready[:9]}, so it is run first, and nothing is released if it fails.")
+        if elsewhere:
+            print(f"`full_check` hasn't passed on {ready[:9]} {elsewhere_needed(elsewhere)}")
         return 0
     if not ready:
         raise Stuck("no version has been measured yet; `factory run measure` does that")
@@ -143,19 +147,35 @@ def release(version=""):
 
 
 def test_first(commit):
-    """Nothing is released that `full_check` hasn't passed on."""
+    """Nothing is released that `full_check` hasn't passed on, on every kind of machine that a tests agent is for."""
     command = settings()["project"].get("full_check")
-    if not command or records.passed(commit, command):
+    if not command:
         return
-    work = Work("release")
-    try:
-        work.checkout(commit, fresh=True)  # the build of a later commit could make it pass
-        wrong = work.full_check()
-    finally:
-        work.close()
-    if wrong:
-        raise Stuck(f"{wrong}\n\nSo nothing was released")
-    records.note_pass(commit, command)
+    here, elsewhere = split_testers(records.untested(commit, command))
+    if here:
+        work = Work("release")
+        try:
+            work.checkout(commit, fresh=True)  # the build of a later commit could make it pass
+            wrong = work.full_check()
+        finally:
+            work.close()
+        if wrong:
+            raise Stuck(f"{wrong}\n\nSo nothing was released")
+        records.note_pass(commit, command)
+    if elsewhere:
+        raise Stuck(f"nothing was released: `full_check` hasn't passed on {commit[:9]} {elsewhere_needed(elsewhere)}")
+
+
+def split_testers(names):
+    """(those whose tests this machine can run, those for another kind of machine)."""
+    am = {*machine().get("is", [])}
+    here = [name for name in names if flow.runs_on(agents().get(name, {}), am)]
+    return here, [name for name in names if name not in here]
+
+
+def elsewhere_needed(names):
+    kinds = " and ".join(f"one that is `{kind}`" for kind in sorted({agents()[name]["on"] for name in names}))
+    return f"on {kinds}. Run `factory release VERSION` on such a machine: it runs the tests there first."
 
 
 def show_trials():

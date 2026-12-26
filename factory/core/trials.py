@@ -2,7 +2,7 @@
 from math import comb
 
 from . import records
-from .basics import HERE, MACHINE, Stuck, read_toml
+from .basics import HERE, MACHINE, Stuck, mirror, read_toml
 
 FOLDER = HERE / "trials"
 CAN_CHANGE = {"tool", "model", "effort"}  # and the prompt. Not what an agent may do, or when its work is good enough
@@ -53,6 +53,11 @@ def evidence(wins, losses):
     return 2 ** n / ((n + 1) * comb(n, wins))
 
 
+def changed_factory(commit):
+    """Whether what landed as this commit changed the factory."""
+    return bool(mirror("diff", "--name-only", f"{commit}^1", commit, "--", ".factory", check=False).stdout.strip())
+
+
 def next_job():
     """A finished build that a trial hasn't done yet: one by this machine and by the builder as it is now."""
     from .run import Run
@@ -61,10 +66,10 @@ def next_job():
             continue
         now = Run.told(trial["agent"])[2]
         done = {r.get("again") for r in records.runs() if r.get("trial") == trial["name"]}
-        landed = {r["pull"] for r in records.runs() if r["outcome"] == "landed" and r.get("pull")}
+        landed = {r["pull"]: r.get("commit") for r in records.runs() if r["outcome"] == "landed" and r.get("pull")}
         for r in records.runs():
             if (r["agent"] == trial["agent"] and (r["outcome"] == "landed" or r["outcome"] == "proposed" and r.get("pull") in landed) and r.get("turns") and r["setup"] == now and r["machine"] == MACHINE
-                    and r["run"] not in done and not r["title"].lower().startswith("factory:")):
+                    and r["run"] not in done and not r.get("changed_factory") and not changed_factory(r.get("commit") or landed[r["pull"]])):
                 asked = records.text(r, "asked.md")
                 if asked:
                     return trial["name"], {**r, "asked_text": asked}

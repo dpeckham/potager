@@ -42,7 +42,9 @@ fixing the thing that builds it. It all gets tangled. Here each has a place, and
 the product, "builds take forever" is about the factory. If one conversation held both, it files both, separately.
 
 The one firm line is between the product and the factory. **A change to the product can't also change the factory**, or we could never tell
-which of them made things better.
+which of them made things better. The files say which it is, so nobody has to label it. A change that touches `.factory` is one to the factory, and
+everything it changes has to belong there: `.factory`, `.agents`, `.claude`, `.github`, `AGENTS.md` or `CLAUDE.md`. Any other is one to the product, and may
+change those shared files too.
 
 ## Explore
 
@@ -110,7 +112,7 @@ release page shows what hasn't been read yet.
   go before other requests.
 - **It ends.** When a repair of a repair is wrong again, a person is asked.
 - **Some things can't wait,** such as what changes a database or a login. `before_merge` names those files, and a pull request that touches one is reviewed
-  first.
+  first. So is every pull request that changes `.factory`, so that work on the product can't slip a change to the factory through.
 
 A reviewer that looks before merging may make a **small repair** itself, or settle a conflict, so that a typing mistake doesn't take another round. What is
 small isn't its own judgement. Scripts allow it once for each pull request, up to 20 lines, only in files that the pull request already changes, and never in the
@@ -151,7 +153,7 @@ a short prompt that says what to care about. It works on `main`, and its repairs
 is nothing new to look at.
 
 Long tests need no judgement while they pass. The factory runs `full_check` itself and notes the commit it passed on, and the `tests` agent
-is only woken when it fails.
+is only woken when it fails. A pass counts only for the agent that ran it, so one kind of machine never stands in for another.
 
 Adding one is a few lines in `factory.toml` and a folder with its name. Removing it is deleting both.
 
@@ -164,8 +166,9 @@ and what the factory needs to run: its logins, its copy of GitHub, the tools' ca
   built in it. **Explore** and **submit** tell people's agents to do the same.
 - **The `disk` caretaker clears what is left anyway:** by a job that was killed, or in a worktree where somebody explored and that nobody touched for two days. It
   runs on every machine, and is a script. In a worktree it takes only what a build makes again. The worktree itself goes after 14 days, if everything in it
-  is on GitHub, as GitHub says then. One that has to stay is reported, for a person to decide. A git repository inside a build folder stays, because its work may be nowhere else. It never touches the project's own folder, and what it doesn't know it reports and leaves alone. That includes anything in the runs folder that isn't a run's own folder, links too. A link in the project
-  doesn't count as another copy of a file.
+  is on GitHub, as GitHub says then. One that has to stay is reported, for a person to decide, also one with a folder that can't be read through. A git repository inside a build folder stays, because its work may be nowhere else. It never touches the project's own folder, and what it doesn't know it reports and leaves alone. That includes anything in the runs folder that isn't a run's own folder, links too. A link in the project
+  doesn't count as another copy of a file. Nothing is looked for through a factory folder that is a link. `factory clean --dry-run` changes nothing, so it
+  goes by what was last fetched from GitHub.
 - **Builds still start warm.** The `prebuild` caretaker keeps a build of `main` for each job that can run at once, and a job starts from a copy. On APFS, Btrfs, and
   XFS with reflinks a copy takes no space until it changes. There is one for each because a build has the path of its folder in it. Nothing a job built gets into it,
   so no agent can leave something there for the next one. `keep_main_build = false` does without.
@@ -200,8 +203,8 @@ This is the person's one real decision about what customers get. The dashboard s
 - whether the latest commit has passed `full_check`
 
 It may suggest an answer. It never blocks one. `factory try` runs the product, and `factory release VERSION` releases it. The one thing a release
-has to have is a pass of `full_check`, if there is one: on a commit that hasn't passed yet, it is run first. A release is tested and made from nothing,
-not from the build of `main`, which may be of a later commit.
+has to have is a pass of `full_check`, if there is one: on a commit that hasn't passed yet, it is run first. With tests agents for several
+kinds of machine, it has to have passed for each. A release is tested and made from nothing, not from the build of `main`, which may be of a later commit.
 
 ## The factory improves itself
 

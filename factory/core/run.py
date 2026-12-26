@@ -22,9 +22,6 @@ from .basics import (BASE, HERE, LOCAL, MACHINE, NOTHING, OURS, PROJECT, REFUSED
 from .work import Work, with_pictures
 
 
-FACTORY = r"\.factory/|\.agents/|\.claude/|\.github/|AGENTS\.md|CLAUDE\.md"  # what a request about the factory may change
-
-
 class Refused(Exception):
     """A script looked at a pull request, and it isn't good enough. The message says why."""
 
@@ -137,12 +134,9 @@ class Run(Work):
         return self.conversation(self.pull)
 
     def scope(self):
-        """A pattern for the only files that this work may change. Nothing means: everything but the factory."""
+        """A pattern for the only files that this work may change. Nothing means: the product or the factory, and not both."""
         by = self.pull.agent if self.pull else self.name
-        if by in agents() and agents()[by].get("changes"):
-            return agents()[by]["changes"]
-        title = self.pull.title if self.pull else self.item.title if self.item else ""
-        return FACTORY if title.lower().startswith("factory:") else ""
+        return agents()[by].get("changes", "") if by in agents() else ""
 
     def errand(self):
         """What an agent that looks after something is told: where it is, and what is new since it last looked."""
@@ -243,7 +237,7 @@ class Run(Work):
         if self.folder.name == "tests" and command:  # no agent is paid to watch tests pass
             wrong = self.full_check()
             if not wrong:
-                records.note_pass(self.start, command)
+                records.note_pass(self.start, command, self.name)
                 self.record.update(looked=self.start, tool="", model="")
                 return self.done("passed")
             asked += f"\n\n{wrong}"
@@ -262,6 +256,7 @@ class Run(Work):
             self.tell_issue(f"{hidden(self.answer)}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number, self.pictures())
         self.record["pull"] = flow.propose(branch, title, f"{text}\n\n{self.small_print()}")
         self.claimed = None
+        self.record["changed_factory"] = self.changed_factory
         self.done("proposed")
 
     def vouch(self, commit):
@@ -475,6 +470,8 @@ class Run(Work):
             self.git("merge", "--abort", check=False)
         start = self.git("rev-parse", "HEAD")
         where = f"This is about to be merged. `git diff {BASE}...HEAD` shows it."
+        if any(t.startswith(".factory/") for t in pull.touched()):
+            where += " It changes the factory that builds the product, in `.factory`. A change there that wasn't asked for is a serious problem."
         if clash:
             where += f" It conflicts with `{BASE}`." + (" If what both sides meant is clear, merge that, settle it and commit. Otherwise it is a problem, and you say so." if may else " That is a problem.")
         where += (f" If all that is wrong is small, at most {most} lines in files it already changes and no tests, repair it and commit, and leave it out of the problems."

@@ -14,16 +14,30 @@ import time
 import uuid
 
 from . import flow, records
-from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, lock, machine, mirror, out, refresh, sha, tell, working
+from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, out, refresh, sha, tell, working
 
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 AGAIN = 300  # seconds before a job is started again when nothing about it changed
 WENT_BACK = "The factory goes back to before"
+HELD = "FACTORY_LOCK"  # how a factory that reloads hands the lock it holds to its new self
+STOPS = (signal.SIGTERM, signal.SIGINT)
 
 
-STATE, ASKED = LOCAL / "loop.json", LOCAL / "asked"  # what the factory that runs here is doing, and what a person asked it to run
+# What the factory that runs here is doing, and what a person asked it to run. The queue is emptied, so it is where no build can have a folder.
+STATE, ASKED = LOCAL / "loop.json", LOCAL / "loop" / "asked"
+
+
+def inherited(path):
+    """The descriptor of the lock that a factory which reloads left open for this one, or None.
+
+    Anyone can set the variable, so it counts only when the descriptor really is that file. The lock is still taken on it afterwards."""
+    try:
+        number = int(os.environ.pop(HELD, ""))
+        return number if os.path.samestat(os.fstat(number), path.stat()) else None
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def scheduled(when):
@@ -82,6 +96,8 @@ class Loop:
             LOCAL.mkdir(exist_ok=True)
             mine.write_text(uuid.uuid4().hex)
         self.id = mine.read_text()
+        self.code = self.seen = self.version()  # of the factory in memory, and the newest one that was looked at
+        self.reload = False
 
     def start(self, *what):
         log = LOCAL / "loop" / f"{'-'.join(what)}.log"
@@ -143,7 +159,7 @@ class Loop:
         self.newest()
         flow.report([" ".join(what) for what in self.running], self.id)
         known, am, most = agents(), {*machine().get("is", [])}, machine().get("at_once", 2)
-        if any(known.get(what[0], {}).get("alone") for what in self.running):
+        if self.reload or any(known.get(what[0], {}).get("alone") for what in self.running):
             return
         self.beside(known, am)
         busy = [what for what in self.running if not known.get(what[0], {}).get("each")]
@@ -202,30 +218,60 @@ class Loop:
             self.page.wait()
         self.page = subprocess.Popen([sys.executable, str(HERE / "factory"), "dashboard", "--quiet"], cwd=PROJECT, start_new_session=True)
 
+    def version(self):
+        return out(["git", "rev-parse", "HEAD:.factory"], PROJECT, check=False).stdout.strip()
+
     def newest(self):
         """The factory itself changes on the base branch too. This folder follows it, unless somebody is working in it."""
-        if out(["git", "branch", "--show-current"], PROJECT) == base() and not out(["git", "status", "--porcelain", "--untracked-files=no"], PROJECT):
-            before = out(["git", "rev-parse", "HEAD:.factory"], PROJECT)
-            out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, as_app(), check=False)
-            if out(["git", "rev-parse", "HEAD:.factory"], PROJECT) != before:
-                print("the factory changed; the next runs use the new one", flush=True)
-                self.show()
+        if out(["git", "branch", "--show-current"], PROJECT) != base() or out(["git", "status", "--porcelain", "--untracked-files=no"], PROJECT):
+            return
+        out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, as_app(), check=False)
+        new = self.version()
+        if new == self.seen:
+            return
+        self.seen, self.reload = new, False
+        if new == self.code:  # it changed back before there was a reload
+            return
+        # One that can't even start would leave nothing running, and nothing to take the change out again.
+        tried = out([sys.executable, HERE / "factory", "agents", "--names"], PROJECT, check=False)
+        if tried.returncode:
+            print(f"the factory changed, but the new one doesn't start, so this one goes on: {last(tried.stderr or tried.stdout, 1500)}", flush=True)
+        else:
+            self.reload = True
+            print("the factory changed; it reloads when what runs now is finished", flush=True)
+
+    def become_new(self, held):
+        """Replaces this process with one that runs the new code. The number stays, and so does the lock, so no other factory can start in between."""
+        self.page.terminate()
+        self.page.wait()
+        os.set_inheritable(held.fileno(), True)
+        os.environ[HELD] = str(held.fileno())
+        sys.stdout.flush()
+        os.execv(sys.executable, [sys.executable, str(HERE / "factory")])
 
     def serve(self):
-        with open(LOCAL / "loop.lock", "w") as f:
+        path = LOCAL / "loop.lock"
+        held = inherited(path)  # there is one when this is a reload
+        with open(path if held is None else held, "w") as f:
+            os.set_inheritable(f.fileno(), False)
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Stuck("the factory is already running here")
-            for number in (signal.SIGTERM, signal.SIGINT):
+            for number in STOPS:
                 signal.signal(number, lambda *_: setattr(self, "stopping", True))
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a reload holds them back until here
+            if held is not None:
+                self.started = (live() or {}).get("started", {})
+                print("reloaded; the new factory runs now", flush=True)
+            else:
+                for old in asked():  # a click was for the factory that ran then
+                    old.unlink(missing_ok=True)
             print(f"{PROJECT.name}: {', '.join(agents())}. Ctrl-C stops it.", flush=True)
-            for old in asked():  # a click was for the factory that ran then
-                old.unlink(missing_ok=True)
             self.save()
             self.show()
             looked, said, wanted = 0, "", []
-            while not self.stopping:
+            while not self.stopping and (self.running or not self.reload):
                 if self.finished():
                     self.save()
                     looked = min(looked, time.time() - 27)  # what comes next needn't wait for the next look
@@ -242,6 +288,9 @@ class Loop:
                             said = str(stuck)
                             print(said, flush=True)
                 time.sleep(1)
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+            if not self.stopping:
+                self.become_new(f)
             for process in [*self.running.values(), self.page]:
                 process.terminate()
             for process in [*self.running.values(), self.page]:

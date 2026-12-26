@@ -6,8 +6,8 @@ from core import records
 from core.basics import BASE, NOTHING, settings, sha
 
 command = settings()["project"].get("full_check")
-head = sha(BASE)
-if not command or records.last_look(os.environ["FACTORY_AGENT"]) == head or records.passed(head, command):
+head, name = sha(BASE), os.environ["FACTORY_AGENT"]
+if not command or records.last_look(name) == head or records.passed(head, command, name):
     print("no long tests are named in factory.toml" if not command else "nothing new since the long tests last ran")
     sys.exit(NOTHING)
 print(f"The long tests are `{command}`.")

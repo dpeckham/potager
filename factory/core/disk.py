@@ -103,6 +103,11 @@ def copy(source, target):
         out(["cp", "-a", "--reflink=auto", source, target])
 
 
+def linked(folder):
+    """Whether one of the factory's folders is reached through a link. What is in it may be anything, such as the project itself."""
+    return LOCAL.is_symlink() or folder.is_symlink()
+
+
 # --- the checkouts, and the builds of the base branch that they start from
 
 def kept():
@@ -112,7 +117,7 @@ def kept():
 
 def built(number):
     """What is known about the build kept for a checkout: its commit, and when it was last made from nothing. Nothing, if there is none, or none is wanted."""
-    if number > kept():  # one may still be there from before, until it is cleared
+    if number > kept() or linked(BUILDS):  # one may still be there from before, until it is cleared
         return None
     about = BUILDS / f"{number}.json"
     try:
@@ -131,6 +136,8 @@ def before(number):
 
 def take(run, only=None):
     """A checkout that nobody uses, as its number and what holds it. The ones with a build come first. Nothing, if `only` that one would do and it is taken."""
+    if CHECKOUTS.is_symlink():
+        raise Stuck(f"{CHECKOUTS} is a link. Take it away, because what is in the folder it leads to would be cleared")
     CHECKOUTS.mkdir(exist_ok=True)
     number = 0
     first = [only] if only else [n for n in range(1, kept() + 1) if built(n)]
@@ -146,7 +153,10 @@ def take(run, only=None):
             continue
         place = CHECKOUTS / str(at)
         if os.path.lexists(place):  # whoever had it last didn't clear up
-            note(*whose(mine), place, f"checkouts/{at}")
+            if linked(CHECKOUTS):  # it may not be a checkout at all
+                mine.close()
+                continue
+            note(*whose(last_run(mine)), place, f"checkouts/{at}")
             if not remove(place):
                 mine.close()
                 continue
@@ -157,10 +167,30 @@ def take(run, only=None):
         return at, mine
 
 
-def whose(held):
-    """Why something was left in a checkout, and by which agent. The lock names the run that had it, and a run that ended by itself took its `pid` away."""
+def last_run(held):
+    """The run that had a checkout last, which its lock names."""
     held.seek(0)
-    run = held.read().strip()
+    return held.read().strip()
+
+
+@contextlib.contextmanager
+def unused(number, dry):
+    """Gives the run that had a checkout last, and nobody can take the checkout meanwhile. Gives nothing if somebody has it.
+
+    `dry` makes and locks no file, so it goes by whether that run still works."""
+    path = CHECKOUTS / f"{number}.lock"
+    if not dry:
+        mine = hold(path)
+        with mine or contextlib.nullcontext():
+            yield last_run(mine) if mine else None
+        return
+    run = path.read_text().strip() if path.is_file() else ""
+    pid = RUNS / run / "pid"
+    yield None if run and pid.is_file() and working(pid.read_text()) else run
+
+
+def whose(run):
+    """Why something was left in a checkout, and by which agent. A run that ended by itself took its `pid` away."""
     return "crashed" if run and (RUNS / run / "pid").exists() else "unclean", agent(run)
 
 
@@ -189,9 +219,8 @@ def measured(count):
 def note(cause, by, path, what):
     """Writes down what is about to be cleared. The `disk` agent adds it up once a day."""
     found = weigh(cause, by, path, what)
-    if found["bytes"]:
-        with lock("bloat"), open(LEDGER, "a") as f:
-            f.write(dumps(found) + "\n")
+    with lock("bloat"), open(LEDGER, "a") as f:
+        f.write(dumps(found) + "\n")
     return found
 
 
@@ -205,17 +234,24 @@ def ledger():
 
 # --- what nobody uses any more
 
-def leftovers():
+def leftovers(dry=False):
     """Everything to clear, one at a time: (cause, agent, path, what it is, how it is taken away). While one is looked at nobody else can take it.
 
     Without a cause it is no bloat, but something that was meant to be there until now. Without a way to take it away it is only told, for a person to decide."""
-    yield from checkouts()
-    yield from builds()
-    yield from runs()
-    yield from copies()
+    for folder in (LOCAL, CHECKOUTS, BUILDS, RUNS, LOCAL / "loop"):
+        if folder.is_symlink():
+            yield "unknown", "", folder, folder.name, None
+    if LOCAL.is_symlink():  # the ledger and the copy of GitHub are in it, so nothing at all is cleared
+        return
+    yield from checkouts(dry)
+    yield from builds(dry)
+    yield from runs(dry)
+    yield from copies(dry)
 
 
-def checkouts():
+def checkouts(dry):
+    if CHECKOUTS.is_symlink():
+        return
     for place in sorted(CHECKOUTS.glob("*")):
         found = re.fullmatch(r"([1-9]\d*)(\.lock|\.pid)?", place.name)
         if not found:
@@ -227,14 +263,14 @@ def checkouts():
         if kind == ".pid":
             yield "surplus", "", place, f"checkouts/{place.name}", remove
             continue
-        mine = hold(CHECKOUTS / f"{number}.lock")
-        if mine:
-            with mine:
-                if os.path.lexists(place):
-                    yield *whose(mine), place, f"checkouts/{place.name}", remove
+        with unused(number, dry) as run:
+            if run is not None and os.path.lexists(place):
+                yield *whose(run), place, f"checkouts/{place.name}", remove
 
 
-def builds():
+def builds(dry):
+    if BUILDS.is_symlink() or CHECKOUTS.is_symlink():  # without the locks nobody can tell whether a build is being copied
+        return
     for place in sorted(BUILDS.glob("*")):
         found = re.fullmatch(r"([1-9]\d*)(\.json)?", place.name)
         if not found:
@@ -242,24 +278,27 @@ def builds():
             continue
         if int(found[1]) <= kept():
             continue
-        CHECKOUTS.mkdir(exist_ok=True)
-        mine = hold(CHECKOUTS / f"{found[1]}.lock")  # whoever has the checkout may be copying it
-        if mine:
-            with mine:
+        if not dry:
+            CHECKOUTS.mkdir(exist_ok=True)
+        with unused(found[1], dry) as run:  # whoever has the checkout may be copying it
+            if run is not None:
                 yield "surplus", "", place, f"main-build/{place.name}", remove
 
 
-def runs():
-    for run in sorted(RUNS.glob("*")):
+def runs(dry):
+    for run in [] if RUNS.is_symlink() else sorted(RUNS.glob("*")):
         if not is_run(run):
             yield "unknown", "", run, f"runs/{run.name}", None
             continue
         pid = run / "pid"
         if pid.exists():
-            mine = None if working(pid.read_text()) else hold(pid)
-            if not mine or time.time() - run.stat().st_mtime < 60:
+            if working(pid.read_text()) or time.time() - run.stat().st_mtime < 60:
                 continue
-            mine.close()
+            if not dry:
+                mine = hold(pid)
+                if not mine:
+                    continue
+                mine.close()
         died = pid.exists()
         for part in ("tmp", "no-login"):
             if (run / part).is_symlink():
@@ -268,12 +307,12 @@ def runs():
                 yield "crashed" if died else "unclean", agent(run.name), run / part, f"{part} of {run.name}", remove
         if time.time() - run.stat().st_mtime > LOGS:
             yield None, "", run, f"the log of {run.name}", remove
-    for log in sorted((LOCAL / "loop").glob("*.log")):
+    for log in [] if (LOCAL / "loop").is_symlink() else sorted((LOCAL / "loop").glob("*.log")):
         if time.time() - log.stat().st_mtime > LOGS:
             yield None, "", log, f"the log {log.name}", remove
 
 
-def copies():
+def copies(dry):
     """The project's other worktrees, which is where people explore. Only what a build makes again goes, and the copy itself only when everything in it is on GitHub."""
     inside, current = users(), None  # whether what is known about GitHub is current. It is asked once, and only if a copy is old enough to go
     for place in worktrees():
@@ -282,7 +321,7 @@ def copies():
             continue
         old = idle > GONE
         if old and current is None:
-            current = ask_github()
+            current = last_known() if dry else ask_github()
         try:
             built, whole = list(output(place)), old and current and spare(place)
         except Stuck as stuck:  # something is wrong with this one, which is no reason to leave the others
@@ -308,14 +347,24 @@ def ask_github():
         return False
 
 
+def last_known():
+    """For a dry run, which changes nothing: whether there is a copy of GitHub from before to go by."""
+    there = MIRROR.is_dir()
+    print("what is on GitHub is as last fetched, and is asked again before an old copy goes" if there else
+          "can't tell which old copies would go, because nothing was fetched from GitHub yet", file=sys.stderr)
+    return there
+
+
 def git(place, *args, check=True):
     return out(["git", "--no-optional-locks", *SAFE, "-C", place, *args], check=check)
 
 
-def names(place, *args):
-    """What git lists with `-z`, each name exactly as it is on the disk. A space at its start or end is part of it, and taking it away names another file."""
+def names(place, *args, whole=False):
+    """What git lists with `-z`, each name exactly as it is on the disk. A space at its start or end is part of it, and taking it away names another file.
+
+    `whole` is for when nothing may be missing: git only warns about a folder it can't read, and lists the rest."""
     done = subprocess.run(["git", "--no-optional-locks", *SAFE, "-C", str(place), *args], capture_output=True)
-    if done.returncode:
+    if done.returncode or whole and done.stderr.strip():
         raise Stuck(f"`git {args[0]}` in {place} failed: {last(os.fsdecode(done.stderr), 1500)}")
     return [os.fsdecode(name) for name in done.stdout.split(b"\0")]
 
@@ -390,6 +439,21 @@ def output(place):
                     yield from without_repositories(folder)[0]
 
 
+def closed_folder(place, but):
+    """A folder that can't be read or emptied, or nothing. Removing a copy with one in it would stop half way, and leave it broken."""
+    todo = [str(place)]
+    while todo:
+        at = todo.pop()
+        try:
+            with os.scandir(at) as inside:
+                todo += [e.path for e in inside if e.is_dir(follow_symlinks=False) and Path(e.path) not in but]
+        except OSError:
+            return at
+        if not os.access(at, os.R_OK | os.W_OK | os.X_OK):
+            return at
+    return None
+
+
 def spare(place):
     """Whether nothing would be lost with a copy: all of it is committed and on GitHub, and what git ignores is also in the main one or can be built.
 
@@ -408,7 +472,9 @@ def spare(place):
     if any((inside / name).exists() for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG")):
         return False
     can_go = set(output(place))
-    for name in names(place, "ls-files", "--others", "--ignored", "--exclude-standard", "-z"):  # every file, and each repository as a folder
+    if closed := closed_folder(place, can_go):  # what can go is opened up when it is taken away
+        raise Stuck(f"{closed} can't be read or emptied")
+    for name in names(place, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", whole=True):  # every file, and each repository as a folder
         path, same = place / name, PROJECT / name
         if not name or any(p in can_go for p in (path, *path.parents)):
             continue
@@ -421,7 +487,7 @@ def spare(place):
 def clean(dry=False, say=print):
     """Clears everything that nobody uses. Returns what it was. `dry` only looks."""
     found = []
-    for cause, by, path, what, take_away in leftovers():
+    for cause, by, path, what, take_away in leftovers(dry):
         try:
             seen = (note if cause and take_away and not dry else weigh)(cause, by, path, what)
             gone = dry or not take_away or take_away(path)
@@ -433,7 +499,7 @@ def clean(dry=False, say=print):
             say(f"left alone, for a person to decide: {seen['what']}: {seen['gb']:.2f} GB, from {CAUSES[cause]}")
             continue
         say(f"{'would clear' if dry else 'cleared' if gone else 'could not clear all of'} {seen['what']}: {seen['gb']:.2f} GB" + (f", from {CAUSES[cause]}" if cause else ""))
-    if not dry:
+    if not dry and not linked(RUNS):
         for run in RUNS.glob("*/pid"):  # what they left is cleared and counted
             if not is_run(run.parent):
                 continue
@@ -460,7 +526,7 @@ def rest():
     parts = {"checkouts": "checkouts", "main-build": "builds", "mirror.git": "mirror", "runs": "logs", "loop": "logs", "logins": "logins"}
     parts |= {name: "caches" for name in own_folders() if name not in parts}
     found, unknown = {"main": size(PROJECT, but=[LOCAL])}, []
-    for path in LOCAL.glob("*"):
+    for path in [] if LOCAL.is_symlink() else LOCAL.glob("*"):
         if path.name in parts:
             found[parts[path.name]] = found.get(parts[path.name], 0) + size(path)
         elif path.is_dir():
@@ -477,6 +543,7 @@ def summed(found):
     space = shutil.disk_usage(LOCAL)
     return {"at": now(), "machine": MACHINE, "bloat": {cause: round(sum(f["gb"] for f in found if f["cause"] == cause), 4) for cause in CAUSES},
             "bytes": {cause: sum(f.get("bytes", round(f["gb"] * GB)) for f in found if f["cause"] == cause) for cause in CAUSES},
+            "count": {cause: sum(f["cause"] == cause for f in found) for cause in CAUSES},
             "found": [{k: f[k] for k in ("cause", "what", "agent", "gb")} for f in sorted(found, key=lambda f: -f["gb"])[:20]],
             "rest": there, "main_output": in_main, "free": round(space.free / GB, 1), "size": round(space.total / GB, 1)}
 
@@ -494,6 +561,6 @@ def keeps_coming(rows, since):
     for cause in CAUSES:
         recent = [r for r in rows if r["at"] > since.get(cause, "")][-3:]
         days = [datetime.date.fromisoformat(r["at"][:10]) for r in recent]
-        if len(recent) == 3 and (days[-1] - days[0]).days == 2 and all(r.get("bytes", r["bloat"]).get(cause, 0) > 0 for r in recent):
+        if len(recent) == 3 and (days[-1] - days[0]).days == 2 and all(r.get("count", r.get("bytes", r["bloat"])).get(cause, 0) > 0 for r in recent):
             found.append(cause)
     return found

@@ -85,7 +85,7 @@ about        = "Reads what was merged, and files an issue for what is wrong. Ano
 when         = "merged"
 tool         = "codex"
 recheck      = { tool = "claude" }  # who looks at what this reviewer repaired itself
-before_merge = []         # what can't wait: a pull request that changes one of these files is reviewed before it is merged. ["migrations/*", "*/auth/*"], or ["*"] for all
+before_merge = []         # what can't wait: a pull request that changes one of these files is reviewed before it is merged. ["migrations/*", "*/auth/*"], or ["*"] for all. A change to .factory always is
 may_fix      = "trivial"  # then it can make a small repair itself. "never" sends everything back. The dashboard shows how that works out
 fix_lines    = 20         # how much is small. It also can't touch tests, the check, or files that the pull request leaves alone
 

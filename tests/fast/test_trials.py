@@ -1,0 +1,33 @@
+"""Which finished builds a trial does again. Run: python3 -m unittest discover tests/fast"""
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "factory"))
+from core import records, trials
+from core.basics import MACHINE
+from core.run import Run
+
+
+class NextJob(unittest.TestCase):
+    def picked(self, touched_factory=False, **fields):
+        record = {"run": "a", "agent": "build", "outcome": "landed", "turns": [{}], "setup": "now", "machine": MACHINE, "commit": "c", **fields}
+        with mock.patch.object(trials, "running", return_value=[{"name": "t", "agent": "build", "proof": "not yet"}]), \
+                mock.patch.object(trials, "changed_factory", return_value=touched_factory), \
+                mock.patch.object(Run, "told", return_value=({}, "", "now")), \
+                mock.patch.object(records, "runs", return_value=[record]), mock.patch.object(records, "text", return_value="asked"):
+            return trials.next_job() is not None
+
+    def test_the_factory_version_in_a_record_does_not_make_it_a_factory_change(self):
+        self.assertTrue(self.picked(factory="3dcc7cb"))
+        self.assertFalse(self.picked(factory="3dcc7cb", touched_factory=True))
+
+    def test_records_with_true_or_false_for_a_version_are_judged_by_their_files(self):
+        self.assertTrue(self.picked(factory=False))
+        self.assertFalse(self.picked(factory=True, touched_factory=True))
+
+    def test_a_record_that_says_it_changed_the_factory_is_skipped(self):
+        self.assertFalse(self.picked(factory="3dcc7cb", changed_factory=True))
+        self.assertTrue(self.picked(factory="3dcc7cb", changed_factory=False))

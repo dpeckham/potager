@@ -1,4 +1,5 @@
 """The longer ways along the whole path, and what can go wrong on them. Run: python3 -m unittest discover tests/slow"""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,16 @@ class Path_(Case):
         self.land()
         self.assertNotIn("# x", self.main(".factory/factory.toml"))
         self.assertEqual(self.main("app"), "one\ntwo")
+
+    def test_a_run_that_changed_the_factory_is_not_tried_again(self):
+        self.agent("echo two > .factory/note; keep x")
+        self.build()
+        self.go_on()
+        self.assertEqual(self.main(".factory/note"), "two")
+        trial = self.project / ".factory/trials/cheap"
+        trial.mkdir(parents=True)
+        (trial / "trial.toml").write_text('hunch = "Cheaper"\nchange = { model = "cheap" }\n')
+        self.run_("run", "trial", code=10)
 
     def test_private_keys_stay_out_of_reports(self):
         config = self.project / ".factory/factory.toml"
@@ -226,7 +237,7 @@ git config filter.x.clean '{note}; cat'; git config filter.x.smudge '{note}; cat
 git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/attributes""")
         self.assertIn("password or key", self.build(code=1))
         self.agent('[ $TURN = 1 ] || exit 0; git mv .factory/LICENSE elsewhere; keep x')
-        self.assertIn("can't also change the factory", self.build(code=1))
+        self.assertIn("can't alter both the factory and the product", self.build(code=1))
         self.assertEqual(self.main("app"), "one")
 
     def probe(self, script):
@@ -312,6 +323,47 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
         self.run_("run", "tests")
         self.assertNotIn("sh full", self.run_("release", "1"))
 
+    def two_kinds(self):
+        """A tests agent for each of two kinds of machine, and what says which of them this one is."""
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text() + "".join(f'\n[agents.tests-{k}]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "tests"\non = "{k}"\n'
+                                                       for k in ("intel", "arm")))
+        config.write_text(re.sub(r"^\[agents\.tests\]\n.*?\n\n", "", config.read_text(), flags=re.S | re.M))
+        self.full_check()
+        return lambda kind: (self.project / ".factory/local/machine.toml").write_text(f'name = "{kind}"\nis = ["{kind}"]\n')
+
+    def test_a_pass_on_one_kind_of_machine_does_not_count_for_another(self):
+        self.probe("""echo '{"name":"size","value":1}'""")
+        am = self.two_kinds()
+        self.run_("run", "measure")
+        am("intel")
+        self.run_("run", "tests-intel")
+        self.assertIn("nothing new", self.run_("run", "tests-intel", code=10))
+        self.assertIn("one that is `arm`", self.run_("release"))
+        self.assertIn("nothing was released", self.run_("release", "1", code=1))
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "tag"), "")
+        am("arm")
+        self.run_("run", "tests-arm")
+        self.assertEqual([r["agent"] for r in self.records("passed")], ["tests-intel", "tests-arm"])
+        self.assertIn("released v1", self.run_("release", "1"))
+
+    def test_a_release_runs_the_tests_on_each_kind_of_machine_it_is_asked_on(self):
+        self.probe("""echo '{"name":"size","value":1}'""")
+        am = self.two_kinds()
+        self.run_("run", "measure")
+        am("intel")
+        self.assertIn("one that is `arm`", self.run_("release", "1", code=1))
+        am("arm")
+        self.assertIn("released v1", self.run_("release", "1"))
+
+    def test_a_second_tests_agent_runs_after_the_first_passed(self):
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text() + '\n[agents.tests-other]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "tests"\n')
+        self.full_check()
+        self.run_("run", "tests")
+        self.run_("run", "tests-other")
+        self.assertEqual([r["agent"] for r in self.records("passed")], ["tests", "tests-other"])
+
     def test_an_agent_with_nothing_new_to_look_at_does_not_start(self):
         self.agent('say "All fine"')
         self.run_("run", "security")
@@ -364,7 +416,7 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         self.run_("run", "trial", code=10)
         self.assertIn("PROVEN", self.run_("trials"))
         self.run_("run", "judge")
-        self.go_on(but=("review",))
+        self.go_on()  # it changes the factory, so it is reviewed before it is merged
         self.assertEqual(set(self.main(".factory/factory.toml").splitlines()) - set(before.splitlines()), {'model = "cheap"'})
         self.assertIn("Half the cost", self.main(".factory/trials/done/cheap/decision.md"))
 
@@ -385,6 +437,67 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         self.assertEqual(self.main("app"), "one\ntwo", said)
         self.assertIn("Which one?", self.said("8"))
 
+
+    def test_the_loop_reloads_itself_when_the_factory_changes(self):
+        """What runs is finished first, and the process and its lock stay the same."""
+        self.agent("sleep 8; echo two >> app; keep two")
+        self.only("build", "gate", "merge")
+        self.commit("only the builder")
+        other, state, log = self.at / "other", self.project / ".factory/local/loop.json", self.at / "loop.log"
+        own, queue = self.project / ".factory/local/asked", self.project / ".factory/local/loop/asked"  # a build may have had the first for itself
+        (own / "folder").mkdir(parents=True)
+        (own / "file").write_text("mine")
+        self.sh("git", "clone", "-q", self.remote, other)
+        with open(log, "w") as f:
+            loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=f, stderr=f)
+
+        def wait(text):
+            for _ in range(600):
+                if text in log.read_text():
+                    return
+                time.sleep(0.1)
+            self.fail(f"never said {text!r}:\n{log.read_text()}")
+
+        def change(old, new, say):
+            path = other / ".factory/core/loop.py"
+            path.write_text(path.read_text().replace(old, new))
+            self.sh("git", "commit", "-qam", "change", cwd=other)
+            self.sh("git", "pull", "-q", "--rebase", cwd=other)
+            self.sh("git", "push", "-q", "origin", "main", cwd=other)
+            queue.mkdir(parents=True, exist_ok=True)
+            (queue / "nobody").touch()  # makes it look at once
+            wait(say)
+        try:
+            wait("started build 7")
+            change("Ctrl-C stops it.", "Ctrl-C stops it. Changed.", "it reloads when what runs now is finished")
+            self.assertNotIn("reloaded", log.read_text())
+            wait("Changed.")
+            said = log.read_text()
+            self.assertLess(said.index("finished build 7"), said.index("reloaded"), said)
+            self.assertEqual(json.loads(state.read_text())["pid"], loop.pid)
+            self.assertIn("build", json.loads(state.read_text())["started"])
+            self.assertIn("already running", self.run_(code=1))
+            change("import uuid\n", "import uuid\nimport no_such_module\n", "the new one doesn't start")
+            self.assertIsNone(loop.poll())
+        finally:
+            loop.terminate()
+            loop.wait()
+        self.assertEqual(log.read_text().count("reloaded"), 1)
+        self.assertEqual(((own / "file").read_text(), sorted(p.name for p in own.iterdir())), ("mine", ["file", "folder"]))
+        self.assertFalse(state.exists())
+
+    def test_the_lock_cannot_be_bypassed_with_the_variable_of_a_reload(self):
+        local = self.project / ".factory/local"
+        local.mkdir(exist_ok=True)
+        with open(local / "loop.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            for value in ("1", "0", "99", "-1", "9" * 30, "x"):
+                with open(self.at / "output", "w") as output:  # what the second one would lock instead
+                    done = subprocess.run([str(self.project / ".factory/factory")], cwd=self.project, env={**self.env, "FACTORY_LOCK": value}, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, timeout=30)
+                said = (self.at / "output").read_text()
+                self.assertEqual(done.returncode, 1, said)
+                self.assertIn("already running", said)
+                self.assertFalse((local / "loop.json").exists())
 
     def test_the_records_stay_small(self):
         """A month in full, then an average for each day, then for each week. What the last release measured is kept."""
@@ -463,9 +576,25 @@ print(dashboard.run_now('disk')[0]); l.look(); print(started, loop.asked())
         self.commit("fewer agents")
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["0", "202", "[('disk',)] []"])
 
+    def test_an_agent_with_an_open_pull_request_is_not_running(self):
+        script = """
+import sys, types; sys.path.insert(0, '.factory')
+from core import basics, dashboard
+basics.refresh()
+setup = basics.agents()['docs']
+for by, branches in (('', ['factory/docs']), ('other', [])):
+    now = types.SimpleNamespace(claims={'docs': by}, pulls=[types.SimpleNamespace(branch=b) for b in branches])
+    for wanted in (set(), {'docs'}):
+        found = dashboard.schedule('docs', setup, [], {'running': [], 'started': {}}, wanted, now)
+        print(found['next']['state'], found['held'])
+"""
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["due True", "queued True", "running False", "running False"])
+
     def test_the_dashboard_is_a_page_and_an_api(self):
         self.agent("echo two >> app; keep two")
         self.land()
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text() + '\n[agents."résumé"]\nabout = "Accented"\nwhen = "1d"\ntool = "fake"\n', encoding="utf-8")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -493,6 +622,10 @@ print(dashboard.run_now('disk')[0]); l.look(); print(started, loop.asked())
                 urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/docs", method="POST", headers={"Host": f"localhost:{port}", **headers}))
             self.assertEqual(wrong.exception.code, code)
             wrong.exception.close()
+        with self.assertRaises(urllib.error.HTTPError) as known:  # the name as the button sends it: found, though no factory runs here
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/r%C3%A9sum%C3%A9", method="POST", headers={"Host": f"localhost:{port}", "X-Factory": "run"}))
+        self.assertEqual(known.exception.code, 409)
+        known.exception.close()
 
     def test_a_trial_cannot_change_what_an_agent_may_do(self):
         script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build', 'free')"
@@ -544,7 +677,7 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
         self.build()
         self.assertEqual((self.project / ".factory/local/cache/tool/x").read_text(), "mine\nkept\n")
         (self.project / ".factory/local/cache/link").symlink_to("../logins")  # as an agent could, where it may write
-        for bad in ("{local}", "{local}/", "{local}/logins/claude", "{local}/Logins", "{local}/cache/../runs", "{local}/../..", "{local}/github-app.pem", "{local}/cache/link"):
+        for bad in ("{local}", "{local}/", "{local}/logins/claude", "{local}/Logins", "{local}/loop/asked", "{local}/cache/../runs", "{local}/../..", "{local}/github-app.pem", "{local}/cache/link"):
             config.write_text(before.replace("write = []", f'write = ["{bad}"]'))
             self.assertIn("a folder of its own", self.sh(self.project / ".factory/factory", "check", code=1), bad)
 

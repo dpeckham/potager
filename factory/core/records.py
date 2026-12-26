@@ -4,7 +4,7 @@
   averages/day/       one average a day for every number, for the last 3 months
   averages/week/      one average a week, for the last 12 months
   kept/               the few older lines still needed: the last release's numbers, where each agent last looked,
-                      and the last commit that all the tests passed on
+                      and each tests agent's and release's last pass of all the tests
 
 It doesn't grow for ever. What is older than that is taken out, and each month the branch starts a new history.
 """
@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from . import phases
-from .basics import BASE, HERE, MACHINE, Stuck, dumps, hidden, last, lock, mirror, sha
+from .basics import BASE, HERE, MACHINE, Stuck, agents, dumps, hidden, last, lock, machine, mirror, sha
 
 BRANCH, REF = "factory-records", "refs/remotes/origin/factory-records"
 ABOUT = "# What the factory did\n\n" + "\n".join(line.strip() for line in __doc__.strip().splitlines()[2:]) + "\n\n`factory dashboard` draws it.\n"
@@ -174,19 +174,36 @@ def kept(parent, gone, rows):
             commits.add((r["machine"], release))
     commits |= set() if release else set(first.items())
     passes = sorted(lines(parent, [p for p in paths(parent) if p == "kept/passed.jsonl" or p in gone and p.endswith("/passed.jsonl")]), key=lambda r: r["at"])
-    return {"kept/passed.jsonl": passes[-1:], "kept/runs.jsonl": [r for r in leaving["runs"] if r["run"] in need],
+    passes = {(r.get("agent", ""), *r.get("is", [])): r for r in passes}  # the newest of each agent, and of each kind of machine released from
+    return {"kept/passed.jsonl": list(passes.values()), "kept/runs.jsonl": [r for r in leaving["runs"] if r["run"] in need],
             "kept/numbers.jsonl": [r for r in leaving["numbers"] if (r["machine"], r["commit"]) in commits]}
 
 
 # --- what the records say
 
-def passed(commit, command):
-    """Whether all the tests, run with this command, have passed on exactly this commit, on any machine."""
-    return any(r["commit"] == commit and r["command"] == command for r in read("passed"))
+def testers():
+    """The agents that run all the tests. Without any, [""]: then only a release runs them."""
+    return [name for name, setup in agents().items() if setup.get("folder", name) == "tests"] or [""]
 
 
-def note_pass(commit, command):
-    add({"passed": [{"commit": commit, "command": command, "machine": MACHINE, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]})
+def passed(commit, command, name):
+    """Whether all the tests, run with this command, have passed on exactly this commit for this tests agent: run by it, or before a release,
+    and either way on a kind of machine that it may run on. A pass of another agent says nothing about this one's machines."""
+    on = agents().get(name, {}).get("on")
+    return any(r["commit"] == commit and r["command"] == command and r.get("agent", "") in (name, "") and (not on or on in r.get("is", []))
+               for r in read("passed"))
+
+
+def untested(commit, command):
+    """The tests agents that all the tests haven't passed for on this commit."""
+    return [name for name in testers() if not passed(commit, command, name)]
+
+
+def note_pass(commit, command, agent=""):
+    """`agent` is the tests agent that ran them. None did before a release."""
+    add({"passed": [{"commit": commit, "command": command, "agent": agent, "machine": MACHINE, "is": machine().get("is", []),
+                     "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]})
+
 
 def looked(r):
     return r.get("looked") and not r.get("trial") and r["outcome"] != "stuck"
