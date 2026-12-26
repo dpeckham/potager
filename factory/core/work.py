@@ -124,9 +124,18 @@ class Work:
         if disk.built(self.seat) and not fresh and not alone:  # a build of a later commit would show what came after
             try:
                 disk.copy(disk.BUILDS / str(self.seat), self.place)
+                self.set_up(start)
+                return True
             except Stuck as stuck:  # it is slower without, and no reason to stop
                 self.say(f"starting without the build of the base branch: {stuck}")
-                disk.remove(self.place)
+                (disk.BUILDS / f"{self.seat}.json").unlink(missing_ok=True)  # so that it is made again
+                if not disk.remove(self.place):
+                    raise
+        self.set_up(start)
+        return True
+
+    def set_up(self, start):
+        """Puts the checkout at `start`, on top of the build that was copied there, if one was."""
         if not self.place.is_dir():
             self.place.mkdir()
             self.git("init", "-q")
@@ -137,10 +146,9 @@ class Work:
         self.git("checkout", "-q", "-f", "--detach", BASE)
         self.git("clean", "-qfd")
         self.fetch()
-        if alone:
+        if self.alone:
             self.git("reflog", "expire", "--expire=now", "--all")
         self.start = self.git("rev-parse", "HEAD")
-        return True
 
     def keep(self, made):
         """Puts this checkout, with what was built in it, in the place of the build that jobs start from. `made` is when that was last built from nothing."""
@@ -155,8 +163,11 @@ class Work:
         about.write_text(json.dumps({"commit": self.base, "made": made}))
 
     def git(self, *args, check=True):
-        """git in a checkout. It does what the setup there says, which can be to start a program, and an agent can write that. So it is in the sandbox too."""
-        done = out([*self.shield("--write", self.place, *(["--read", MIRROR] if args[0] == "fetch" else [])), "git", *SAFE, *args], self.place, self.env(), check=False)
+        """git in a checkout. It does what the setup there says, which can be to start a program, and an agent can write that. So it is in the sandbox too.
+
+        It is told where the repository is: left to look for one, it goes upwards, and finds the project's when the checkout's own is damaged."""
+        own = [f"--git-dir={self.place / '.git'}", f"--work-tree={self.place}"]
+        done = out([*self.shield("--write", self.place, *(["--read", MIRROR] if args[0] == "fetch" else [])), "git", *SAFE, *own, *args], self.place, self.env(), check=False)
         if check and done.returncode:
             raise Stuck(f"`git {args[0]}` in the checkout failed: {last(done.stderr or done.stdout, 1500)}")
         return done.stdout.strip() if check else done

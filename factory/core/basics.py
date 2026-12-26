@@ -1,5 +1,6 @@
 """What everything here shares: this project, its settings, git and GitHub."""
 import contextlib
+import errno
 import fcntl
 import functools
 import json
@@ -125,14 +126,30 @@ def as_app(who="builder"):
 @contextlib.contextmanager
 def lock(name):
     LOCAL.mkdir(exist_ok=True)
-    with open(LOCAL / f"{name}.lock", "w") as f:
+    with own_file(LOCAL / f"{name}.lock") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
 
+def own_file(path):
+    """Opens a file of the factory's own to write in, and makes it if needed. Never through a link, or a second name of another file, because
+    what is written would replace what may be somebody's only copy of something."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+    try:
+        f = os.fdopen(os.open(path, flags, 0o666), "a+")
+    except OSError as error:
+        if error.errno != errno.ELOOP:
+            raise
+        raise Stuck(f"{path} is a link. Take it away")
+    if os.fstat(f.fileno()).st_nlink > 1:
+        f.close()
+        raise Stuck(f"{path} is also another file. Take it away")
+    return f
+
+
 def hold(path, wait=False):
     """A file that only one run at a time can hold, or nothing if another one has it. It is let go when it is closed, and also when the run dies."""
-    f = open(path, "a+")
+    f = own_file(path)
     try:
         fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:

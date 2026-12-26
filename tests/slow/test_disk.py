@@ -165,6 +165,33 @@ class Disk(Case):
         self.assertEqual(list((self.local / "main-build").iterdir()), [])
         self.assertIn("nothing to build", self.run_("run", "prebuild", code=10))
 
+    def test_a_damaged_build_does_not_touch_the_project(self):
+        self.prebuilds("true\n", at_once=1)
+        self.run_("run", "prebuild")
+        self.sh("git", "branch", "mine")
+        (self.project / "app").write_text("not committed\n")
+        build = self.local / "main-build/1"
+        start = "from core import basics, work; basics.refresh(); w = work.Work('build'); w.checkout(basics.BASE); print((w.place / '.git').is_dir()); w.close()"
+
+        def harmed():
+            return (self.project / "app").read_text() != "not committed\n" or "mine" not in self.sh("git", "branch")
+        for damage in (f'rm -rf "{build}"; ln -s "{self.project}" "{build}"', f'rm -rf "{build}"; mkdir "{build}"',
+                       f'rm -rf "{build}/.git/refs"; ln -s "{self.project}/.git/refs" "{build}/.git/refs"',
+                       f'echo "{self.project}/.git" > "{build}/.git/commondir"', f'echo nonsense > "{build}/.git/HEAD"'):
+            self.sh("sh", "-c", damage)
+            self.assertIn("True", self.python(start), damage)
+            self.assertFalse(harmed(), damage)
+            self.run_("run", "prebuild")
+
+    def test_a_lock_that_is_a_link_is_not_written_to(self):
+        notes = self.project / "notes"
+        notes.write_text("only copy\n")
+        (self.local / "checkouts").mkdir(parents=True, exist_ok=True)
+        (self.local / "checkouts/1.lock").symlink_to(notes)
+        self.assertIn("checkouts/1.lock", self.run_("clean"))
+        self.assertEqual(self.python("from core import disk; print(disk.take('x')[0])").strip(), "2")
+        self.assertEqual(notes.read_text(), "only copy\n")
+
     # --- copies for exploring
 
     def lab(self, name="idea"):
@@ -300,6 +327,27 @@ class Disk(Case):
         (broken / ".git").write_text("gitdir: /nowhere\n")
         self.assertIn("is left alone", self.clean(30))
         self.assertEqual(((broken / "target").exists(), (place / "target").exists()), (True, False))
+
+    def test_a_secret_made_while_a_copy_is_cleared_keeps_it(self):
+        place = self.lab()
+        for gone in ("mine", ".env"):
+            self.sh("rm", "-rf", place / gone)
+        self.python(self.old(30) + f"""from core import disk
+was = disk.remove
+def removing(path):
+    (disk.Path({str(place)!r}) / '.env').write_text('new')
+    return was(path)
+disk.remove = removing
+disk.clean()""")
+        self.assertEqual((place / ".env").read_text(), "new")
+
+    def test_a_link_where_a_worktree_was_is_not_followed(self):
+        kept, moved = self.lab("kept"), self.lab("moved")
+        self.sh("git", "worktree", "lock", kept)
+        moved.rename(self.at / "elsewhere")
+        moved.symlink_to(kept)
+        self.clean(30)
+        self.assertTrue((kept / "target/x/built").exists())
 
     def test_a_copy_that_a_program_works_in_is_left_alone(self):
         place = self.lab()

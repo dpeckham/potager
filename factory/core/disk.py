@@ -108,6 +108,15 @@ def linked(folder):
     return LOCAL.is_symlink() or folder.is_symlink()
 
 
+def plain(path):
+    """Whether a file of the factory's can be written to: it isn't there yet, or is a file with no other name. A link may lead to somebody's notes."""
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    return stat.S_ISREG(found.st_mode) and found.st_nlink <= 1
+
+
 # --- the checkouts, and the builds of the base branch that they start from
 
 def kept():
@@ -121,9 +130,24 @@ def built(number):
         return None
     about = BUILDS / f"{number}.json"
     try:
-        return json.loads(about.read_text()) if (BUILDS / str(number)).is_dir() else None
+        return json.loads(about.read_text()) if sound(BUILDS / str(number)) else None
     except (OSError, ValueError):
         return None
+
+
+def sound(build):
+    """Whether a saved build is a checkout with a repository of its own, so that git in a copy of it reaches nothing else, such as the project."""
+    repository = build / ".git"
+    if build.is_symlink() or repository.is_symlink() or (repository / "commondir").exists():
+        return False
+    if not (repository / "HEAD").is_file() or not all((repository / name).is_dir() for name in ("objects", "refs")):
+        return False
+    for at, folders, files in os.walk(repository):
+        if at == str(repository) and "hooks" in folders:  # git is told to run none, and tools link theirs in
+            folders.remove("hooks")
+        if any(os.path.islink(os.path.join(at, name)) for name in folders + files):
+            return False
+    return True
 
 
 def before(number):
@@ -148,7 +172,8 @@ def take(run, only=None):
             return None
         else:
             at = number = number + 1
-        mine = None if before(at) else hold(CHECKOUTS / f"{at}.lock")
+        held = CHECKOUTS / f"{at}.lock"
+        mine = hold(held) if plain(held) and not before(at) else None
         if not mine:
             continue
         place = CHECKOUTS / str(at)
@@ -179,6 +204,9 @@ def unused(number, dry):
 
     `dry` makes and locks no file, so it goes by whether that run still works."""
     path = CHECKOUTS / f"{number}.lock"
+    if not plain(path):  # nobody can tell who has it
+        yield None
+        return
     if not dry:
         mine = hold(path)
         with mine or contextlib.nullcontext():
@@ -219,6 +247,8 @@ def measured(count):
 def note(cause, by, path, what):
     """Writes down what is about to be cleared. The `disk` agent adds it up once a day."""
     found = weigh(cause, by, path, what)
+    if not plain(LEDGER):  # `leftovers` says so
+        return found
     with lock("bloat"), open(LEDGER, "a") as f:
         f.write(dumps(found) + "\n")
     return found
@@ -229,6 +259,8 @@ def now():
 
 
 def ledger():
+    if linked(LEDGER) or not plain(LEDGER):
+        return []
     return [json.loads(line) for line in LEDGER.read_text().splitlines()] if LEDGER.is_file() else []
 
 
@@ -243,6 +275,8 @@ def leftovers(dry=False):
             yield "unknown", "", folder, folder.name, None
     if LOCAL.is_symlink():  # the ledger and the copy of GitHub are in it, so nothing at all is cleared
         return
+    if not plain(LEDGER):
+        yield "unknown", "", LEDGER, LEDGER.name, None
     yield from checkouts(dry)
     yield from builds(dry)
     yield from runs(dry)
@@ -254,7 +288,7 @@ def checkouts(dry):
         return
     for place in sorted(CHECKOUTS.glob("*")):
         found = re.fullmatch(r"([1-9]\d*)(\.lock|\.pid)?", place.name)
-        if not found:
+        if not found or found[2] == ".lock" and not plain(place):
             yield "unknown", "", place, f"checkouts/{place.name}", None
             continue
         number, kind = found.groups()
@@ -291,6 +325,9 @@ def runs(dry):
             yield "unknown", "", run, f"runs/{run.name}", None
             continue
         pid = run / "pid"
+        if not plain(pid):
+            yield "unknown", "", pid, f"pid of {run.name}", None
+            continue
         if pid.exists():
             if working(pid.read_text()) or time.time() - run.stat().st_mtime < 60:
                 continue
@@ -315,7 +352,11 @@ def runs(dry):
 def copies(dry):
     """The project's other worktrees, which is where people explore. Only what a build makes again goes, and the copy itself only when everything in it is on GitHub."""
     inside, current = users(), None  # whether what is known about GitHub is current. It is asked once, and only if a copy is old enough to go
-    for place in worktrees():
+    for place, itself in worktrees():
+        if not itself:
+            print(f"{place} is left alone: it isn't the worktree that git has there", file=sys.stderr)
+            yield "unknown", "", place, place.name, None
+            continue
         idle = time.time() - look(place)[1]
         if idle < IDLE or inside is None or any(Path(p).is_relative_to(place) for p in inside):
             continue
@@ -332,9 +373,17 @@ def copies(dry):
         for folder in built:
             yield "lab", "", folder, f"{place.name}/{folder.relative_to(place)}", remove
         if whole:
-            yield "lab", "", place, place.name, lambda path: git(PROJECT, "worktree", "remove", path, check=False).returncode == 0
+            yield "lab", "", place, place.name, take_copy
         elif old and current:
             yield "unknown", "", place, place.name, None
+
+
+def take_copy(place):
+    """Removes a worktree. Whether it may go is asked again first, because clearing what was built can take long, and somebody may have come back."""
+    inside = users()
+    if inside is None or any(Path(p).is_relative_to(place) for p in inside) or not spare(place):
+        return False
+    return git(PROJECT, "worktree", "remove", place, check=False).returncode == 0
 
 
 def ask_github():
@@ -370,7 +419,8 @@ def names(place, *args, whole=False):
 
 
 def worktrees():
-    """The ones somebody made beside the main one. Never the main one, this one, or one that was locked to keep it."""
+    """The ones somebody made beside the main one, each with whether its folder is still itself. Never the main one, this one, or one that was locked to
+    keep it."""
     entries = [{}]
     for line in names(PROJECT, "worktree", "list", "--porcelain", "-z"):
         if line:
@@ -380,8 +430,23 @@ def worktrees():
             entries.append({})
     for lines in entries[1:]:
         place = Path(lines.get("worktree", ""))
-        if lines and not {"locked", "prunable", "bare"} & set(lines) and (place / ".git").is_file() and not PROJECT.is_relative_to(place) and not place.is_relative_to(LOCAL):
-            yield place.resolve()
+        if not lines or {"locked", "prunable", "bare"} & set(lines) or not (place / ".git").is_file():
+            continue
+        if not belongs(place):  # something else was put or linked where it was, and nothing there may be touched
+            yield place, False
+        elif not PROJECT.is_relative_to(place) and not place.is_relative_to(LOCAL):
+            yield place, True
+
+
+def belongs(place):
+    """Whether what is at a worktree's path is that worktree: no link is on the way, and git's notes on it lead back to the same path."""
+    try:
+        if place.resolve() != place:
+            return False
+        notes = place / (place / ".git").read_text().removeprefix("gitdir:").strip()
+        return (notes / (notes / "gitdir").read_text().strip()).resolve() == place / ".git"
+    except (OSError, ValueError):
+        return False
 
 
 def users():
@@ -501,7 +566,7 @@ def clean(dry=False, say=print):
         say(f"{'would clear' if dry else 'cleared' if gone else 'could not clear all of'} {seen['what']}: {seen['gb']:.2f} GB" + (f", from {CAUSES[cause]}" if cause else ""))
     if not dry and not linked(RUNS):
         for run in RUNS.glob("*/pid"):  # what they left is cleared and counted
-            if not is_run(run.parent):
+            if not is_run(run.parent) or not plain(run):
                 continue
             mine = None if working(run.read_text()) else hold(run)
             if mine and time.time() - run.parent.stat().st_mtime >= 60:
@@ -550,6 +615,8 @@ def summed(found):
 
 def forget(count):
     """Takes what was added up out of the ledger, and leaves what was found meanwhile."""
+    if linked(LEDGER) or not plain(LEDGER):
+        return
     with lock("bloat"):
         left = ledger()[count:]
         LEDGER.write_text("".join(dumps(f) + "\n" for f in left))
