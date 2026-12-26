@@ -1,6 +1,6 @@
-{"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 2487.0, "n": 38}
+{"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 2551.0, "n": 39}
 {"of": "number", "name": "tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 1406.0, "n": 16}
-{"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 94645.0, "n": 37}
+{"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 97377.0, "n": 38}
 {"of": "agent", "name": "minutes", "agent": "measure", "sum": 3.9835, "n": 13}
 {"of": "agent", "name": "minutes", "agent": "gate", "sum": 20.15, "n": 9}
 {"of": "agent", "name": "minutes", "agent": "merge", "sum": 5.5834, "n": 37}
@@ -27,9 +27,9 @@
 {"of": "agent", "name": "minutes", "agent": "improver", "sum": 4.8167, "n": 1}
 {"of": "agent", "name": "cost", "agent": "improver", "sum": 0.1711, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "trial", "sum": 6.2667, "n": 1}
-{"of": "number", "name": "fast tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 295.0, "n": 21}
-{"of": "number", "name": "slow tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 1975.0, "n": 21}
-{"of": "number", "name": "fast check", "machine": "factory1", "unit": "s", "better": "lower", "group": "Speed", "sum": 104.5, "n": 21}
+{"of": "number", "name": "fast tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 312.0, "n": 22}
+{"of": "number", "name": "slow tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 2076.0, "n": 22}
+{"of": "number", "name": "fast check", "machine": "factory1", "unit": "s", "better": "lower", "group": "Speed", "sum": 109.5, "n": 22}
 {"of": "agent", "name": "minutes", "agent": "style", "sum": 2.45, "n": 1}
 {"of": "agent", "name": "cost", "agent": "style", "sum": 0.6075, "n": 1}
 {"of": "agent", "name": "minutes", "agent": "tests", "sum": 5.4667, "n": 1}
