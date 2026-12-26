@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import tomllib
 
@@ -192,14 +193,27 @@ def in_mirror():
 
 
 def own_mirror():
-    """Whether the copy of GitHub is there as a bare repository with all of its own, so that nothing done to it reaches another one, such as the project's."""
-    if MIRROR.is_symlink() or os.path.lexists(MIRROR / "commondir"):
+    """Whether the copy of GitHub is there as a bare repository with all of its own, so that nothing done to it reaches another one, such as the project's,
+    or any other file. A checkout can keep its repository anywhere, also here, so git has to say that this one is bare."""
+    objects = MIRROR / "objects"
+    if MIRROR.is_symlink() or objects.is_symlink() or os.path.lexists(MIRROR / "commondir"):
         return False
     if not (MIRROR / "HEAD").is_file() or not all((MIRROR / name).is_dir() for name in ("objects", "refs")):
         return False
-    links = [p for p in [*MIRROR.iterdir(), *(MIRROR / "objects").iterdir()] if p.name != "hooks" and p.is_symlink()]
-    return not links and not any(os.path.islink(os.path.join(at, name)) for part in ("refs", "logs")
-                                 for at, folders, files in os.walk(MIRROR / part) for name in folders + files)
+    if any(p.is_symlink() for p in objects.iterdir()):
+        return False
+    for at, folders, files in os.walk(MIRROR):
+        if at == str(MIRROR):  # git never writes into an object that is there, and is told to run no hooks
+            folders[:] = [name for name in folders if name not in ("objects", "hooks")]
+        for name in folders + files:
+            try:
+                found = os.lstat(os.path.join(at, name))
+            except FileNotFoundError:  # git took it away meanwhile
+                continue
+            # what is written into a second name of a file replaces what is under the first
+            if name != "hooks" and (stat.S_ISLNK(found.st_mode) or stat.S_ISREG(found.st_mode) and found.st_nlink > 1):
+                return False
+    return out(["git", "config", "--file", MIRROR / "config", "--type=bool", "core.bare"], check=False).stdout.strip() == "true"
 
 
 def refresh():

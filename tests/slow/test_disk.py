@@ -415,11 +415,46 @@ disk.clean()""")
         self.sh("git", "tag", "only-here")
         config, mirror = (self.project / ".git/config").read_text(), self.local / "mirror.git"
         for damage in (f'mkdir "{mirror}"', f'ln -s "{self.project}/.git" "{mirror}"',
-                       f'git init -q --bare "{mirror}"; rm -rf "{mirror}/refs"; ln -s "{self.project}/.git/refs" "{mirror}/refs"'):
+                       f'git init -q --bare "{mirror}"; rm -rf "{mirror}/refs"; ln -s "{self.project}/.git/refs" "{mirror}/refs"',
+                       f'git init -q --separate-git-dir="{mirror}" "{self.at}/other"',
+                       f'git init -q --bare "{mirror}"; echo mine > "{self.project}/notes"; ln "{self.project}/notes" "{mirror}/FETCH_HEAD"'):
             self.sh("sh", "-c", f'rm -rf "{mirror}"; {damage}')
             for script in ("disk.clean(dry=True)", "disk.clean()"):
                 self.assertIn("left alone, for a person to decide: mirror.git:", self.python(self.old(30) + "from core import disk; " + script))
             self.assertEqual(((self.project / ".git/config").read_text(), self.sh("git", "tag").split(), place.exists()), (config, ["only-here"], True), damage)
+
+    def test_a_folder_named_like_a_note_of_the_factory_is_left(self):
+        mine = [self.local / "checkouts/1.pid/only", self.local / "main-build/5.json/only", self.local / "checkouts/2", self.local / "main-build/6"]
+        for file in mine:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("mine")
+        said = self.clean(30)
+        for what in ("checkouts/1.pid", "main-build/5.json", "checkouts/2", "main-build/6"):
+            self.assertIn(f"left alone, for a person to decide: {what}:", said)
+        self.assertEqual([f.read_text() for f in mine], ["mine"] * len(mine))
+
+    def test_a_worktree_of_another_repository_in_the_place_of_one_is_left(self):
+        place = self.lab()
+        place.rename(self.at / "moved")
+        self.sh("git", "clone", "-q", self.project, self.at / "clone")
+        self.sh("git", "worktree", "add", "-q", "--detach", place, cwd=self.at / "clone")
+        (self.project / ".git/info/exclude").write_text("target/\n")
+        (self.at / "clone/.git/info/exclude").write_text("target/\n")
+        (place / "target").mkdir()
+        (place / "target/mine").write_text("mine")
+        self.assertIn(f"left alone, for a person to decide: {place.name}:", self.clean(30))
+        self.assertTrue((place / "target/mine").exists())
+
+    def test_the_disk_agent_writes_nothing_through_a_linked_local_folder(self):
+        there = self.at / "there"
+        self.local.rename(there)
+        self.local.symlink_to(there)
+        (there / "machine.toml").write_text("not toml [")
+        files = lambda: sorted(str(p) for p in there.rglob("*"))
+        before = files()
+        for args, code in ((("run", "disk"), 10), (("clean",), 0), (("clean", "--dry-run"), 0)):
+            self.assertIn("is a link, so nothing in it is cleared", self.run_(*args, code=code))
+        self.assertEqual(files(), before)
 
     def test_only_logs_are_cleared_in_the_folder_of_the_running_factory(self):
         loop = self.local / "loop"

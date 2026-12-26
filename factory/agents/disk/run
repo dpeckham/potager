@@ -7,9 +7,6 @@ import sys
 from core import disk, flow, records
 from core.basics import MACHINE, NOTHING
 
-if disk.LOCAL.is_symlink():  # the ledger is in it, so it is neither read nor cleared
-    print(f"{disk.LOCAL} is a link, so nothing in it is cleared or counted. Put the folder itself there to have it done")
-    sys.exit()
 seen = disk.clean(say=lambda text: print(text, file=sys.stderr))
 cleared = [f for f in seen if f["cause"] != "unknown"]  # what is unknown stays
 mine = [r for r in records.disks() if r["machine"] == MACHINE]

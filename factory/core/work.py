@@ -156,6 +156,8 @@ class Work:
         if disk.linked(disk.BUILDS):
             raise Stuck(f"no build is kept, because {disk.BUILDS} is reached through a link")
         disk.BUILDS.mkdir(exist_ok=True)
+        if target.is_file() and not target.is_symlink() or not disk.plain(about) and not about.is_symlink():  # a link is only taken away
+            raise Stuck(f"no build is kept, because what is in {disk.BUILDS} under its name isn't one. Take it away")
         about.unlink(missing_ok=True)  # while it is missing, nobody starts from what is there
         if not disk.remove(target):
             raise Stuck(f"the old build in {target} can't be taken away")

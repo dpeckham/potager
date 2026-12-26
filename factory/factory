@@ -23,9 +23,29 @@ import sys
 
 if sys.version_info < (3, 11):
     sys.exit(f"the factory needs Python 3.11 or newer; this is {sys.version.split()[0]}")
+import tomllib  # noqa: E402
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ["PYTHONPATH"], os.environ["PYTHONDONTWRITEBYTECODE"] = sys.path[0], "1"
+
+
+def nothing_to_clear(args):
+    """Stops `clean` and the `disk` agent where .factory/local is a link, before anything in it is read or written: what it leads to may be anything."""
+    local = Path(sys.path[0]) / "local"
+    if not local.is_symlink():
+        return
+    agent = args[0] == "run" and len(args) > 1
+    if agent:
+        agents = tomllib.loads((local.parent / "factory.toml").read_text()).get("agents", {})
+        agent = args[1] in agents and agents[args[1]].get("folder", args[1]) == "disk"
+    if agent or args[0] == "clean":
+        print(f"{local} is a link, so nothing in it is cleared or counted. Put the folder itself there to have it done")
+        sys.exit(10 if agent else 0)  # 10: there is nothing to do
+
+
+if sys.argv[1:]:
+    nothing_to_clear(sys.argv[1:])
 
 from core import commands  # noqa: E402
 from core.basics import Stuck  # noqa: E402

@@ -117,6 +117,10 @@ def plain(path):
     return stat.S_ISREG(found.st_mode) and found.st_nlink <= 1
 
 
+def is_folder(path):
+    return path.is_dir() and not path.is_symlink()
+
+
 # --- the checkouts, and the builds of the base branch that they start from
 
 def kept():
@@ -177,6 +181,9 @@ def take(run, only=None):
         if not mine:
             continue
         place = CHECKOUTS / str(at)
+        if os.path.lexists(place) and not is_folder(place):  # no checkout, so it isn't the factory's to take away
+            mine.close()
+            continue
         if os.path.lexists(place):  # whoever had it last didn't clear up
             if linked(CHECKOUTS):  # it may not be a checkout at all
                 mine.close()
@@ -301,7 +308,7 @@ def checkouts(dry):
         return
     for place in sorted(CHECKOUTS.glob("*")):
         found = re.fullmatch(r"([1-9]\d*)(\.lock|\.pid)?", place.name)
-        if not found or found[2] == ".lock" and not plain(place):
+        if not found or not (plain(place) if found[2] else is_folder(place)):  # the name alone doesn't make it the factory's
             yield "unknown", "", place, f"checkouts/{place.name}", None
             continue
         number, kind = found.groups()
@@ -320,7 +327,7 @@ def builds(dry):
         return
     for place in sorted(BUILDS.glob("*")):
         found = re.fullmatch(r"([1-9]\d*)(\.json)?", place.name)
-        if not found:
+        if not found or not (plain(place) if found[2] else is_folder(place)):
             yield "unknown", "", place, f"main-build/{place.name}", None
             continue
         if int(found[1]) <= kept():
@@ -351,7 +358,7 @@ def runs(dry):
                 mine.close()
         died = pid.exists()
         for part in ("tmp", "no-login"):
-            if (run / part).is_symlink():
+            if os.path.lexists(run / part) and not is_folder(run / part):
                 yield "unknown", "", run / part, f"{part} of {run.name}", None
             elif os.path.lexists(run / part):
                 yield "crashed" if died else "unclean", agent(run.name), run / part, f"{part} of {run.name}", remove
@@ -404,7 +411,7 @@ def copies(dry):
 def take_copy(place):
     """Removes a worktree. Whether it may go is asked again first, because clearing what was built can take long, and somebody may have come back."""
     inside = users()
-    if inside is None or any(Path(p).is_relative_to(place) for p in inside) or not spare(place):
+    if inside is None or any(Path(p).is_relative_to(place) for p in inside) or not belongs(place) or not spare(place):
         return False
     return git(PROJECT, "worktree", "remove", place, check=False).returncode == 0
 
@@ -465,12 +472,14 @@ def worktrees():
 
 
 def belongs(place):
-    """Whether what is at a worktree's path is that worktree: no link is on the way, and git's notes on it lead back to the same path."""
+    """Whether what is at a worktree's path is that worktree: no link is on the way, its notes are in the project's repository and not another one's,
+    and they lead back to the same path."""
     try:
         if place.resolve() != place:
             return False
         notes = place / (place / ".git").read_text().removeprefix("gitdir:").strip()
-        return (notes / (notes / "gitdir").read_text().strip()).resolve() == place / ".git"
+        ours = (PROJECT / git(PROJECT, "rev-parse", "--git-common-dir")).resolve() / "worktrees"
+        return notes.resolve().parent == ours and (notes / (notes / "gitdir").read_text().strip()).resolve() == place / ".git"
     except (OSError, ValueError):
         return False
 
