@@ -10,8 +10,8 @@
 {"of": "request", "name": "check", "sum": 0.2483, "n": 3}
 {"of": "agent", "name": "minutes", "agent": "review", "sum": 5.35, "n": 1}
 {"of": "agent", "name": "cost", "agent": "review", "sum": 0.3719, "n": 1}
-{"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 196.0, "n": 3}
-{"of": "number", "name": "fast tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 36.0, "n": 3}
-{"of": "number", "name": "slow tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 271.0, "n": 3}
-{"of": "number", "name": "fast check", "machine": "factory1", "unit": "s", "better": "lower", "group": "Speed", "sum": 14.8, "n": 3}
-{"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 7904.0, "n": 3}
+{"of": "number", "name": "startup", "machine": "factory1", "unit": "ms", "better": "lower", "group": "Speed", "sum": 260.0, "n": 4}
+{"of": "number", "name": "fast tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 48.0, "n": 4}
+{"of": "number", "name": "slow tests", "machine": "factory1", "unit": "tests", "better": "higher", "group": "Tests", "sum": 362.0, "n": 4}
+{"of": "number", "name": "fast check", "machine": "factory1", "unit": "s", "better": "lower", "group": "Speed", "sum": 19.7, "n": 4}
+{"of": "number", "name": "core lines", "machine": "factory1", "unit": "lines", "better": "lower", "group": "Size", "sum": 10542.0, "n": 4}
