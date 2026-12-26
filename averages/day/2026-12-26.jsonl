@@ -20,3 +20,4 @@
 {"of": "agent", "name": "cost", "agent": "fix", "sum": 2.2844, "n": 4}
 {"of": "agent", "name": "minutes", "agent": "style", "sum": 2.45, "n": 1}
 {"of": "agent", "name": "cost", "agent": "style", "sum": 0.6075, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "tests", "sum": 5.4667, "n": 1}
