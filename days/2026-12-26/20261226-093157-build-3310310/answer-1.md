@@ -1,0 +1,3 @@
+You no longer need to start a title with `Factory:`; the factory now tells from the files a change touches. A change that mixes the factory and the product is turned back, and every change to the factory is reviewed before it goes in, including the ones the factory proposes about itself, so those take a little longer (if you have the reviewer turned off, there is no such review).
+
+This repository's own running factory still follows the old rule until you update it to this version, so until then keep using `Factory:` here.
