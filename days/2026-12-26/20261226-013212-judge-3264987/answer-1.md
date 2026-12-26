@@ -1,0 +1,1 @@
+[{"trial":"check-runs-the-suite","decision":"wait","why":"The first build saved nearly 32 minutes and still passed on the first try. That gain is worth pursuing, but the trial needs at least 19 more jobs to judge whether it holds up."}]

@@ -24,3 +24,4 @@
 {"of": "agent", "name": "minutes", "agent": "performance", "sum": 0.95, "n": 2}
 {"of": "agent", "name": "cost", "agent": "performance", "sum": 0.4837, "n": 2}
 {"of": "agent", "name": "minutes", "agent": "gate", "sum": 0.2, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "judge", "sum": 0.15, "n": 1}
