@@ -1,0 +1,3 @@
+With two tests agents that can run on any machine, an old passing result now counts for only one of them, so the other runs the long tests once on that version. `factory release` will also run them again before accepting that old result for both.
+
+I assumed the old result belongs to the agent named `tests`, or to your only tests agent if you have just one. If you have several and none is named `tests`, none of them accepts it, so each may run the tests once more.
