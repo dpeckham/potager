@@ -561,6 +561,8 @@ for by, branches in (('', ['factory/docs']), ('other', [])):
     def test_the_dashboard_is_a_page_and_an_api(self):
         self.agent("echo two >> app; keep two")
         self.land()
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text() + '\n[agents."résumé"]\nabout = "Accented"\nwhen = "1d"\ntool = "fake"\n', encoding="utf-8")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -588,6 +590,10 @@ for by, branches in (('', ['factory/docs']), ('other', [])):
                 urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/docs", method="POST", headers={"Host": f"localhost:{port}", **headers}))
             self.assertEqual(wrong.exception.code, code)
             wrong.exception.close()
+        with self.assertRaises(urllib.error.HTTPError) as known:  # the name as the button sends it: found, though no factory runs here
+            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/r%C3%A9sum%C3%A9", method="POST", headers={"Host": f"localhost:{port}", "X-Factory": "run"}))
+        self.assertEqual(known.exception.code, 409)
+        known.exception.close()
 
     def test_a_trial_cannot_change_what_an_agent_may_do(self):
         script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build', 'free')"
