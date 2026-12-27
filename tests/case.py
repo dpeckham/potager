@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,14 @@ def _can_confine():
 
 
 CAN_CONFINE = _can_confine()
+
+
+def hang_up(port, asked, after=0):
+    """Asks this machine for something, as `GET /path`, and drops the connection after so many seconds, without waiting for the answer."""
+    with socket.create_connection(("127.0.0.1", port)) as browser:
+        browser.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # closing it resets it
+        browser.sendall(f"{asked} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n".encode())
+        time.sleep(after)
 
 
 class Case(unittest.TestCase):

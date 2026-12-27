@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from case import Case
+from case import Case, hang_up
 import github_app
 
 MADE = {"builder": {"client_id": github_app.CLIENT, "slug": "demo-factory", "owner": {"login": "Dana"}},
@@ -183,6 +183,20 @@ class Apps(Case):
         pressed.join()
         self.assertEqual(self.named(), (github_app.CLIENT, ""))
         self.assertTrue(self.keys["builder"].exists())
+
+    def test_a_browser_that_leaves_prints_nothing(self):
+        self.start()
+        github_app.TROUBLE.append(1)
+        github_app.CODES["code-builder"] = MADE["builder"]
+        port = int(re.search(r":(\d+)/", self.address)[1])
+        hang_up(port, f"GET /made?code=code-builder&state={self.forms()['builder'][0]}", after=0.5)
+        for _ in range(40):
+            if self.named()[0]:
+                break
+            time.sleep(0.25)
+        self.assertEqual([*self.forms()], ["approver"])
+        self.running.kill()
+        self.assertEqual(self.running.stdout.read(), "")
 
     def quietly(self, who):
         with contextlib.suppress(OSError):  # it is stopped before it answers

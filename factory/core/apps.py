@@ -6,7 +6,7 @@ which is worth the new app's key, once. Everything is saved as soon as it is the
 import contextlib
 import fcntl
 import html
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 import re
@@ -18,6 +18,7 @@ import webbrowser
 
 from .basics import APPS, HERE, LOCAL, Stuck, key_of, lock, needs, repository, settings, with_setting
 from .github import SERVER, App, Missing, Refused, ask
+from .server import Server
 
 LONGEST = 34  # GitHub takes no longer name for an app
 PATIENCE = 3600  # seconds. A code from GitHub is good for as long
@@ -230,7 +231,7 @@ def serve(args):
             pass
 
     if not ready():
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        server = Server(("127.0.0.1", 0), Page)
         port = server.server_port
         threading.Thread(target=server.serve_forever, daemon=True).start()
         address = f"http://localhost:{port}/"
