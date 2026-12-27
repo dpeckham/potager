@@ -3,6 +3,7 @@
 
 [project]
 base       = "main"   # the branch work lands in
+merge      = "merge"  # how: "merge" keeps the commits of a pull request below one merge commit. "squash" makes them one, for a repository that allows only that
 check      = ""       # the fast check, before anything lands. As light or as heavy as this project needs: does it compile, start, pass the quick tests?
 full_check = ""       # every test, however long it takes, and packaging the product, as in "make test && make package". The `run-all-tests` agent runs it, and nothing is released that it hasn't passed on
 try        = ""       # runs the product for a person

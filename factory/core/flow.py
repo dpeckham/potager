@@ -17,7 +17,7 @@ import re
 import time
 
 from . import asking, records
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, settings, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -393,8 +393,12 @@ def approve(pull):
 
 
 def merge(pull, title, text):
-    """One merge commit, so that `git revert -m 1` takes out exactly this. Returns it, or why GitHub didn't want to."""
-    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", "merge_method=merge",
+    """One commit on the base branch, so that one `git revert` takes out exactly this. Returns it, or why GitHub didn't want to."""
+    how = "squash" if settings()["project"].get("merge") == "squash" else "merge"
+    if how == "squash":  # the messages of its commits go, but what was taken out is counted by them
+        undone = re.findall(r"reverts commit [0-9a-f]{40}", mirror("log", "--format=%b", f"{BASE}..{pull.sha}"))
+        text = "\n\n".join([text, *(f"This {said}." for said in dict.fromkeys(undone) if said not in text)]).strip()
+    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", f"merge_method={how}",
               "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
     if done.returncode:
         return "", last(done.stderr or done.stdout, 600)

@@ -83,7 +83,11 @@ if kind == "api":
             if db.get("protected") and not any(r["commit_id"] == given["sha"] for r in pull.get("reviews", [])):
                 sys.exit("gh: At least 1 approving review is required by reviewers with write access. (HTTP 405)")
             tree = git("merge-tree", "--write-tree", "refs/heads/main", given["sha"]).split()[0]
-            commit = git("commit-tree", tree, "-p", "refs/heads/main", "-p", given["sha"], "-m", given["commit_title"], "-m", given["commit_message"])
+            if db.get("linear") and given["merge_method"] != "squash":
+                sys.exit("gh: Merge commits are not allowed on this repository. (HTTP 405)")
+            both = [] if given["merge_method"] == "squash" else ["-p", given["sha"]]
+            commit = git("commit-tree", tree, "-p", "refs/heads/main", *both, "-m", given["commit_title"], "-m", given["commit_message"])
+            git("update-ref", f"refs/pull/{parts[4]}/head", given["sha"])
             git("update-ref", "refs/heads/main", commit)
             pull.update(state="MERGED", mergeCommit={"oid": commit}, headRefOid=given["sha"], mergedBy=who)
             save()

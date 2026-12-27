@@ -15,6 +15,9 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      under *Settings, General, Features*, or with `gh repo edit OWNER/FORK --enable-issues`.
    - The factory only listens to the repository's owner and its own apps. Issues, pull requests and comments by anybody else, collaborators too, are left
      alone. So the repository has to belong to the person who asks for work: in one that an organization owns, nobody can. Tell the person if that is so.
+   - `merge` is how work lands: `"merge"`, or `"squash"` where the repository allows only that. `gh api repos/OWNER/NAME --jq '.allow_merge_commit, .allow_squash_merge'`
+     says what it allows. The base branch can allow less: one that requires a linear history takes no merge commits, and
+     `gh api repos/OWNER/NAME/rules/branches/BASE` shows the rules that a ruleset has for it.
    - `check` is the fast check, which every pull request has to pass: does it build, start and pass the quick tests? Not the whole suite. How much it does is for the
      person to say: only compiling or linting is fine to start with. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
@@ -43,7 +46,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Put the apps' client IDs, which aren't secrets, in `factory.toml` as `client_id` and `approver` under `[github]`.
    - It works with only the builder, which then needs *Commit statuses* read and write. Nothing is approved then, so GitHub can't hold the factory to its gates.
    - **Protect the base branch,** if their plan has that for private repositories, and only when the factory has merged something: require a pull request with one
-     approval, the status check `factory/check-pr` and any other gate, and branches that are up to date. Leave merge commits allowed. Don't protect `factory/*` and
+     approval, the status check `factory/check-pr` and any other gate, and branches that are up to date. Leave what `merge` names allowed, and require a linear history only with `"squash"`. Don't protect `factory/*` and
      `factory-records`, where it works. Ask first: people can't push to that branch directly any more either.
 5. **Ask which agents to turn on.** Every one comes commented out in `factory.toml`, and the factory does nothing until some are on. Say in a few plain lines
    what each group there does, which fit this project, and what they cost: some start on a schedule and use the person's AI subscription without being asked. Turn on
