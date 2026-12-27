@@ -51,6 +51,12 @@ class Flow(case.Case):
         found = json.loads(self.python("import json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))", where).splitlines()[-1])
         return {g["key"]: {i["number"]: i["say"] for i in g["items"]} for g in found}
 
+    def on_board(self, number):
+        """What the page is told about one thing that is on its way."""
+        found = json.loads(self.python("import json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))").splitlines()[-1])
+        one = next(i for g in found for i in g["items"] if i["number"] == number)
+        return {**one, "steps": [(s["name"], s["state"]) for s in one["steps"]]}
+
     def pull(self, number="8"):
         return self.github()["pr"][number]
 
@@ -110,6 +116,22 @@ class Flow(case.Case):
         self.assertEqual(self.go_on(but=("review-changes",))[0], ["revise-pr"])
         self.assertIn("## Needs a human", self.said("8", "pr"))
         self.assertEqual(self.main("app"), "one")
+
+    def test_the_page_says_how_far_everything_is_and_what_there_is_to_choose(self):
+        self.setting(("before_merge = []  ", 'before_merge = ["*"]'))
+        self.assertEqual((self.on_board(7)["lane"], self.on_board(7)["steps"][0]), ("pending", ("Build", "next")))
+        self.agent("echo two >> app; keep two", reviewer=f"say '{PROBLEM % 'true'}'")
+        self.build()
+        one = self.on_board(8)
+        self.assertEqual((one["lane"], one["issue"], one["opened_by"]), ("working", 7, ""))
+        self.assertEqual(one["steps"], [("Build", "done"), ("Check", "done"), ("Review", "next"), ("Merge", "next")])
+        self.go_on(but=("revise-pr",))
+        self.assertEqual(self.on_board(8)["steps"], [("Build", "done"), ("Check", "done"), ("Review", "bad"), ("Repair", "next"), ("Check", "next"), ("Review", "next"), ("Merge", "next")])
+        self.agent(f"say '{DECISIONS}'", reviewer=f"say '{PROBLEM % 'true'}'")
+        self.go_on()
+        one = self.on_board(8)
+        self.assertEqual(one["steps"][2], ("Review", "you"))
+        self.assertEqual([(d["name"], [o["what"] for o in d["options"]]) for d in one["decisions"]], [("Counting twice", ["Count once", "Accept it"])])
 
     def test_a_person_can_say_more_while_it_is_on_its_way(self):
         self.agent("echo two >> app; keep two")
@@ -540,6 +562,7 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.build()
         self.assertEqual((self.results(), self.jobs()), ({"check-pr": "SUCCESS"}, []))
         self.assertEqual(self.board()["waiting"][8], "check-pr-intel needs a machine that is “intel”, and there is none.")
+        self.assertEqual((self.on_board(8)["stuck"], self.on_board(8)["steps"][1]), (True, ("Check", "stuck")))
         self.assertEqual(self.looks(intel)[0], ["check-pr-intel", "8"])  # and now it was heard from
         self.assertEqual(self.board()["moving"][8], "Waiting for check-pr-intel.")
         self.assertIn("needs old-mac, last seen 3 hours ago", self.python(

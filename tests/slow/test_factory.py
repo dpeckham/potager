@@ -792,7 +792,10 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
             with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Host": host})) as answer:
                 return answer.read().decode()
         self.assertIn("<!doctype html>", get("/"))
+        self.assertIn('href="/old"', get("/"))
+        self.assertIn("New view", get("/old"))
         self.assertEqual(json.loads(get("/api"))["delivered"], 1)
+        self.assertEqual([d["title"] for d in json.loads(get("/api?now"))["done"]], ["Add two"])
         self.assertEqual(json.loads(get("/api/runs"))[0]["title"], "Add two")
         self.assertEqual([g["items"] for g in json.loads(get("/api/board"))], [[], [], []])
         for path, host, code in (("/api/nothing", "localhost", 404), ("/api", "elsewhere.example", 403)):

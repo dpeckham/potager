@@ -61,6 +61,18 @@ def page(why, decisions, details="", pictures="", end=""):
     return "\n\n".join(parts)
 
 
+def choices(text):
+    """The decisions in a question that `page` laid out, to show them somewhere else: [{n, name, problem, options}]."""
+    cell = r"((?:\\\||[^|\n])*)"
+    plain = lambda said: said.replace("\\|", "|").replace("&lt;", "<")
+    found = []
+    for n, name, body in re.findall(r"^### (\d+)\. ([^\n]+)\n\n(.*?)(?=^### |\Z)", text.split("<details>")[0], re.M | re.S):
+        rows = re.findall(rf"^\| \*\*([{LETTERS}])(?: \(recommended\))?:\*\* {cell} \| {cell} \| {cell} \|$", body, re.M)
+        found.append({"n": int(n), "name": plain(name), "problem": plain(body.split("\n\n")[0].strip()),
+                      "options": [{"letter": letter, **{key: plain(said) for key, said in zip(("what", "pros", "cons"), cells)}} for letter, *cells in rows]})
+    return found
+
+
 def row(at, option):
     what, pros, cons = (re.sub(r"\\*\|", r"\\|", option[key]) or "Not said" for key in ("what", "pros", "cons"))
     return f"| **{LETTERS[at]}{'' if at else ' (recommended)'}:** {what} | {pros} | {cons} |"

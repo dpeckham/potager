@@ -27,6 +27,16 @@ class Asking(unittest.TestCase):
             self.assertIn(part, page)
         self.assertNotIn('"decisions"', page)
 
+    def test_a_question_can_be_read_back_to_show_it_elsewhere(self):
+        odd = {"name": "Odd", "problem": "a < b | c", "options": [{"what": "a | b", "pros": "x < y"}, {"what": "None"}]}
+        why, found = asking.split(answer(LINK, RENEW, odd))
+        first, second, third = asking.choices(asking.page(why, found, "### 9. Not a decision", end="It waits."))
+        self.assertEqual((first["n"], first["name"], first["problem"]), (1, "Linked folder", "Cleanup follows a link."))
+        self.assertEqual(first["options"][1], {"letter": "B", "what": "Accept it", "pros": "No work", "cons": "Notes could be lost"})
+        self.assertEqual((second["name"], second["problem"], second["options"]), ("Renew the certificate", "It ends on Friday.", []))
+        self.assertEqual((third["n"], third["problem"], third["options"][0]), (3, "a < b | c", {"letter": "A", "what": "a | b", "pros": "x < y", "cons": "Not said"}))
+        self.assertEqual(asking.choices("Which bank account?"), [])
+
     def test_something_to_do_has_no_options(self):
         page = asking.page(*asking.split(answer(RENEW)))
         self.assertTrue(page.startswith("## Needs a human\n"), page)
