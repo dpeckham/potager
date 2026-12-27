@@ -19,7 +19,7 @@ CODES = {}  # what a code is worth, once: {code: the app that was made}
 FOLDER = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, FOLDER)
 KEY = FOLDER / "key.pem"
-MAY = {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "statuses": "write", "metadata": "read"}
+MAY = {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "actions": "read", "statuses": "write", "metadata": "read"}
 subprocess.run(["openssl", "genrsa", "-out", str(KEY), "2048"], check=True, capture_output=True)
 subprocess.run(["openssl", "rsa", "-in", str(KEY), "-pubout", "-out", str(FOLDER / "public.pem")], check=True, capture_output=True)
 
