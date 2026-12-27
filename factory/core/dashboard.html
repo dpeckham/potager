@@ -147,7 +147,7 @@ function lanes(){if(!D.board)return"";const all=everything(),pending=all.filter(
     lane("working","Working on",working.length,D.merges?`merges to ${D.base} by itself when all steps pass`:"you merge it when all steps pass","Nothing right now.",working.map(i=>{const[kind,say]=progress(i);
       return el("div",{className:"card"},named(i),el("ol",{className:"steps"},i.steps.map(s=>el("li",{className:s.state,textContent:s.name,"aria-label":`${s.name}: ${{next:"not yet",now:"now",you:"waits for you",bad:"failed"}[s.state]||s.state}`}))),el("div",{className:"note "+kind,textContent:say}))})),
     lane("done","Done",D.done.length,"last 7 days","Nothing in the last 7 days.",D.done.slice(0,allDone?1/0:4).map(i=>el("div",{className:"card"},named(i),
-      el("div",{className:"note",textContent:`${i.undone?"Taken out again. ":""}Merged ${ago(i.at)}, ${time(Math.round(i.seconds))} of work${i.cost?", "+money(i.cost):""}`}))),
+      el("div",{className:"note",textContent:`${i.undone?"Taken out again. ":""}Merged ${ago(i.at)}${i.seconds?`, ${time(Math.round(i.seconds))} of work`:""}${i.cost?", "+money(i.cost):""}`}))),
       D.done.length>4?el("button",{textContent:allDone?"Show fewer":`Show ${D.done.length-4} more`,onclick:()=>{allDone=!allDone;draw()}}):""))}
 
 // Every agent, what starts it and what it did. Those that run by the clock can be started by hand, where the factory runs.

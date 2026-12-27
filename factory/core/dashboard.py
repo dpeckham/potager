@@ -120,13 +120,15 @@ def done(runs, undone):
     since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(DONE)).timestamp()
     found = [{"number": r["number"], "title": r["title"], "url": r["url"], "at": r["landed"], "seconds": r["total"]["seconds"], "cost": r["total"].get("cost_usd", 0), "undone": r.get("commit") in undone}
             for r in runs[::-1] if r["outcome"] == "landed" and "total" in r and not r.get("trial") and datetime.datetime.fromisoformat(r["landed"]).timestamp() >= since]
-    # What a person merged has no run of its own, so it is found in the history by its pull request.
+    # What a person merged has no run of its own, so it is found in the history by its pull request. A number alone could be an issue's.
+    pulls = {int(n) for n in mirror("for-each-ref", "--format=%(refname:lstrip=2)", "refs/pull/").splitlines()}
     landed, made = {r.get("pull") for r in runs if r["outcome"] == "landed"}, {r["pull"]: r for r in runs if r["outcome"] == "proposed" and r.get("pull") and not r.get("trial")}
-    for line in mirror("log", "--first-parent", f"--since={int(since)}", "--format=%H%x00%ct%x00%s", BASE).splitlines():
-        commit, at, title = line.split("\0")
+    for line in mirror("log", "--first-parent", f"--since={int(since)}", "--format=%x01%H%x00%ct%x00%s%x00%b", BASE).split("\1")[1:]:
+        commit, at, title, text = line.split("\0")
         number = next((int(n) for pair in re.findall(r"^Merge pull request #(\d+)|\(#(\d+)\)$", title) for n in pair if n), None)
-        if number in made and number not in landed:
-            one, work = made[number], [r for r in runs if r.get("pull") == number and not r.get("trial")]
+        if number in pulls | {*made} and number not in landed:
+            title = next(iter(text.strip().splitlines()), title) if title.startswith("Merge pull request") else title.removesuffix(f" (#{number})")
+            one, work = made.get(number, {}), [r for r in runs if r.get("pull") == number and not r.get("trial")]
             found.append({"number": one.get("number", number), "title": one.get("title") or title, "url": one.get("url") or f"{web()}/pull/{number}",
                           "at": datetime.datetime.fromtimestamp(int(at), datetime.timezone.utc).isoformat(timespec="seconds"),
                           "seconds": sum(r["seconds"] for r in work), "cost": sum(r.get("cost_usd", 0) for r in work), "undone": commit in undone})
@@ -144,8 +146,9 @@ def steps(group, pull=None, stage=None, busy=()):
     gates = [{"name": kind, "state": state(names)} for kind, names in kinds.items() if names]
     found = [{"name": "Build", "state": "done" if pull else "now" if busy else "next"}] if not pull or pull.issue else []
     if stage and set(stage.jobs) & set(flow.of_kind("failed")):  # what it changes goes through every gate again
-        wrong = any(gate["state"] == "bad" for gate in gates)
-        found += [gate for gate in gates if gate["state"] in ("done", "bad")] + [{"name": "Repair" if wrong else "Change", "state": "now" if busy else "next"}]
+        landing = [{"name": "Merge", "state": "bad"}] if any(pull.result(name) == "failure" for name in flow.of_kind("ready")) else []
+        wrong = landing or any(gate["state"] == "bad" for gate in gates)
+        found += [gate for gate in gates if gate["state"] in ("done", "bad")] + landing + [{"name": "Repair" if wrong else "Change", "state": "now" if busy else "next"}]
         gates = [{**gate, "state": "next"} for gate in gates]
     found += [*gates, {"name": "Merge", "state": "now" if set(busy) & set(flow.of_kind("ready")) else "next"}]
     if group in ("you", "stuck"):
@@ -163,6 +166,7 @@ def board(now):
     """What a person wants to know about everything that is on its way, in the order they want to know it."""
     groups = {"you": [], "moving": [], "waiting": []}
     machines, need, claimed = flow.hosts(), lambda name: agents()[name].get("on"), flow.branches()
+    gone = lambda by: by != MACHINE and by in machines and machines[by]["old"] >= flow.AWAY  # a claim of this machine counts only while its run is alive
 
     def add(group, item, say, by="", stuck=False, pending=False, busy=(), stage=None):
         pull = item if isinstance(item, flow.Pull) else None
@@ -181,13 +185,14 @@ def board(now):
             continue
         stage = stages[pull.number]
         at = {name: now.claims.get(flow.lock((name, str(pull.number)))) for name in stage.jobs}
-        working = [name for name, by in at.items() if by and not (several and name in ready)]
-        silent = [name for name in working if at[name] in machines and machines[at[name]]["old"] >= flow.AWAY]
+        held = [name for name, by in at.items() if by]
+        working = [name for name in held if not (several and name in ready)]
+        silent = [name for name in held if gone(at[name])]
         busy = ", ".join(sorted({at[name] for name in at if at[name]}))
         absent = [f"{name} needs {missing}" for name in stage.jobs if not at[name] and (missing := away(need(name), machines))]
-        if silent and len(silent) == len(working):
+        if silent and silent == held:
             by, branch = at[silent[0]], flow.lock((silent[0], str(pull.number)))
-            add("waiting", pull, f"{silent[0]} was at work on it on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{branch} to let another machine start again.", by, stuck=True, stage=stage)
+            add("waiting", pull, f"{silent[0]} was at work on {'it' if silent[0] in working else 'one of these'} on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{branch} to let another machine start again.", by, stuck=True, stage=stage)
         elif absent and not busy:
             add("waiting", pull, f"{'; '.join(absent)}.", stuck=True, stage=stage)
         else:
@@ -198,7 +203,7 @@ def board(now):
         if item.number in proposed:
             continue
         if by:
-            silent = by in machines and machines[by]["old"] >= flow.AWAY
+            silent = gone(by)
             add("waiting" if silent else "moving", item, f"It was being built on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{flow.for_issue(item.number)} to let another machine start again."
                 if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else flow.builders(item)[:1])
         elif not item.wanted:
