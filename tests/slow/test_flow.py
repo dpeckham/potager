@@ -51,9 +51,12 @@ class Flow(case.Case):
         found = json.loads(self.python("import json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))", where).splitlines()[-1])
         return {g["key"]: {i["number"]: i["say"] for i in g["items"]} for g in found}
 
-    def on_board(self, number):
+    def claimed_by(self, who, what):
+        self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", f"factory claim {who} 1 x") + f":refs/heads/factory/{what}")
+
+    def on_board(self, number, later=0):
         """What the page is told about one thing that is on its way."""
-        found = json.loads(self.python("import json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))").splitlines()[-1])
+        found = json.loads(self.python(f"import time; now = time.time; time.time = lambda: now() + {later}\nimport json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))").splitlines()[-1])
         one = next(i for g in found for i in g["items"] if i["number"] == number)
         return {**one, "steps": [(s["name"], s["state"]) for s in one["steps"]]}
 
@@ -127,11 +130,44 @@ class Flow(case.Case):
         self.assertEqual(one["steps"], [("Build", "done"), ("Check", "done"), ("Review", "next"), ("Merge", "next")])
         self.go_on(but=("revise-pr",))
         self.assertEqual(self.on_board(8)["steps"], [("Build", "done"), ("Check", "done"), ("Review", "bad"), ("Repair", "next"), ("Check", "next"), ("Review", "next"), ("Merge", "next")])
+        config = self.project / ".factory/factory.toml"
+        text = config.read_text()
+        config.write_text(text.replace("[agents.revise-pr]\n", '[agents.revise-pr]\non = "arm"\n'))
+        self.assertEqual(self.on_board(8)["steps"][2:4], [("Review", "bad"), ("Repair", "stuck")])
+        config.write_text(text)
         self.agent(f"say '{DECISIONS}'", reviewer=f"say '{PROBLEM % 'true'}'")
         self.go_on()
         one = self.on_board(8)
         self.assertEqual(one["steps"][2], ("Review", "you"))
         self.assertEqual([(d["name"], [o["what"] for o in d["options"]]) for d in one["decisions"]], [("Counting twice", ["Count once", "Accept it"])])
+        self.change("issue", "7", state="CLOSED")  # which is what needs a person now, and no longer the question
+        self.assertEqual((self.on_board(8)["decisions"], "was closed" in self.on_board(8)["say"]), ([], True))
+
+    def test_the_page_says_who_is_at_work_and_when_that_machine_is_gone(self):
+        self.is_a(self.project, "mine")
+        self.looks(self.another_machine("old-mac"))
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.claimed_by("old-mac", "merge-pr")
+        self.assertEqual(self.on_board(8)["steps"][-1], ("Merge", "now"))
+        gone = self.on_board(8, later=10800)
+        self.assertEqual((gone["stuck"], gone["steps"][-1]), (True, ("Merge", "stuck")))
+        self.assertIn("on old-mac, last seen 3 hours ago. Delete the branch factory/merge-pr", gone["say"])
+        data = self.github()
+        data["issue"]["9"] = {"title": "Another"}
+        self.github(**data)
+        self.agent("echo more >> other; keep more")
+        self.build(9)
+        self.assertEqual([self.on_board(n)["steps"][-1] for n in (8, 10)], [("Merge", "next")] * 2)  # one of them, and it isn't known which
+
+    def test_what_a_person_merged_is_done_too(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.sh("git", "fetch", "-q", "origin")
+        self.sh("git", "merge", "-q", "--no-ff", "-m", "Merge pull request #8 from factory/issue-7", "origin/factory/issue-7")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        one, = json.loads(self.python("import json; from core import basics, dashboard, records; basics.refresh(); print(json.dumps(dashboard.done(records.runs(), set())))").splitlines()[-1])
+        self.assertEqual((one["number"], one["title"], one["undone"]), (7, "Add two", False))
 
     def test_a_person_can_say_more_while_it_is_on_its_way(self):
         self.agent("echo two >> app; keep two")

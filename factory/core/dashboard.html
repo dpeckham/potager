@@ -127,7 +127,7 @@ function banner(){const start=[`To start it, run this on ${D.machine}, in the pr
   return""}
 
 // What needs a person, with the choices, so that a word is a complete answer.
-function question(i){const choose=i.decisions.filter(d=>d.options.length),key=d=>`${i.url} ${d.n}`,reply=choose.map(d=>d.n+(picked.get(key(d))||"A")).join(", ");
+function question(i){const choose=i.decisions.filter(d=>d.options.length),key=d=>i.url+JSON.stringify(d),reply=choose.map(d=>d.n+(picked.get(key(d))||"A")).join(", ");
   const go=link(!reply?"Open it on GitHub":isSecureContext?`Copy “${reply}” and open GitHub to reply`:`Reply “${reply}” on GitHub`,i.url);go.className="go";
   if(reply&&isSecureContext)go.onclick=()=>{navigator.clipboard.writeText(reply).catch(()=>{})};
   return el("section",{className:"ask"},el("div",{className:"from"},named(i)),i.decisions.length?"":el("h2",{textContent:i.say}),
@@ -158,9 +158,9 @@ function starts(a){if(a.scheduled){const n=a.when.slice(0,-1),unit=CLOCK[a.when.
 function upNext(a){const n=a.next,on=everything().filter(i=>i.agents.includes(a.name)&&i.steps.some(s=>s.state=="now")).map(i=>i.issue||i.number);
   if(on.length)return["Working on "+on.join(", "),""];if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];
   if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];if(n.state=="upcoming")return["In "+span(Math.max(0,(new Date(n.at)-Date.now())/1000)),when(n.at)];return["",""]}
-let problem="";
-async function runNow(a){const was=a.next;a.next={state:"queued"};problem="";draw();
-  try{const r=await fetch("/api/run/"+encodeURIComponent(a.name),{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(r.statusText)}
+let problem="",clicks=0,refresh=()=>{}; // an answer that was asked for before a click doesn’t know of it
+async function runNow(a){const was=a.next;clicks++;a.next={state:"queued"};problem="";draw();
+  try{const r=await fetch("/api/run/"+encodeURIComponent(a.name),{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(r.statusText);clicks++;refresh()}
   catch(e){a.next=was;problem=`${a.name} couldn’t be queued: ${e.message}.`;draw()}}
 function runButton(a){if(!live||!D.live||!a.scheduled)return"";const busy=a.next.state=="running",queued=a.next.state=="queued";
   return el("button",{textContent:busy?"Running…":"Run now",disabled:busy||queued||!a.here,title:a.here?"":`Runs only on a machine that is ${a.on}`,"aria-label":`Run ${a.name} now`,onclick:()=>runNow(a)})}
@@ -212,20 +212,23 @@ const past=()=>fold("history","History",D.runs.length?plural(D.runs.length,"run"
 const page=()=>[banner(),D.board?items("you").map(question):"",lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
   fold("agents","Agents",`${D.agents.length} on, up to ${D.at_once} at work at once on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
 document.title=D.project+" factory";document.getElementById("name").textContent=D.project+" factory"+(live?"":", as of "+when(D.at));
-function draw(){const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+e.textContent.slice(0,60),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;
-  if(say.textContent!=headline())say.textContent=headline();app.replaceChildren(...page());scrollTo(0,y);
-  if(at>=0){const now=focusable();(now.find(e=>same(e)==same(was))||now[at])?.focus({preventScroll:true})}}
+function draw(){const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;
+  tip.style.display="none";if(say.textContent!=headline())say.textContent=headline();app.replaceChildren(...page());scrollTo(0,y);
+  if(at>=0){const now=focusable();(now[at]&&same(now[at])==same(was)?now[at]:now.find(e=>same(e)==same(was)))?.focus({preventScroll:true})}}
 draw();
 
 // It asks again by itself for as long as somebody can see it, and at once when they click. The pie shows how long until then.
-if(live){const EVERY=30,button=document.getElementById("again");let due=0,timer,asking=false;
+if(live){const EVERY=30,button=document.getElementById("again");let due=0,timer,asking=false,kept=0;
   const count=()=>{due=Date.now()+EVERY*1000;button.classList.remove("counting");void button.offsetWidth;button.classList.add("counting");clearTimeout(timer);timer=setTimeout(update,EVERY*1000)};
-  const reading=()=>!getSelection().isCollapsed||tip.style.display=="block"; // drawing it again would take that away
+  // Drawing it again would take away what somebody selected or points at, so that waits a little, but never for news about what needs them.
+  const reading=()=>(!getSelection().isCollapsed||tip.style.display=="block")&&headline()==document.getElementById("headline").textContent&&++kept<4;
   const get=async now=>{const r=await fetch("/api"+(now?"?now":""),{signal:AbortSignal.timeout(60000)});if(!r.ok)throw new Error(r.statusText);return r.json()};
-  async function update(now){if(asking||document.hidden)return;asking=true;clearTimeout(timer);button.classList.remove("counting");button.classList.add("asking");const failed=lost;
-    try{const d=await get(now).catch(()=>new Promise(go=>setTimeout(go,3000)).then(()=>get(now))); // a factory that reloads is away for a moment
+  async function update(now){if(asking||document.hidden)return;asking=true;clearTimeout(timer);button.classList.remove("counting");button.classList.add("asking");
+    try{let d,before;do{before=clicks;d=await get(now).catch(()=>new Promise(go=>setTimeout(go,3000)).then(()=>get(now)))}while(before!=clicks); // a factory that reloads is away for a moment
+      if(d.version!=D.version)return location.reload();
       old=!d.board;if(old)d.board=D.board;else shownAt=d.at;D=d;lost=false}catch{lost=true}
-    asking=false;button.classList.remove("asking");button.classList.toggle("away",lost||stopped()||old||!D.board);if(now||lost!=failed||!reading())draw();count()}
+    asking=false;button.classList.remove("asking");button.classList.toggle("away",lost||stopped()||old||!D.board);try{if(now||!reading()){draw();kept=0}}finally{count()}}
+  refresh=()=>update(true);
   button.hidden=document.getElementById("switch").hidden=false;button.style.setProperty("--every",EVERY+"s");button.setAttribute("aria-label",`Update now. It also happens by itself every ${EVERY} seconds`);
   button.onpointerenter=()=>button.title=asking?"Updating":`Updates in ${Math.max(0,Math.ceil((due-Date.now())/1000))} s. Click to update now`;
   button.onclick=()=>update(true);button.classList.toggle("away",stopped()||!D.board);
