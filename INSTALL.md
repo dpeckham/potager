@@ -93,6 +93,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Cargo needs `XDG_CONFIG_HOME`, such as `"{local}/cache/config"`, because it reads git's settings there.
    - Java looks for its temporary folder and the home folder where the sandbox hides them, whatever `TMPDIR` and `HOME` say, so name both in `JAVA_TOOL_OPTIONS`.
      Gradle also leaves a daemon behind, and Kotlin another. One that stays keeps the sandbox of the checkout that started it, and can't build in another, so turn both off.
+     Name the two folders under `write` as well, although they are inside the cache: the factory makes the folders named there, and Java doesn't make its own.
      For an Android app, for example:
      ```toml
      [reach]
@@ -101,9 +102,11 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      [env]
      GRADLE_USER_HOME  = "{local}/cache/gradle"
      ANDROID_USER_HOME = "{local}/cache/android"
-     JAVA_TOOL_OPTIONS = "-Djava.io.tmpdir={local}/cache/tmp -Duser.home={local}/cache/home"
+     JAVA_TOOL_OPTIONS = "'-Djava.io.tmpdir={local}/cache/tmp' '-Duser.home={local}/cache/home'"
      GRADLE_OPTS       = "-Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process"
      ```
+     If the Android SDK is in the person's home folder, as Android Studio puts it, name it under `read` in `[reach]` and as `ANDROID_HOME` under `[env]`, with its full path.
+     That differs between machines, so both go in `.factory/local/machine.toml`.
 
    Commit and push what you changed.
 10. **If `measure-it` is on, run `.factory/factory run measure-it`**, so there is something to compare with.
