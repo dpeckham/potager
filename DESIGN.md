@@ -60,6 +60,7 @@ What we give those tools is a few short **skills**:
 |---|---|
 | **explore** | Start from the product as it is now, show rather than tell, stay away from production and customer data |
 | **submit** | Turn what the person decided into something the factory can use |
+| **attach-pictures** | Put a picture on an issue or pull request, because agents tend to think that GitHub doesn't take any |
 | **add-agent** | Add an agent on a schedule to the factory |
 
 They have to work in any agent, because we can't know which one a person will use:
