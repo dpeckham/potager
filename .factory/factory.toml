@@ -175,29 +175,19 @@ changes = '(?!\.factory/)'
 # deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
 # changes = '(?!\.factory/)'
 
-# --- Factory improvers: they work on the factory itself. The three about trials belong together. The retrospective is about `may_fix` of `review-changes`.
-
-[agents.propose-factory-trial]
-about   = "Looks for ways to make the factory better, and proposes a trial"
-when    = "1w"
-tool    = "claude"
-changes = '\.factory/trials/'
-
-[agents.run-factory-trial]
-about = "Does a finished job again with a trial's setup, to compare. A script that starts the builder"
-when  = "main"
-
-[agents.judge-factory-trial]
-about   = "Decides which trials become the factory"
-when    = "1d"
-tool    = "codex"
-changes = '\.factory/'
+# --- Factory improvers: they look at the factory itself. You decide what changes.
 
 [agents.conduct-factory-retrospective]
-about = "Asks a person, once, whether letting the reviewer make small repairs is worth it. A script, with no agent"
-when  = "1d"
+about   = "Looks back at how the factory worked, and files one issue for you with what would help most. Your answer has it built"
+when    = "2w"
+tool    = "claude"
+changes = '(?!)'      # nothing
+
+[agents.run-factory-trial]  # optional, for when you want proof first. Each job of a trial is paid for twice
+about = "Does finished jobs again with the setup of a trial, and tells you how it compares. A script that starts the builder"
+when  = "main"
 
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "e1ffa4ca8a264d97c8961a4b8ae7f09ced8089d5"  # the commit it was copied from
+commit  = "4d949f9664ead3d8872f599cda284a5bc548864f"  # the commit it was copied from
