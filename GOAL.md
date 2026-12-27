@@ -23,6 +23,9 @@ success. Only what you decided goes further, and the rough version stays behind.
 **Asking is effortless.** A sentence or one screenshot is a complete request. The factory remembers what you wanted and why, long after
 the work is done.
 
+**So is answering.** When the factory needs you, it says what there is to choose, what is good and bad about each choice, and what it would do.
+A word is a complete answer.
+
 **You judge the real thing.** What comes back is something to use, not something to read. You keep it, change it or drop it, and never have
 to look at code to decide.
 
@@ -35,6 +38,9 @@ out something you didn't ask about.
 
 **What gets worse gets won back.** New features often cost something: speed, size, clarity, money. The factory notices, and repairs it
 without being asked.
+
+**Nothing happens behind your back.** The factory does only what you turned on, and you can see what each part of it is for. You start with as
+little as you like, and add more when you want it.
 
 **You set the pace.** When customers get something is a business decision. How long it took to build shouldn't make it for you.
 
