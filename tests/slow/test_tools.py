@@ -101,6 +101,9 @@ class Tools(case.Case):
         (place / "codex").write_text(f"#!/bin/sh\nexec '{real}' -c 'model_provider=\"played\"' -c '{provider}' \"$@\"\n")
         (place / "codex").chmod(0o755)
         self.env["PATH"] = f"{place}:{self.env['PATH']}"
+        # Codex starts itself again in its sandbox for each command. The factory lets it see the folder of what it started, which here is only the script above.
+        local = self.project / ".factory/local/machine.toml"
+        local.write_text(local.read_text() + f"[reach]\nread = [{json.dumps(str(Path(real).resolve().parent))}]\n")
 
     def test_pi(self):
         self.pi()

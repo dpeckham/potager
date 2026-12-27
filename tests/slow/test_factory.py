@@ -800,6 +800,9 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
         """Half a second of reading, then a second of tests with a search beside them. The check fails once. A run from before this is there too."""
         (self.project / "check").write_text("sleep 1; ! grep -q bad app\n")
         self.commit("a slow check")
+        hook = self.remote / "hooks/pre-receive"  # and a GitHub that takes a moment, because what takes no time isn't written down
+        hook.write_text("#!/bin/sh\nsleep .2\n")
+        hook.chmod(0o755)
         old = """
 import sys
 sys.path.insert(0, '.factory')
@@ -825,8 +828,7 @@ if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
         self.assertEqual([c["passed"] for c in run["checks"]], [False, True])
         self.assertEqual(run["phases"]["check"], round(sum(c["seconds"] for c in run["checks"]), 1))
         self.assertGreaterEqual(run["phases"]["check"], 2)
-        if CAN_CONFINE:
-            self.assertGreater(run["phases"]["landing"], 0)
+        self.assertGreaterEqual(run["phases"]["landing"], .2)
         self.assertAlmostEqual(run["phases"]["reading"], 1, delta=.2)
         self.assertAlmostEqual(run["phases"]["testing"], 2, delta=.2)
         self.assertAlmostEqual(sum(run["phases"].values()), run["seconds"], delta=.5)
