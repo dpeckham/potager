@@ -2,7 +2,7 @@
 
 How the factory looks and reads today. It describes what is in the repository; where the code and this guide differ, see
 [Gaps](#gaps-inconsistencies--what-we-should-fix). Values are in [`tokens/design-tokens.json`](tokens/design-tokens.json), rules for agents in
-[`AGENTS.md`](AGENTS.md).
+[`STYLE_RULES.md`](STYLE_RULES.md).
 
 ## Identity
 
