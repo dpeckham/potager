@@ -9,10 +9,13 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 
 APPROVER = "Iv-approver"  # the other app. It has the same key here, which the real one hasn't
 CLIENT, TOKEN, WHO = "Iv-test", "app-token", "demo-factory[bot] <42+demo-factory[bot]@users.noreply.github.com>"
 INSTALLED = ("remote", "my.fork")  # the repositories it is on
+TROUBLE = []  # what goes wrong when a code is traded: "502", or seconds that it takes
+CODES = {}  # what a code is worth, once: {code: the app that was made}
 FOLDER = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, FOLDER)
 KEY = FOLDER / "key.pem"
@@ -38,10 +41,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        login = self.headers["Authorization"].removeprefix("Bearer ")
+        login = self.headers.get("Authorization", "").removeprefix("Bearer ")
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         who = signed(login) if login.count(".") == 2 else ""
-        if self.path == "/users/demo-approver%5Bbot%5D":
+        parts = self.path.split("/")
+        if parts[1] == "app-manifests" and parts[3:] == ["conversions"] and self.command == "POST":
+            trouble = TROUBLE.pop() if TROUBLE else 0
+            made = CODES.pop(parts[2], None) if trouble != "502" else None
+            code, answer = (201, {"pem": KEY.read_text(), **made}) if made else (502 if trouble == "502" else 404, {})
+            time.sleep(0 if trouble == "502" else trouble)
+        elif self.path == "/users/demo-approver%5Bbot%5D":
             code, answer = (200, {"id": 43}) if login == "approver-token" else (401, {})
         elif self.path == "/users/demo-factory%5Bbot%5D":
             code, answer = (200, {"id": 42}) if login == TOKEN else (401, {})

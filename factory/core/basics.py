@@ -122,18 +122,35 @@ def origin():
     return out(["git", "config", "--get", "remote.origin.url"], PROJECT)
 
 
+APPS = {"builder": "client_id", "approver": "approver"}  # the factory's two apps, and the setting under [github] that names each
+
+
+def repository():
+    """The project on GitHub, as OWNER/NAME."""
+    found = re.search(r"([^/:]+/[^/:]+?)(?:\.git)?/?$", origin())
+    if not found:
+        raise Stuck(f"the remote `origin` isn't on GitHub: {origin()}")
+    return found[1]
+
+
+def key_of(who):
+    """Where the private key of an app is on this machine."""
+    setting, name = {"builder": ("private_key", "github-app.pem"), "approver": ("approver_key", "github-approver.pem")}[who]
+    return Path(machine().get("github", {}).get(setting) or LOCAL / name).expanduser()
+
+
+def needs(who, alone=False):
+    """The permissions an app needs. A builder that is alone does the approver's work too."""
+    return {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "statuses": "write" if alone or who == "approver" else "read"}
+
+
 @functools.cache
 def app(who="builder"):
     """The builder writes: branches, pull requests, comments. The approver judges: results of checks, approvals, merges.
 
     They are two because GitHub lets nobody approve their own pull request. Without an approver the builder does both, and approves nothing."""
-    found = re.search(r"([^/:]+/[^/:]+?)(?:\.git)?/?$", origin())
-    if not found:
-        raise Stuck(f"the remote `origin` isn't on GitHub: {origin()}")
-    names, keys = settings().get("github", {}), machine().get("github", {})
-    if who == "approver":
-        return App(names["approver"], keys.get("approver_key") or LOCAL / "github-approver.pem", found[1]) if names.get("approver") else app()
-    return App(names.get("client_id", ""), keys.get("private_key") or LOCAL / "github-app.pem", found[1])
+    name = settings().get("github", {}).get(APPS[who], "")
+    return app() if who == "approver" and not name else App(name, key_of(who), repository())
 
 
 def as_app(who="builder"):
