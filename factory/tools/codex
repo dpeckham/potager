@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _mise import own_mise
 from _tool import EFFORT, HOME, MODEL, RUN, WORKDIR, finish, launch, may_i, nothing_in_login, program, prompt, reach, temporary
 
 nothing_in_login("AGENTS.md", "AGENTS.override.md", "hooks.json")  # Codex has no flag for these
@@ -33,7 +34,7 @@ if extra.get("confine", True):
     table = lambda d: "{" + ", ".join(f"{json.dumps(k)} = {v if isinstance(v, str) and v[:1] == '{' else json.dumps(v)}" for k, v in d.items()) + "}"
     # .git is named because Codex otherwise keeps it read-only, and the agent has to commit.
     files[":workspace_roots"] = table({".": "write", ".git": "write"})
-    own["TMPDIR"] = temporary()
+    own.update(own_mise(WORKDIR), TMPDIR=temporary())
     command += ["-c", 'default_permissions="factory"', "-c", f"permissions.factory.filesystem={table(files)}",
                 "-c", "permissions.factory.network.enabled=true"]
 else:

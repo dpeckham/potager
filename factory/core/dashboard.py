@@ -137,6 +137,8 @@ def board(now):
                 if silent else f"Being built on {by}.", by)
         elif not item.wanted:
             add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
+        elif not flow.of_kind("issue"):
+            add("waiting", item, "No agent that builds is turned on.")
         else:
             absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.of_kind("issue") if need(b))})) if a]
             add("waiting" if absent else "moving", item, f"Building it needs {', and '.join(absent)}." if absent else "Next to be built.")

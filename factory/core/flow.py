@@ -16,7 +16,7 @@ import json
 import re
 import time
 
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, gh, hidden, last, machine, mirror, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -24,6 +24,7 @@ BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT = "factory:work", "factory:urgent"  # labels. The first is on what the factory asks of itself, and people can use the second as well
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
+CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
 AWAY = 900  # seconds without a word from a machine before it counts as off
 MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
@@ -129,7 +130,7 @@ class Pull(Item):
     def agent(self):
         """The agent that made it by itself, on its schedule."""
         name = self.branch.removeprefix("factory/")
-        return name if name != self.branch and name in agents() else "build" if self.issue else ""
+        return name if name != self.branch and name in agents() else builder() if self.issue else ""
 
     def result(self, name):
         """What an agent made of this version, or nothing if it is to look (again)."""
@@ -352,11 +353,20 @@ def propose(branch, title, text):
 
 
 def ask(title, text, labels=()):
-    """Files an issue. With WORK among the labels the factory does it, and without it a person is being asked."""
+    """Files an issue. With WORK among the labels the factory does it. Without it a person is being asked, so it is assigned to the repository's owner."""
     about = {WORK: "Filed by the factory, for the factory to do", URGENT: "Goes before everything else"}
     for name in labels:
         gh("label", "create", name, "--force", "--description", about.get(name, "Used by the factory"), check=False)
-    return gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    if WORK not in labels:  # by itself, so that the issue is there also when GitHub can't assign it
+        gh("issue", "edit", str(number_in(url)), "--add-assignee", app().repository.split("/")[0], check=False)
+    return url
+
+
+def titled(start, state="all"):
+    """The issues whose title starts like this, newest first."""
+    found = listed("issue", state, "number,title,author,state", "--search", f'in:title "{start}"', "--limit", "100")
+    return sorted((i for i in found if i["title"].startswith(start)), key=lambda i: -i["number"])
 
 
 def approve(pull):

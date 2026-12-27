@@ -2,7 +2,7 @@
 from math import comb
 
 from . import records
-from .basics import HERE, MACHINE, Stuck, mirror, read_toml
+from .basics import HERE, MACHINE, Stuck, builder, mirror, read_toml
 
 FOLDER = HERE / "trials"
 CAN_CHANGE = {"tool", "model", "effort"}  # and the prompt. Not what an agent may do, or when its work is good enough
@@ -28,7 +28,7 @@ def running():
 
 def look(folder):
     """A trial with its evidence so far."""
-    trial = {"name": folder.name, "agent": "build", "better": "cost_usd", **read_toml(folder / "trial.toml")}
+    trial = {"name": folder.name, "agent": builder(), "better": "cost_usd", **read_toml(folder / "trial.toml")}
     every = records.runs()
     known = {r["run"]: r for r in every}
     pairs = []

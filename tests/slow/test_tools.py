@@ -8,7 +8,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/fake"), str(ROOT / "factory/tools")]
+sys.path[:0] = [str(ROOT / "run-all-tests"), str(ROOT / "tests/fake"), str(ROOT / "factory/tools")]
 import _policy
 from model import Model
 import case
@@ -44,10 +44,10 @@ class Tools(case.Case):
         for path, text in PLANTED.items():
             (self.project / path).parent.mkdir(parents=True, exist_ok=True)
             (self.project / path).write_text(text)
-        self.only("build", "gate", "merge")
+        self.only("build-feature", "check-pr", "merge-pr")
         config = self.project / ".factory/factory.toml"
         text = re.sub(rf'^({tool} *= )"latest"', rf'\g<1>"{version}"', config.read_text(), flags=re.M)
-        config.write_text(text.replace('"fake"\n', f'"{tool}"\nmodel = "{login.pop("model", "")}"\n[[agents.build.deny]]\nedit = "src/*"\nwhy = "WHY-NOT-SRC"\n'))
+        config.write_text(text.replace('"fake"\n', f'"{tool}"\nmodel = "{login.pop("model", "")}"\n[[agents.build-feature.deny]]\nedit = "src/*"\nwhy = "WHY-NOT-SRC"\n'))
         self.commit("what people use")
         (self.project / "mise.toml").unlink()  # only the checkouts need it. Here it would stop the commands of this test
         self.home = self.project / ".factory/local/logins" / tool

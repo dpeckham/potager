@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for osv-scanner that knows no vulnerability. 128 is what the real one says when a project depends on nothing.
+for place; do :; done
+[ -f "$place/deps.lock" ] || exit 128

@@ -43,17 +43,19 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Put the apps' client IDs, which aren't secrets, in `factory.toml` as `client_id` and `approver` under `[github]`.
    - It works with only the builder, which then needs *Commit statuses* read and write. Nothing is approved then, so GitHub can't hold the factory to its gates.
    - **Protect the base branch,** if their plan has that for private repositories, and only when the factory has merged something: require a pull request with one
-     approval, the status check `factory/gate` and any other gate, and branches that are up to date. Leave merge commits allowed. Don't protect `factory/*` and
+     approval, the status check `factory/check-pr` and any other gate, and branches that are up to date. Leave merge commits allowed. Don't protect `factory/*` and
      `factory-records`, where it works. Ask first: people can't push to that branch directly any more either.
-5. **Look through `.factory/agents`.** Each folder is an agent, with its settings under `[agents.NAME]` in `factory.toml`. Delete the ones that make
-   no sense here, in both places, and set `tool` to what they have. **Write probes** for the few numbers that matter most to this product: how fast it starts or does its main job, how big it is. A probe is any
-   program in `.factory/probes` that prints numbers; `.factory/agents/measure/run` says how.
+5. **Ask which agents to turn on.** Every one comes commented out in `factory.toml`, and the factory does nothing until some are on. Say in a few plain lines
+   what each group there does, which fit this project, and what they cost: some start on a schedule and use the person's AI subscription without being asked. Turn on
+   only what the person chooses, by taking the comment marks off its block, and set `tool` to what they have. None is a fine answer: they can turn them on later.
+   **If they want `measure-it`, write probes** for the few numbers that matter most to this product: how fast it starts or does its main job, how big it is. A probe is any
+   program in `.factory/probes` that prints numbers; `.factory/agents/measure-it/run` says how.
 6. **Sort out what is there already.** The factory's agents are told only what is in `.factory`. They don't get the project's `AGENTS.md`, `CLAUDE.md`,
    skills, hooks or settings for a tool. Read those, and put the few lines that a builder can't do without in `.factory/agents/_shared/every-agent.md`.
    What must never be done goes under `[[deny]]` in `factory.toml`. An older factory or issue templates may still tell people's agents to work
    another way. Change what contradicts the factory, show the person, and leave the rest.
 7. **Commit and push it** to the base branch, once they agree. The factory works from what is on GitHub, not from this folder.
-8. **Sign in each tool** that an agent uses, for the factory only. Have the person do it, and never put a login in the chat or in git. The
+8. **Sign in each tool** that an agent they turned on uses, for the factory only. Have the person do it, and never put a login in the chat or in git. The
    factory can't see their own login.
    - Claude: they run `mise exec claude -- claude setup-token`, then put what it prints in `.factory/local/machine.toml`:
      ```toml
@@ -81,10 +83,10 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Cargo needs `XDG_CONFIG_HOME`, such as `"{local}/cache/config"`, because it reads git's settings there.
 
    Commit and push what you changed.
-10. **Run `.factory/factory run measure`**, so there is something to compare with.
-11. Tell them, in a few lines, what you set up; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
-    and keeps it going; and that `.factory/factory dashboard` shows what needs them, where everything is, and the numbers. Ask whether anything should be
-    reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review]`. Changes to
+10. **If `measure-it` is on, run `.factory/factory run measure-it`**, so there is something to compare with.
+11. Tell them, in a few lines, what you set up; which agents are on, which are off, and that `factory.toml` turns them on; how to ask for something, "say what you want, and tell me to submit it"; that `.factory/factory` starts it
+    and keeps it going; and that `.factory/factory dashboard` shows what needs them, where everything is, and the numbers. If `review-changes` is on, ask whether anything should be
+    reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review-changes]`. Changes to
     `.factory` always are.
 
 It needs `git` 2.38 or newer, `gh`, `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
@@ -103,17 +105,17 @@ is      = ["mac", "arm"]    # what it is, for agents with `on` and issues with a
 at_once = 2                 # how many builds and reviews at a time. 0 is for a machine that only checks and merges
 ```
 
-**To check on both Intel and ARM before anything is merged,** give one gate to each kind. In `factory.toml`, put `on = "arm"` under `[agents.gate]`, and add:
+**To check on both Intel and ARM before anything is merged,** give one gate to each kind. In `factory.toml`, turn on `[agents.check-pr]`, put `on = "arm"` under it, and add:
 
 ```toml
-[agents.gate-intel]
+[agents.check-pr-intel]
 about = "Runs the fast check on Intel"
 when  = "pull"
 on    = "intel"             # `check` here would be another command than the project's
 ```
 
 While there is no such machine, pull requests wait for it, and the dashboard says so. Leave out `on` for whatever may run anywhere. If the base branch is
-protected, add `factory/gate-intel` to the checks it requires.
+protected, add `factory/check-pr-intel` to the checks it requires.
 
 ## Updating
 
@@ -121,10 +123,29 @@ protected, add `factory/gate-intel` to the checks it requires.
 
 1. Clone this repository again. You need three versions: the one they started from (the tag or commit in `[upstream]`), the project's `.factory` and
    skills, and the new one.
-2. Bring in what is new and keep what the project changed. If the new version now does the same thing itself, drop the project's.
+2. Bring in what is new and keep what the project changed. Agents that are on stay on, also where the new `factory.toml` has them off. New ones stay off
+   unless the person wants them. If the new version now does the same thing itself, drop the project's.
 3. Older versions pushed straight to the base branch, with one app. From 0.4 everything goes through a pull request, so do step 4 again for the second app
    and the new permissions, and take the builder off the list of who may push to the base branch.
-4. Set `version` and `commit`, run `.factory/factory check`, show the person what gets better, and commit when they agree.
+4. The agents that come with the factory got new names after 0.4.0. The old ones go on working, so ask the person whether to change them. If so, rename the folder in
+   `.factory/agents` and the `[agents.NAME]` in `factory.toml` together, `agent` in a `trial.toml` that is still running, and `factory/gate` among the checks that a
+   protected branch requires, or nothing can be merged. Do it while no pull request is open. What the dashboard counts for each agent starts again.
+
+   | Old | New | Old | New |
+   |---|---|---|---|
+   | `build` | `build-feature` | `packaging` | `keep-it-installable` |
+   | `gate` | `check-pr` | `tidy` | `tidy-up` |
+   | `fix` | `revise-pr` | `style` | `keep-it-on-brand` |
+   | `merge` | `merge-pr` | `measure` | `measure-it` |
+   | `review` | `review-changes` | `performance` | `speed-it-up` |
+   | `guard` | `undo-breakage` | `improver` | `propose-factory-trial` |
+   | `tests` | `run-all-tests` | `trial` | `run-factory-trial` |
+   | `security` | `find-security-holes` | `judge` | `judge-factory-trial` |
+   | `docs` | `update-docs` | `lookback` | `conduct-factory-retrospective` |
+
+   If there is a `docs/style-guide/AGENTS.md`, it is now called `STYLE_RULES.md`, which is where the builder looks. Rename it, and what links to it, in a pull request of
+   its own: a change can't be to both the factory and the product.
+5. Set `version` and `commit`, run `.factory/factory check`, show the person what gets better, and commit when they agree.
 
 ## Giving back
 

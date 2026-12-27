@@ -1,9 +1,10 @@
 """The commands people type."""
 import re
 import subprocess
+import sys
 
 from . import dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, off, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -12,6 +13,9 @@ from .work import Work
 def main(args, usage):
     command, rest = (args[0], args[1:]) if args else ("", [])
     if not command:
+        if not agents():
+            print(NOTHING_ON, file=sys.stderr)
+            return 1
         LOCAL.mkdir(exist_ok=True)
         return Loop().serve()
     if command == "run" and rest:
@@ -23,7 +27,11 @@ def main(args, usage):
     return 0 if command in ("help", "--help", "-h") else 2
 
 
-OPTIONAL = {"style"}  # agents that come with the factory switched off, until a project adds them to factory.toml
+NOTHING_ON = """The factory has nothing enabled, so there is nothing for it to do.
+
+Every agent is off until you turn it on. They are in .factory/factory.toml, each with a line that says what it does:
+take the "# " away from each line of the ones you want, commit and push that, and start the factory again.
+`.factory/factory agents` lists what is on and what is off."""
 
 
 def show_agents(names=""):
@@ -33,9 +41,9 @@ def show_agents(names=""):
     told = {p.name for p in (HERE / "agents").iterdir() if p.is_dir() and not p.name.startswith("_")}
     alone = {name for name, setup in agents().items() if setup.get("when") in ("pull", "ready") and not setup.get("tool") and not folder(name).is_dir()}  # nothing to be told, and no script
     used = {folder(name).name for name in set(agents()) - alone}
-    wrong = told - used - OPTIONAL | used - told
-    if wrong:
-        raise Stuck(f"every agent needs [agents.NAME] in factory.toml and a folder agents/NAME. One is missing for: {', '.join(sorted(wrong))}")
+    if used - told:
+        raise Stuck(f"every agent in factory.toml needs a folder agents/NAME. It is missing for: {', '.join(sorted(used - told))}")
+    wide = max(map(len, agents()), default=0)
     for name, setup in agents().items():
         for key in ("about", "when"):
             if key not in setup:
@@ -47,7 +55,9 @@ def show_agents(names=""):
         if re.fullmatch(r"issue(-\d+)?", name) or name.endswith(flow.FIRST):
             raise Stuck(f"[agents.{name}] in factory.toml: an agent can't be called `issue` or `issue-1`, which is how claims on issues are named, or end in {flow.FIRST}")
         last = next((r for r in reversed(runs) if r["agent"] == name), None)
-        print(f"{name:<12} {setup['when']:<6} {setup.get('tool') or 'script':<7} {setup['about']}" + (f"\n{'':<12} last: {last['at']} {last['outcome']}" if last else ""))
+        print(f"{name:<{wide}} {setup['when']:<6} {setup.get('tool') or 'script':<7} {setup['about']}" + (f"\n{'':<{wide}} last: {last['at']} {last['outcome']}" if last else ""))
+    if off():
+        print(f"Off, until .factory/factory.toml turns them on: {', '.join(off())}")
 
 
 def status():
@@ -118,7 +128,7 @@ def release(version=""):
             print(f"`full_check` hasn't passed on {ready[:9]} {elsewhere_needed(elsewhere)}")
         return 0
     if not ready:
-        raise Stuck("no version has been measured yet; `factory run measure` does that")
+        raise Stuck("no version has been measured yet; `factory run measure-it` does that")
     tag = "v" + version.lstrip("v")
     test_first(ready)
     command = settings()["project"].get("release")

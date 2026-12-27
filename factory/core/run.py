@@ -17,7 +17,7 @@ import sys
 import time
 
 from . import flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, off, out, refresh, settings, sha, tell
 from .work import Work, with_pictures
 
 
@@ -34,9 +34,12 @@ class Run(Work):
 
     def __init__(self, name, number=None, trial=None, again=None):
         if name not in agents():
-            raise Stuck(f"there is no agent called {name}. There are: {', '.join(agents())}")
+            if name in off():
+                raise Stuck(f"{name} is off. [agents.{name}] in .factory/factory.toml turns it on")
+            raise Stuck(f"there is no agent called {name}. " + (f"These are on: {', '.join(agents())}" if agents() else "None is on"))
         super().__init__(name)
         self.folder = folder(name)
+        self.by_itself, self.asks, self.cant = False, f"{name} asks: ", f"{name} couldn't do its job"  # the titles of its issues
         self.name, self.number, self.trial, self.again, self.item, self.pull = name, number, trial, again, None, None
         self.setup, self.prompt, mark = self.told(name, trial)
         self.record = {"run": self.id, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "agent": name, "machine": MACHINE, "folder": f"days/{records.today()}/{self.id}",
@@ -147,7 +150,9 @@ class Run(Work):
             where += f" You last looked at {since[:12]}. `git diff {since[:12]} HEAD` shows what changed since: {len(new)} pieces of work by others."
         else:
             where += " This is the first time you look at it."
-        return "\n\n".join(p for p in (where, extra) if p)
+        asked = "\n".join(f"- {i['title'].removeprefix(self.asks)}{'' if i['state'] == 'OPEN' else ' (closed: a person dealt with it, or doesn\'t want it)'}" for i in flow.titled(self.asks)[:20])
+        asked = asked and f"You asked a person about these before. Don't ask about the same thing again, also not in other words:\n\n{asked}"
+        return "\n\n".join(p for p in (where, extra, asked) if p)
 
     # --- the work
 
@@ -218,7 +223,8 @@ class Run(Work):
         self.open(item.title, f"{hidden(self.answer)}\n\nCloses #{item.number}.")
 
     def look_after(self):
-        """An agent that starts by itself."""
+        """An agent that starts by itself. Nobody waits for it, so when it can't do its job, an issue says so until it can again."""
+        self.by_itself = True
         if (self.folder / "run").is_file():  # a job for a script alone
             self.answer = self.script("run") or ""
             return self.done("done")
@@ -226,7 +232,7 @@ class Run(Work):
         self.record["looked"] = sha(BASE)
         self.checkout(BASE)
         command = self.settings["project"].get("full_check")
-        if self.folder.name == "tests" and command:  # no agent is paid to watch tests pass
+        if self.folder.name in TESTS and command:  # no agent is paid to watch tests pass
             wrong = self.full_check()
             if not wrong:
                 records.note_pass(self.start, command, self.name)
@@ -516,8 +522,10 @@ class Run(Work):
         need = re.search(r"^\W*Needs a person:[\s*_]*(.+)", self.answer, re.M | re.S)  # not \W after the colon: it would eat the dashes a key starts with
         if need and not self.item:
             text = hidden(need[1].strip())
-            url = flow.ask(f"{self.name} asks: {text.splitlines()[0][:120]}", f"{text}\n\nAnswer in a comment, and the factory goes on.")
-            tell(f"*The {self.name} agent needs you:* {text}\n{url}")
+            title = f"{self.asks}{text.splitlines()[0][:120]}"
+            if title not in [i["title"] for i in flow.titled(title)]:
+                url = flow.ask(title, f"{text}\n\nAnswer in a comment, and the factory goes on.")
+                tell(f"*The {self.name} agent needs you:* {text}\n{url}")
 
     def tell_issue(self, text, number, pictures=()):
         text = f"{text.strip()}\n\n{self.small_print()}"
@@ -540,6 +548,17 @@ class Run(Work):
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"
             flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", why)
+        elif self.by_itself and not flow.titled(self.cant, "open"):
+            url = flow.ask(self.cant, f"{why}\n\nIt tries again when it is due, and this is closed when that works. If the factory should change something, say so in a comment.")
+            tell(f"*{self.cant}:* {why[:1500]}\n{url}")
+
+    def works_again(self):
+        """Closes the issue that said it couldn't do its job."""
+        before = [r for r in records.runs() if r["agent"] == self.name and not r.get("trial") and r["run"] != self.id]
+        if self.by_itself and before and before[-1]["outcome"] == "stuck":
+            for issue in flow.titled(self.cant, "open"):
+                flow.comment("issue", issue["number"], "It works again.")
+                gh("issue", "close", str(issue["number"]))
 
     def pictures(self):
         """The ones the agent made of its work. It keeps them out of the commits."""
@@ -553,7 +572,13 @@ class Run(Work):
         for number in (signal.SIGTERM, signal.SIGINT):
             signal.signal(number, lambda *_: sys.exit("stopped"))
         try:
-            self.work()
+            try:
+                self.work()
+            except SystemExit as done:
+                if done.code == NOTHING:
+                    self.works_again()
+                raise
+            self.works_again()
             return 0
         except Stuck as stuck:
             print(hidden(str(stuck)), file=sys.stderr)
