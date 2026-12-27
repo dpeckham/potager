@@ -134,12 +134,14 @@ class Apps(Case):
         self.assertIn("Nothing is lost", page)
         self.assertEqual([*self.forms()], ["approver"])  # no button that would make a second one
         self.assertEqual((self.local / "new-builder.json").stat().st_mode & 0o777, 0o600)
-        self.running.kill()
-        self.running.wait()
-        machine.unlink()
-        self.start()
+        machine.unlink()  # repaired while it runs
+        for _ in range(40):
+            if self.named()[0]:
+                break
+            time.sleep(0.25)
         self.assertEqual(self.named(), (github_app.CLIENT, ""))
         self.assertEqual(self.keys["builder"].read_text(), github_app.KEY.read_text())
+        time.sleep(0.5)
         self.assertFalse((self.local / "new-builder.json").exists())
 
     def test_what_was_cut_short_between_the_key_and_the_name_is_finished(self):

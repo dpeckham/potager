@@ -28,10 +28,10 @@ class Making:
     """One of the two apps, and how far it is: to make, to install, or done."""
 
     def __init__(self, who, extra):
-        self.who, self.key, self.needs = who, key_of(who), {**needs(who), **extra}
+        self.who, self.needs = who, {**needs(who), **extra}
         self.given = LOCAL / f"new-{who}.json"  # what GitHub said about the new app, until all of it is where it belongs
         self.state, self.code, self.slug, self.wrong, self.installed, self.done = secrets.token_urlsafe(24), "", "", "", False, False
-        self.busy = threading.Lock()
+        self.busy, self.pause, self.again = threading.Lock(), LOOK, 0
         if self.given.is_file():
             self.go_on()
         elif self.client_id() and not self.key.is_file():
@@ -43,6 +43,10 @@ class Making:
                 self.slug = self.app().ask("/app", self.app().proof())["slug"]
             except Refused as refused:
                 raise Stuck(f"the {who}: {refused}")
+
+    @property
+    def key(self):
+        return key_of(self.who)
 
     def client_id(self):
         return settings().get("github", {}).get(APPS[self.who], "")
@@ -57,13 +61,13 @@ class Making:
     def make(self, code):
         with self.busy:
             if not self.slug and not self.given.is_file() and re.fullmatch(r"[\w-]+", code):
-                self.code = code
+                self.code, self.pause, self.again = code, LOOK, 0
         self.go_on()
 
     def go_on(self):
         """Gets the app and its key for the code, and puts them in place. What fails is tried again at the next look: by now the app is on GitHub."""
         with self.busy:
-            if self.slug or not self.made():
+            if self.slug or not self.made() or self.code and time.time() < self.again:
                 return
             try:
                 if not self.given.is_file():
@@ -71,6 +75,7 @@ class Making:
                 self.settle()
             except (Refused, Stuck, OSError) as error:
                 self.wrong = str(error)
+                self.pause, self.again = min(2 * self.pause, 300), time.time() + self.pause  # GitHub answers only so many questions an hour from somebody it doesn't know
 
     def made(self):
         return bool(self.slug or self.code or self.given.is_file())
