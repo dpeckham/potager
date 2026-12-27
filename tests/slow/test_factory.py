@@ -1,4 +1,5 @@
 """The longer ways along the whole path, and what can go wrong on them. Run: python3 -m unittest discover tests/slow"""
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import os
@@ -837,6 +838,43 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
             urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/r%C3%A9sum%C3%A9", method="POST", headers={"Host": f"localhost:{port}", "X-Factory": "run"}))
         self.assertEqual(known.exception.code, 409)
         known.exception.close()
+
+    def test_the_dashboard_opens_before_github_answers(self):
+        self.agent("echo two >> app; keep two")
+        self.land()
+        _, port = self.dashboard()
+        slow = self.at / "gh.json.slow"
+
+        def get(path):
+            with urllib.request.urlopen(f"http://localhost:{port}{path}", timeout=30) as answer:
+                return answer.read().decode()
+        given = lambda: json.loads(re.search(r"^let D=(.*);$", get("/"), re.M)[1])
+        slow.touch()
+        with ThreadPoolExecutor() as pool:
+            whole = pool.submit(get, "/api")
+            time.sleep(1)  # so that it is the one that waits
+            self.assertIsNone(given())
+            here = json.loads(get("/api?local"))
+            self.assertEqual((here["board"], [r["title"] for r in here["runs"]][-1]), (None, "Add two"))
+            self.assertFalse(whole.done())
+            slow.unlink()
+            whole = json.loads(whole.result())
+        self.assertEqual([g["items"] for g in whole["board"]], [[], [], []])
+        self.assertEqual(given(), whole)  # it is recent, so the page opens with it
+
+        shutil.move(self.at / "gh.json", self.at / "away")  # GitHub doesn't answer any more
+        time.sleep(2)  # until then the last answer is given again
+        late = json.loads(get("/api?now"))
+        self.assertEqual((late["board"], late["before"]), (None, {"board": whole["board"], "at": whole["at"]}))
+
+    def test_the_dashboard_opens_when_nothing_was_ever_fetched(self):
+        _, port = self.dashboard()
+        with urllib.request.urlopen(f"http://localhost:{port}/") as answer:
+            self.assertIn("let D=null;", answer.read().decode())
+        with self.assertRaises(urllib.error.HTTPError) as nothing:
+            urllib.request.urlopen(f"http://localhost:{port}/api?local")
+        self.assertEqual(nothing.exception.code, 503)
+        nothing.exception.close()
 
     def test_a_trial_cannot_change_what_an_agent_may_do(self):
         script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build-feature', 'free')"

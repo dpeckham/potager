@@ -12,6 +12,7 @@ h3{font-size:16px;margin:24px 0 8px}p{margin:4px 0;max-width:75ch}.soft,.note{co
 button{font:inherit;color:inherit;background:none;border:1px solid var(--edge);border-radius:8px;padding:6px 14px;cursor:pointer}button:disabled{cursor:default;color:var(--soft)}
 header{display:flex;justify-content:space-between;align-items:center;gap:24px;margin-bottom:28px}
 .buttons{flex:none;display:flex;align-items:center;gap:16px}.switch{border:1px solid var(--edge);border-radius:8px;padding:6px 14px;font-size:14px;text-decoration:none;white-space:nowrap}.switch[hidden]{display:none}
+@media(max-width:480px){header{flex-direction:column-reverse;align-items:stretch;gap:12px}.buttons{justify-content:space-between}}
 #again{flex:none;width:56px;height:56px;padding:0;border:0;border-radius:50%;background:var(--card)}#again svg{width:56px;height:56px}
 #pie{fill:none;stroke:var(--series);stroke-width:8.5;stroke-dasharray:26.7;transform:rotate(-90deg);transform-origin:24px 24px}
 #arrow{fill:none;stroke:var(--ink);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;transform-origin:24px 24px}
@@ -26,7 +27,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:24px;ma
 .lanes{display:flex;flex-wrap:wrap;align-items:flex-start;gap:24px 6px;margin-bottom:28px}.lane{flex:3 1 260px;min-width:0;display:flex;flex-direction:column;gap:10px}.lane.working{flex-grow:5}
 .lane h2{display:flex;align-items:center;gap:12px;min-height:64px;padding:8px 36px 8px 28px;font-size:17px;line-height:1.2;background:var(--pend);color:#fff;clip-path:polygon(0 0,calc(100% - 20px) 0,100% 50%,calc(100% - 20px) 100%,0 100%,16px 50%)}
 .lane.working h2{background:#86b7ff;color:#14202f}.lane.done h2{background:#7fd1b9;color:#10261f}.lane h2 b{font-size:32px;line-height:1;font-variant-numeric:tabular-nums}.lane h2 small{display:block;font-size:13px;font-weight:400}
-.card{background:var(--card);border-radius:8px;padding:12px 16px;overflow-wrap:anywhere}.working .card{padding:14px 16px}.working .card>a{font-weight:600}.empty{color:var(--soft);border:1px dashed var(--edge);border-radius:8px;padding:14px 16px;font-size:15px;margin:0}
+.card{background:var(--card);border-radius:8px;padding:12px 16px;overflow-wrap:anywhere}.working .card{padding:14px 16px}.working .card>a{font-weight:600}.blank{height:76px}.empty{color:var(--soft);border:1px dashed var(--edge);border-radius:8px;padding:14px 16px;font-size:15px;margin:0}
 .steps{list-style:none;display:flex;gap:4px;margin:12px 0 10px;padding:0;font-size:13px;color:var(--soft)}.steps li{flex:1 1 0;min-width:0}.steps li::before{content:"";display:block;height:8px;border-radius:2px;margin-bottom:5px;background:var(--wait)}
 .steps .done::before{background:var(--good)}.steps .now::before{background:var(--series)}.steps .you::before,.steps .stuck::before{background:var(--warn)}.steps .bad::before{background:var(--bad)}
 .now{color:var(--now-ink)}.you,.stuck{color:var(--warn-ink)}.bad{color:var(--bad-ink)}
@@ -44,7 +45,7 @@ td.n,th.n{text-align:right;white-space:nowrap}td:last-child,th:last-child{paddin
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:6px;max-width:280px;font-size:12px;display:none;z-index:2}
 @media print{#tip,button,.switch{display:none}}
 </style></head><body><main>
-<header><div><div class="soft" id="name"></div><h1 id="headline" aria-live="polite"></h1></div>
+<header><div><div class="soft" id="name">The factory</div><h1 id="headline" aria-live="polite"></h1></div>
 <div class="buttons"><a class="switch" href="/old" id="switch" hidden>Old view</a><button id="again" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="8.5" fill="var(--pie)"/><circle id="pie" cx="24" cy="24" r="4.25"/><g id="arrow"><path d="M40 24a16 16 0 1 1-4.69-11.31L40 17.4"/><path d="M40 9.9v7.5h-7.5"/></g></svg></button></div></header>
 <div id="app"></div></main><div id="tip" role="status"></div>
 <script>
@@ -111,16 +112,19 @@ const plural=(n,one,many)=>`${n} ${n==1?one:many||one+"s"}`;
 const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?`${d}d${h?` ${h}h`:""}`:h?`${h}h${m%60?` ${m%60}m`:""}`:`${m}m`};
 const ago=t=>{const s=(Date.now()-new Date(t))/1000;return s<60?"just now":s<3600?`${Math.floor(s/60)} min ago`:s<172800?`${Math.floor(s/3600)} h ago`:when(t)};
 // What a person opened, picked or asked to see stays as it is when the page is drawn again.
-const opened=new Set,picked=new Map;let allDone=false,lost=false,old=false,shownAt=D.at; // `lost`: the factory gave no answer. `old`: GitHub gave none, and what is shown is from `shownAt`
+const opened=new Set,picked=new Map;let allDone=false,loading=!D,lost=false,old=false,shownAt; // `loading`: nothing from GitHub yet, so D is nothing or only what is known without it. `lost`: the factory gave no answer. `old`: GitHub gave none, and what is shown is from `shownAt`
+function take(d){const last=d.board?d:d.before||(D&&D.board?{board:D.board,at:shownAt}:null);old=!d.board;if(last){d.board=last.board;shownAt=last.at}D=d;loading=false}
+if(D)take(D);
 const fold=(id,title,note,...kids)=>el("details",{id,className:"fold",open:opened.has(id),ontoggle:e=>opened[e.target.open?"add":"delete"](id)},el("summary",{},el("b",{textContent:title}),el("span",{},note)),el("div",{},...kids));
-const items=key=>(D.board||[]).find(g=>g.key==key)?.items||[],everything=()=>["you","moving","waiting"].flatMap(items);
-const named=i=>link(`${i.issue||i.number}. ${i.title}`,i.url),live=location.protocol.startsWith("http"),stopped=()=>live&&!lost&&!D.live&&!D.others.length;
+const items=key=>(D&&D.board||[]).find(g=>g.key==key)?.items||[],everything=()=>["you","moving","waiting"].flatMap(items);
+const named=i=>link(`${i.issue||i.number}. ${i.title}`,i.url),live=location.protocol.startsWith("http"),stopped=()=>live&&!lost&&!loading&&!D.live&&!D.others.length;
 
 function headline(){const you=items("you").length,stuck=everything().filter(i=>i.stuck).length;
-  if(lost)return"The factory can’t be reached";if(stopped())return"The factory is stopped";if(!D.board||old)return"GitHub can’t be reached";
+  if(lost)return"The factory can’t be reached";if(loading)return"Looking at what needs you";if(stopped())return"The factory is stopped";if(!D.board||old)return"GitHub can’t be reached";
   if(you)return`${plural(you,"thing needs","things need")} you${stuck?`, and ${stuck} ${stuck==1?"is":"are"} stuck`:""}`;return stuck?`${plural(stuck,"thing is","things are")} stuck`:"Nothing needs you"}
-function banner(){const start=[`To start it, run this on ${D.machine}, in the project’s folder:`,el("code",{textContent:".factory/factory"})],then=el("b",{textContent:`This is how things were at ${when(shownAt)}. `});
+function banner(){const start=[`To start it, run this ${D?`on ${D.machine}, `:""}in the project’s folder:`,el("code",{textContent:".factory/factory"})],then=shownAt?el("b",{textContent:`This is how things were at ${when(shownAt)}. `}):"";
   if(lost)return el("section",{className:"banner"},el("p",{},then,"This page keeps trying. If the factory was stopped, this stays as it is. ",...start));
+  if(loading)return"";
   if(stopped())return el("section",{className:"banner"},el("p",{},"New issues wait on GitHub until it runs again. ",...start));
   if(!D.board)return el("section",{className:"banner"},el("p",{textContent:"So what is on its way isn’t known. Work that is running goes on, nothing new starts until GitHub is back, and the factory keeps trying by itself."}));
   if(old)return el("section",{className:"banner"},el("p",{},then,"Work that is running goes on. Nothing new starts until GitHub is back, and the factory keeps trying by itself."));
@@ -139,8 +143,9 @@ const DOING={Build:"Building",Check:"Checking",Review:"Reviewing",Repair:"Repair
 function progress(i){const now=i.steps.find(s=>s.state=="now"),failed=i.steps.some(s=>s.state=="bad"),from=i.opened_by?`Pull request by ${i.opened_by}. `:"";
   if(i.stuck)return["stuck",`Stuck: ${i.say}`];if(items("you").includes(i))return["you","Waiting for you, above"];
   if(now)return[failed?"bad":"now",`${from}${failed?"It was sent back. ":""}${DOING[now.name]} on ${i.machine}${i.seconds==null?"":`, ${time(Math.max(0,Math.round(i.seconds+(Date.now()-new Date(D.at))/1000)))} so far`}`];return[failed?"bad":"note",from+i.say]}
-function lanes(){if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held).sort((a,b)=>b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck);
-  const lane=(kind,name,count,note,none,...cards)=>el("section",{className:"lane "+kind},el("h2",{},el("b",{textContent:count}),el("span",{},name,el("small",{textContent:note}))),count?cards:[el("p",{className:"empty",textContent:none}),...cards.slice(1)]);
+const lane=(kind,name,count,note,none,...cards)=>el("section",{className:"lane "+kind},el("h2",{},el("b",{textContent:count}),el("span",{},name,el("small",{textContent:note}))),count?cards:[el("p",{className:"empty",textContent:none}),...cards.slice(1)]);
+const places=()=>el("div",{className:"lanes","aria-busy":"true"},[["pending","Pending"],["working","Working on"],["done","Done"]].map(([kind,name])=>lane(kind,name,"…","asking GitHub","",el("div",{className:"card blank"}),el("div",{className:"card blank"}))));
+function lanes(){if(loading)return lost?"":places();if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held).sort((a,b)=>b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck);
   const later=held.length?[el("h3",{textContent:`On hold (${held.length})`}),el("div",{className:"note",textContent:"Take the label factory:hold off to go on with one."}),held.map(i=>el("div",{className:"card"},named(i)))]:"";
   return el("div",{className:"lanes"},
     lane("pending","Pending",pending.length,"in the order they start","Open an issue on GitHub, and it appears here.",pending.map(i=>el("div",{className:"card"},named(i),
@@ -181,7 +186,7 @@ function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!tried)return"";
     el("p",{className:"note",textContent:`It tried ${plural(tried,"repair")}, and ${d.refused} ${d.refused==1?"was":"were"} refused as not small. It is worth it while its repairs are found wrong no more often than the others, and take less work than sending things back. Turn it off with may_fix = "never" in .factory/factory.toml.`})]}
 const picker=()=>el("div",{className:"pick",role:"group","aria-label":"How far back"},Object.keys(RANGES).map(r=>el("button",{textContent:r,"aria-pressed":r==range,onclick:()=>{history.replaceState(null,"","#"+r.replaceAll(" ","-"));range=r;draw()}})));
 
-function release(){const sign={"Thumbs up":"good","Thumbs down":"bad","Needs more thought":"warn"}[D.advice.say]||"",last=D.releases[D.releases.length-1],RANK=["critical","important","nice"];
+function release(){if(loading)return fold("release","Next release","asking GitHub");const sign={"Thumbs up":"good","Thumbs down":"bad","Needs more thought":"warn"}[D.advice.say]||"",last=D.releases[D.releases.length-1],RANK=["critical","important","nice"];
   const numbers=D.graphs.filter(g=>g.of=="number").sort((a,b)=>RANK.indexOf(a.counts)-RANK.indexOf(b.counts)),groups=[...new Set(numbers.map(g=>g.group))],machines=new Set(numbers.map(g=>g.machine)),some=D.measured.length>0;
   return fold("release","Next release",[some?[el("span",{className:"sign "+sign})," ",el("b",{textContent:D.advice.say}),", "]:"",`${plural(D.changes.length,"change")} ${last?"since "+last.name:"and no release yet"}`],
     el("p",{},el("b",{textContent:D.advice.say+". "}),D.advice.why+" You decide."),
@@ -210,10 +215,10 @@ const past=()=>fold("history","History",D.runs.length?plural(D.runs.length,"run"
     el("summary",{},`${r.agent}${r.trial?` (trial ${r.trial})`:""} ${OUTCOME[r.outcome]||r.outcome}: ${r.title||(r.said||"").split("\n")[0].slice(0,110)}`,el("div",{className:"note",textContent:`${when(r.at)}, ${time(Math.round(r.seconds))}${r.cost_usd?", "+money(r.cost_usd):""}`})),
     el("pre",{textContent:r.said||""}),detail(r),el("p",{},r.commit?[commit(r.commit,"The change"),", "]:"",link("What it was told and answered",D.web&&`${D.web}/tree/factory-records/${r.folder}`)))}));
 
-const page=()=>[banner(),D.board?items("you").map(question):"",lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
+const page=()=>!D?[banner(),lanes()]:[banner(),D.board?items("you").map(question):"",lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
   fold("agents","Agents",`${D.agents.length} on, up to ${D.at_once} at work at once on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
-document.title=D.project+" factory";document.getElementById("name").textContent=D.project+" factory"+(live?"":", as of "+when(D.at));
-function draw(){const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;
+function draw(){if(D){document.title=D.project+" factory";document.getElementById("name").textContent=D.project+" factory"+(live?"":", as of "+when(D.at))}
+  const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;
   tip.style.display="none";if(say.textContent!=headline())say.textContent=headline();app.replaceChildren(...page());scrollTo(0,y);
   if(at>=0){const now=focusable();(now[at]&&same(now[at])==same(was)?now[at]:now.find(e=>same(e)==same(was)))?.focus({preventScroll:true})}}
 draw();
@@ -224,14 +229,17 @@ if(live){const EVERY=30,button=document.getElementById("again");let due=0,timer,
   // Drawing it again would take away what somebody selected or points at, so that waits a little, but never for news about what needs them.
   const reading=()=>(!getSelection().isCollapsed||tip.style.display=="block")&&headline()==document.getElementById("headline").textContent&&++kept<4;
   const get=async now=>{const r=await fetch("/api"+(now?"?now":""),{signal:AbortSignal.timeout(60000)});if(!r.ok)throw new Error(r.statusText);return r.json()};
-  async function update(now){if(asking||document.hidden)return;asking=true;clearTimeout(timer);button.classList.remove("counting");button.classList.add("asking");
+  const away=()=>button.classList.toggle("away",lost||stopped()||old);
+  async function update(now){if(asking||document.hidden&&!loading)return;asking=true;clearTimeout(timer);button.classList.remove("counting");button.classList.add("asking");
     try{let d,before;do{before=clicks;d=await get(now).catch(()=>new Promise(go=>setTimeout(go,3000)).then(()=>get(now)))}while(before!=clicks); // a factory that reloads is away for a moment
-      if(d.version!=D.version)return location.reload();
-      old=!d.board;if(old)d.board=D.board;else shownAt=d.at;D=d;lost=false}catch{lost=true}
-    asking=false;button.classList.remove("asking");button.classList.toggle("away",lost||stopped()||old||!D.board);try{if(now||!reading()){draw();kept=0}}finally{count()}}
+      if(D&&d.version!=D.version)return location.reload();
+      take(d);lost=false}catch{lost=true}
+    asking=false;button.classList.remove("asking");away();try{if(now||!reading()){draw();kept=0}}finally{count()}}
   refresh=()=>update(true);
   button.hidden=document.getElementById("switch").hidden=false;button.style.setProperty("--every",EVERY+"s");button.setAttribute("aria-label",`Update now. It also happens by itself every ${EVERY} seconds`);
   button.onpointerenter=()=>button.title=asking?"Updating":`Updates in ${Math.max(0,Math.ceil((due-Date.now())/1000))} s. Click to update now`;
-  button.onclick=()=>update(true);button.classList.toggle("away",stopped()||!D.board);
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()>=due)update()});count()}
+  button.onclick=()=>update(true);away();
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()>=due)update()});
+  if(loading)fetch("/api?local").then(r=>r.ok?r.json():null).then(d=>{if(d&&loading){D=d;draw()}}).catch(()=>{}); // without it, the page fills when GitHub has answered
+  update()}
 </script></body></html>

@@ -15,7 +15,7 @@ import urllib.parse
 import webbrowser
 
 from . import asking, flow, loop, phases, records, trials
-from .basics import BASE, HERE, MACHINE, OURS, PROJECT, Stuck, agents, base, machine, mirror, off, refresh, settings, sha, web
+from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, off, refresh, settings, sha, web
 from .server import Server
 
 # Read when the factory starts, so that they fit this code also after a newer one landed. The second is the page as it was before, for who prefers it.
@@ -23,24 +23,27 @@ PAGES = {"/": (HERE / "core/dashboard.html").read_text(), "/old": (HERE / "core/
 VERSION = hashlib.sha256(PAGES["/"].encode()).hexdigest()[:12]  # a page that is open loads itself again when this changes
 DONE = 7  # days that finished work is listed
 KEPT, ASKED_FOR = 15, 2  # seconds that an answer is given again: every look costs some of GitHub's quota. The second is for a person who wants it now
+RECENT = 60  # seconds that the page still opens with the last answer. What needs a person may be settled since an older one, so then it opens with nothing and says that it is looking
 
 
 WHEN = {"issue": ("when asked", "On new issue"), "pull": ("every pull request", "On pull request"), "failed": ("when one is sent back", "On sent back"),
         "ready": ("when every check passed", "On checks passed"), "merged": ("after merge", "After merge"), "main": ("when something lands", "On land")}
 
 
-def gather():
-    """`month` in a graph is every value of the last 30 days as it was seen. `day` and `week` are averages."""
+def gather(github=True):
+    """`month` in a graph is every value of the last 30 days as it was seen. `day` and `week` are averages.
+
+    Without `github` it is only what this machine knows already, which takes no time worth saving. Then there is no board."""
     month = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(records.FULL)).strftime("%Y-%m-%dT%H:%M:%SZ")
     wanted = {p.name for p in loop.asked()}  # before what runs: one that starts in between is in the second
     state = loop.live()
     every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
-    try:
-        now = flow.now()
-    except Stuck:  # GitHub is away: the numbers are still worth showing
-        now = None
+    now = None
+    if github:
+        with contextlib.suppress(Stuck):  # GitHub is away: the numbers are still worth showing
+            now = flow.now()
     reviewed = {p.merged: all(p.result(name) == "success" for name in flow.reviewers()) for p in now.merged} if now else {}
     history = [line.split("\0") for line in mirror("log", "--first-parent", "--reverse", "--format=%H%x00%s", BASE).splitlines()]
     titles = dict(history)
@@ -332,7 +335,7 @@ def serve(*args):
     mine = machine().get("dashboard", {})  # `host` is the address others reach this machine at. Without it, only this machine can look
     host, port = mine.get("host", "127.0.0.1"), mine.get("port", 8700)
     names = {"localhost", "127.0.0.1", host, *mine.get("names", [])}
-    kept, one = {"at": 0.0, "data": None, "clicks": 0}, threading.Lock()
+    kept, one = {"at": 0.0, "data": None, "clicks": 0, "before": None}, threading.Lock()  # `before` is the last board there was, for when GitHub is away
 
     def latest(oldest):
         """What the page shows, worked out once for all who look at about the same time."""
@@ -340,11 +343,20 @@ def serve(*args):
             if time.time() - kept["at"] > oldest:
                 with contextlib.suppress(Stuck):  # GitHub is away: what is known here is still worth showing
                     refresh()
-                clicks = kept["clicks"]
-                kept.update(data=gather(), at=time.time())
+                clicks, data = kept["clicks"], gather()
+                if data["board"] is None:
+                    data["before"] = kept["before"]
+                else:
+                    kept["before"] = {"board": data["board"], "at": data["at"]}
+                kept.update(data=data, at=time.time())
                 if clicks != kept["clicks"]:  # somebody asked for a run meanwhile, and this may not know
                     kept["at"] = 0.0
             return kept["data"]
+
+    def known_here():
+        """What can be shown before GitHub answers. Nothing, when there was never an answer or git is just changing."""
+        with contextlib.suppress(Stuck):
+            return gather(github=False) if MIRROR.is_dir() else None
 
     class Page(BaseHTTPRequestHandler):
         def known(self):
@@ -372,7 +384,15 @@ def serve(*args):
             if not self.known():
                 return
             path, _, query = self.path.partition("?")
-            found = answer(path, latest(ASKED_FOR if query == "now" else KEPT))
+            if path == "/":  # it never waits: it asks for the rest itself
+                data = kept["data"] if time.time() - kept["at"] < RECENT else None
+            elif query == "local":
+                data = known_here()
+                if not data:
+                    return self.send_error(503, "nothing is known here yet")
+            else:
+                data = latest(ASKED_FOR if query == "now" else KEPT)
+            found = answer(path, data)
             if not found:
                 return self.send_error(404)
             body = found[1].encode()
