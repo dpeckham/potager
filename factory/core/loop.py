@@ -131,7 +131,7 @@ class Loop:
         refresh()
         broken = mirror("rev-list", "-1", "--first-parent", BASE, "--", ".factory")
         before = sha(f"{broken}^1")
-        if not before or WENT_BACK in mirror("log", "-2", "--format=%B", broken):  # another machine was first, and going back twice brings it in again
+        if not before or WENT_BACK in mirror("log", "-1", "--format=%B", broken):  # another machine was first, and going back twice brings it in again
             return
         with lock("mirror"):
             tree = mirror("ls-tree", BASE).splitlines()

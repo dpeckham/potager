@@ -17,7 +17,7 @@ import re
 import time
 
 from . import asking, records
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, settings, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -392,9 +392,16 @@ def approve(pull):
        "-f", f"body=Every check passed.\n\n{OURS}", who="approver")
 
 
+def how_to_merge():
+    how = settings()["project"].get("merge", "merge")
+    if how not in ("merge", "squash"):
+        raise Stuck("`merge` under [project] in factory.toml is merge or squash")
+    return how
+
+
 def merge(pull, title, text):
-    """One merge commit, so that `git revert -m 1` takes out exactly this. Returns it, or why GitHub didn't want to."""
-    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", "merge_method=merge",
+    """One commit on the base branch, so that one `git revert` takes out exactly this. Returns it, or why GitHub didn't want to."""
+    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", f"merge_method={how_to_merge()}",
               "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
     if done.returncode:
         return "", last(done.stderr or done.stdout, 600)

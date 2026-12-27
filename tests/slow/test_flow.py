@@ -437,6 +437,34 @@ records.add({'runs': rows})""")
         self.assertNotIn("# broken", self.main(".factory/factory.toml"))
         self.assertEqual(self.branches(), ["main"])
 
+    def test_a_repository_that_takes_only_squashed_work(self):
+        self.agent("echo two >> app; keep two; echo three >> app; keep three")
+        self.github(**self.github(), linear=True)
+        self.setting(('merge      = "merge"', 'merge      = "squash"'))
+        self.build()
+        git = lambda *a: self.sh("git", "--git-dir", self.remote, *a)
+        before = git("rev-parse", "main")
+        self.go_on(but=("review-changes",))
+        self.assertEqual(self.main("app"), "one\ntwo\nthree")
+        self.assertEqual(git("log", "-1", "--format=%P", "main"), before)  # one commit, right on top of what was there
+        self.assertIn("Run: ", git("log", "-1", "--format=%b", "main"))
+        self.assertEqual(self.records()[-1]["commit"], git("rev-parse", "main"))
+        self.assertIn("a gate looked at exactly this", self.run_("run", "revert-broken-main", code=10))
+        self.sh("git", "pull", "-q", "origin", "main")
+        self.sh("git", "revert", "--no-edit", "HEAD")
+        self.assertEqual((self.project / "app").read_text(), "one\n")
+
+    def test_it_lands_in_no_other_way_than_these(self):
+        self.setting(('merge      = "merge"', 'merge      = "rebase"'))
+        self.assertIn("is merge or squash", self.run_("agents", "--names", code=1))
+
+    def test_it_goes_back_from_a_change_that_follows_one_it_went_back_from(self):
+        self.setting(('merge      = "merge"', 'merge      = "squash"'), ("[upstream]", "# broken\n[upstream]"), commit="A change to the factory")
+        self.setting(("# broken\n", ""), commit="The factory goes back to before 123, because it stopped working")
+        self.setting(("[upstream]", "# worse\n[upstream]"), commit="Another change to the factory")
+        self.python("from core import basics; from core.loop import Loop; basics.refresh(); Loop().go_back()")
+        self.assertNotIn("# worse", self.main(".factory/factory.toml"))
+
     # --- several machines
 
     def test_two_machines_share_the_work_and_do_nothing_twice(self):

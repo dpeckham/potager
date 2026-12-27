@@ -37,6 +37,7 @@ take the "# " away from each line of the ones you want, commit and push that, an
 def show_agents(names=""):
     """With --names it only reads the settings, which is how a changed factory is checked."""
     phases.own(settings())
+    flow.how_to_merge()
     runs = [] if names else (refresh(), records.runs())[1]
     told = {p.name for p in (HERE / "agents").iterdir() if p.is_dir() and not p.name.startswith("_")}
     alone = {name for name, setup in agents().items() if setup.get("when") in ("pull", "ready") and not setup.get("tool") and not folder(name).is_dir()}  # nothing to be told, and no script
