@@ -41,6 +41,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      | *Contents*, *Issues*, *Pull requests* | read and write | read and write |
      | *Commit statuses* | read | read and write |
      | *Checks* | read | read |
+     | *Actions* | read | no access |
      | *Workflows*, only if agents may change what is in `.github/workflows` | read and write | read and write |
 
      When an app that is installed already gets more permissions, its owner has to accept that on the installation's page. Until then it doesn't have them.

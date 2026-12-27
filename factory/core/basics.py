@@ -141,7 +141,8 @@ def key_of(who):
 
 def needs(who, alone=False):
     """The permissions an app needs. A builder that is alone does the approver's work too."""
-    return {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "statuses": "write" if alone or who == "approver" else "read"}
+    return {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "statuses": "write" if alone or who == "approver" else "read",
+            **({"actions": "read"} if who == "builder" else {})}  # it lists pull requests, and GitHub refuses that where a check came from a workflow it can't read
 
 
 @functools.cache

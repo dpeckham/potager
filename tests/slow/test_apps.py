@@ -71,6 +71,7 @@ class Apps(Case):
         self.start()
         told = {who: manifest for who, (_, manifest) in self.forms().items()}
         self.assertEqual({who: t["default_permissions"]["statuses"] for who, t in told.items()}, {"builder": "read", "approver": "write"})
+        self.assertEqual({who: t["default_permissions"].get("actions") for who, t in told.items()}, {"builder": "read", "approver": None})
         for t in told.values():
             self.assertRegex(t["name"], "^factory-(builder|approver)-dana$")
             self.assertEqual((t["public"], t["redirect_url"]), (False, self.address + "made"))
