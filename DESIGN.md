@@ -12,7 +12,7 @@ flowchart LR
     gates -->|yes| main[("<b>main</b>")]
     gates -->|no| fix["<b>Fix</b>"] --> pr
     main --> review["<b>Review</b><br/>afterwards"] -->|"a real problem"| issue
-    main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, dependencies, ..."]
+    main <--> care["<b>Agents on a schedule</b><br/>the ones you turned on:<br/>security, speed, docs, ..."]
     main --> release(["<b>Release</b><br/>a person decides"])
 
     classDef person fill:#dbe7ff,stroke:#2563eb,color:#111
@@ -89,17 +89,16 @@ clear, such as a bug or a single screenshot, can skip exploring and be an issue 
 
 ## The path to `main`
 
-**Merging is fast and can be undone. Releasing is deliberate.** So `main` is protected in the lightest way that works, no person has to approve anything
-along the path, and whatever is slow happens afterwards. Everything goes the same way, whether a person made it while exploring, an agent on a schedule
+**Merging is fast and can be undone. Releasing is deliberate.** So the way to `main` is as light as it can be: no person has to approve anything
+along it, and whatever is slow happens afterwards. Everything goes the same way, whether a person made it while exploring, an agent on a schedule
 did, or the factory is changing itself.
 
-1. **Build.** An agent turns an issue into a pull request. What was built while exploring is one already.
+1. **Build.** An agent turns an issue into a pull request. A bug has an agent of its own, which first makes it happen and then repairs what causes it. What was built while exploring is one already.
 2. **Gates.** Every gate has to say yes to exactly this version. At first there is one, which runs the project's fast check. How much that checks is up to
    the project: "does it compile" is a gate, and so is an hour of tests on two kinds of machine. A script also looks for secrets, and for changes to the
    product that change the factory too.
-3. **Fix.** A no goes to an agent, not to a person. After two repairs that weren't enough, it asks a person. An agent writes
-   down what there is to decide, with at most three options for each, their pros and cons, and the one it recommends first.
-   The person can answer `1A, 2B`, and can also accept what a reviewer found. A check that fails can't be accepted.
+3. **Fix.** A no goes to an agent, not to a person. After two repairs that weren't enough, it [asks a person](#when-the-factory-has-a-question), who can also accept what a
+   reviewer found. A check that fails can't be accepted.
 4. **Merge.** If `main` moved on meanwhile, git puts the two together first and the gates look again. So what was checked is what lands.
 5. **Review,** once it is in `main`. An agent reads it, preferably with another model than the one that built it.
 
@@ -126,7 +125,7 @@ small isn't its own judgement. Scripts allow it once for each pull request, up t
 tests, the check or the factory. The gates run again, and a different model looks at the repair after it is merged.
 
 That leaves something to a model that used to be settled by scripts, so **the dashboard keeps score:** how often those repairs turned out wrong, beside work
-that was sent back and work that was good as it was. After ten of them, or four weeks, the factory asks a person, once, whether to go on with it.
+that was sent back and work that was good as it was. The [retrospective](#the-retrospective) gets the same numbers, and can suggest to stop allowing them.
 
 ### When `main` breaks
 
@@ -142,10 +141,16 @@ The best question is one it never has to ask. In order of preference:
 3. **Ask only when it can't sensibly go on:** it needs something only a person has, it can't be undone, the request contradicts itself, or a
    trial comes down to taste.
 
-**The question is kept on the issue or pull request, and sent to Slack.** Slack is where people will see it. GitHub is where the agents look,
-and where the reason is still on record later, so the answer goes there as a comment.
+**Every question looks the same,** whichever agent asks. It is headed "Needs a human", and says why. Then comes each thing to decide: the problem in plain
+words, and at most three options with their pros and cons, the recommended one first. Pictures go under them, and technical details are folded away. An answer can be as
+short as `1A, 2B` or `all recommended`. Agents write down only what there is to decide, and `core/asking.py` lays it out. If it can't read that, the person gets
+what the agent said, so no question is lost.
+
+**The question is kept on the issue or pull request.** GitHub is where the agents look, and where the reason is still on record later, so the answer goes there
+as a comment. With `notify` set, the person also gets a message, such as in Slack, which is where people will see it.
 
 - Only the work that needs the answer waits.
+- Leaving things as they are can be an answer too. On an issue, that closes it.
 - An agent that nobody waits for files an issue too, assigned to the repository's owner: when it needs an answer, and when it couldn't do its job. It asks once,
   and closes the second kind itself when it works again.
 - Passwords and keys never go in Slack or on an issue.
@@ -155,11 +160,11 @@ Sending is one line in the config that names a script, so Slack can be swapped f
 ## Agents on a schedule
 
 These do the engineering a product manager shouldn't have to think about: security, performance, long tests, dependencies,
-documentation, tidying up.
+documentation, tidying up, the product's style, and what external services will cost.
 
 They are **many independent agents, each on its own schedule**. They don't know about each other, and nothing waits for them. Each has
 a short prompt that says what to care about. It works on `main`, and its repairs take the same path as everything else. It doesn't start if there
-is nothing new to look at.
+is nothing new to look at, and a script of its own can say what counts as that.
 
 Long tests need no judgement while they pass. The factory runs `full_check` itself and notes the commit it passed on, and the `run-all-tests` agent
 is only woken when it fails. A pass counts only for the agent that ran it, so one kind of machine never stands in for another.
@@ -190,9 +195,9 @@ This is the person's one real decision about what customers get. The dashboard s
 - what hasn't been measured or reviewed yet
 - whether the latest commit has passed `full_check`
 
-It may suggest an answer. It never blocks one. `factory try` runs the product, and `factory release VERSION` releases it. The one thing a release
-has to have is a pass of `full_check`, if there is one: on a commit that hasn't passed yet, it is run first. With tests agents for several
-kinds of machine, it has to have passed for each.
+It may suggest an answer, and its advice never stops one. `factory try` runs the product, and `factory release VERSION` releases the newest version that has been
+measured, so `measure-it` has to have run. The only other thing a release has to have is a pass of `full_check`, if there is one: on a commit that hasn't passed
+yet, it is run first. With tests agents for several kinds of machine, it has to have passed for each.
 
 ## The factory improves itself
 
@@ -214,7 +219,7 @@ conversation. It says:
 
 - what it understood, and what else the change would affect
 - what the record shows: whether the problem is a pattern or happened once, and whether this was tried before
-- that a change to the builder can run alongside the factory as it is, until it proves better
+- that another tool, model or prompt for a builder can run alongside the factory as it is, until it proves better
 
 Then it asks: **try it, or just do it?** It suggests the trial, unless the record gives a reason not to. For example:
 
@@ -246,9 +251,9 @@ It changes nothing. It files one issue with its best suggestion and the numbers 
 the trial does the same job from the same commit, without being able to see how it was done the first time. Its work is only compared, so every
 job is paid for twice.
 
-For now a trial can change only the builder: its prompt, its tool or its model.
+For now a trial can change only an agent that builds from issues: its prompt, its tool, its model, or how hard it thinks.
 
-**Numbers say when a trial is over, not an agent.** **run-factory-trial** is a script. If the change proved better, it asks the person whether to have it. If it
+**Numbers say when a trial is over, not an agent.** **run-factory-trial** is a script, and a trial needs it turned on. If the change proved better, it asks the person whether to have it. If it
 proved worse, or there is no clear difference after 20 jobs, the factory stays as it is, and the builder puts the trial away.
 
 **What makes it rigorous:**
@@ -283,7 +288,7 @@ records which version of the factory did it, so a change in the numbers can be t
     keep-it-on-brand/  and `after`, a script that acts on what the agent answered
     measure-it/        only `run`, a script that does the job without an agent
     ...
-    _shared/           what every agent is told
+    _shared/           what more than one agent is told, such as how to ask a person something
   probes/              the scripts that measure the product
   trials/              what is being tried, and in trials/done what came of it
   tools/               one small launcher for each agent tool, the sandbox, and Slack
@@ -335,10 +340,13 @@ check = "mise exec -- make test"   # without this, the project's own
 | Command | |
 |---|---|
 | `factory` | Start what is turned on, and keep going. With nothing on, it says so and stops |
-| `factory run NAME` | Run one agent now |
+| `factory agents` | Every agent: which are on, when they run and what they last did, and which are off |
+| `factory run NAME` | Run one agent now. With a number, on that issue or pull request |
 | `factory dashboard` | A web page with what needs a person and where everything else is, the numbers as graphs, what is in the next release, and what each agent is doing and when it runs next. A scheduled agent can be run now from it: it is queued, and starts when there is room. Its data is at `/api`, for other dashboards and agents |
 | `factory release` | What would be released. With a version, release it |
 | `factory try` | Run the product |
+| `factory check` | Run the fast check on `main` as it is, to see that this machine can do the work |
+| `factory updates` | Whether there is a newer factory |
 | `factory trials` | What is being tried, what was tried, and what came of it |
 | `factory status` | What needs you, what is moving, what is waiting and for what, and what it has cost |
 
@@ -379,7 +387,8 @@ The test for every part: **could we delete it in six months without touching the
 ## Where it runs
 
 Wherever we want, on one machine or several. For example, someone explores on their laptop while two others do the factory's work: a newer
-one with plenty of memory, and an older Intel one for what only Intel can do.
+one with plenty of memory, and an older Intel one for what only Intel can do. For now they run macOS or Linux. The goal has Windows too, but there is no
+sandbox for it yet.
 
 - **Each machine says what it is** in a small private file that isn't committed, which also holds its logins: `is = ["mac", "intel"]`.
 - **Any machine can take any job, unless the job says otherwise:** `on = "intel"`.

@@ -9,6 +9,18 @@ People decide what they want and what ships. Agents do the rest.
 
 **It does nothing until you say so.** Every agent comes switched off. Turn on the ones you want in `.factory/factory.toml`, where a line says what each does. With none on, `.factory/factory` says so and stops.
 
+| The agents | What they do |
+|---|---|
+| **Workers** | Take an issue or a pull request all the way: `build-feature`, `fix-bug`, `check-pr`, `revise-pr`, `merge-pr`, `review-changes` |
+| **Caretakers** | Each looks after one thing in the product: `revert-broken-main`, `run-all-tests`, `find-security-holes`, `update-dependencies`, `update-docs`, `tidy-up`, `keep-it-on-brand`, `measure-it`, `speed-it-up`, `optimize-external-api-use`. [`OPTIONAL_CARETAKERS.md`](OPTIONAL_CARETAKERS.md) has ideas for more |
+| **Factory improvers** | Look at the factory itself, and you decide what changes: `conduct-factory-retrospective`, `run-factory-trial` |
+
+**To ask for something,** say what you want to any agent in your project, and tell it to submit it. Or write an issue.
+
+**When it needs you,** it says so on the issue or pull request, under the heading "Needs a human", with the choices and the one it recommends. Answer in a comment, such as `1A, 2B`.
+
+**It needs** macOS or Linux, Python 3.11 or newer, `mise`, and a repository on GitHub that belongs to you rather than to an organization. [`INSTALL.md`](INSTALL.md) has the rest.
+
 **To run it:** `.factory/factory` starts what you turned on and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself.
 
 **The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. It lists every agent and when it runs next, and **Run now** starts a scheduled one as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all
