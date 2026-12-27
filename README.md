@@ -7,7 +7,9 @@ People decide what they want and what ships. Agents do the rest.
 
 **Who it listens to:** the repository's owner and the factory's own GitHub Apps. What anybody else opens or writes is left alone, so the repository can be public.
 
-**To run it:** `.factory/factory` starts everything and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself.
+**It does nothing until you say so.** Every agent comes switched off. Turn on the ones you want in `.factory/factory.toml`, where a line says what each does. With none on, `.factory/factory` says so and stops.
+
+**To run it:** `.factory/factory` starts what you turned on and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself.
 
 **The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. It lists every agent and when it runs next, and **Run now** starts a scheduled one as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all
 of it, and `/api/board`, `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. To reach it from

@@ -115,6 +115,8 @@ if verb == "view":
     print(json.dumps(full(kind, number, item)))
 elif verb == "comment":
     item.setdefault("comments", []).append({"author": {"login": who}, "body": option("--body"), "createdAt": stamp()})
+elif verb == "edit":
+    item.setdefault("assignees", []).append(option("--add-assignee"))
 elif verb == "close":
     item["state"] = "CLOSED"
 save()

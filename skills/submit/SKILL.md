@@ -14,8 +14,13 @@ with the code, against the branch that the factory's work lands in. Don't merge 
 Say what they want, why, and what they hope it will do for them or their customers. Include the pictures, what they turned down and why, and
 anything about how it felt to use that they cared about. Keep their own words where they matter. Describe what it should do, not how to code it.
 
+If something doesn't work as it should, add the label `bug`. If it is something new, or should work in another way than it was meant to, don't.
+
 If it can't wait, because people can't work or something is doing harm, add the label `factory:urgent`. If it is only about one kind of machine that the factory
 runs on, add `on:` and that kind, as in `on:intel`. Make a label that isn't there yet.
+
+If it is about something people see and there is no picture yet, think of making one: how it is now, how they want it, or both. It is a suggestion. Leave it
+out if the words are clear, and don't hold up something urgent for it.
 
 A single sentence or screenshot can be the whole request. Don't pad it, and don't make them fill anything in.
 
@@ -23,7 +28,7 @@ A single sentence or screenshot can be the whole request. Don't pad it, and don'
 find out and couldn't sensibly decide. Often that is nothing.
 
 Before you send it, look through the words and pictures for passwords, keys and customers' details, and leave them out. Attach the pictures
-themselves; with the GitHub command line, 2.99 or newer, that is `--attach FILE`. Always name the repository
+themselves; with the GitHub command line, 2.99 or newer, that is `--attach FILE`. In a project with a `mise.toml`, start it as `mise exec -- gh`, to get the version it asks for. Always name the repository
 that the git remote `origin` points at, as in `--repo OWNER/NAME`. In a fork, it can otherwise go to the project it was forked from. Finish with one line on
 what you sent, and the link.
 

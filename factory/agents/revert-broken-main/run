@@ -24,7 +24,7 @@ if gated and head in known and sha(f"{head}^2") and mirror("rev-parse", f"{head}
 
 
 def trouble(commit):
-    work = Work("guard")
+    work = Work("revert-broken-main")
     try:
         work.checkout(commit)
         return work.fast_check()
@@ -43,7 +43,7 @@ title, branch = mirror("log", "-1", "--format=%s", broke), f"factory/take-out-{b
 if branch.removeprefix("factory/") in flow.branches():
     print("it is being taken out already")
     sys.exit(NOTHING)
-work = Work("guard")
+work = Work("revert-broken-main")
 try:
     work.checkout(BASE)
     parents = mirror("log", "-1", "--format=%P", broke).split()
@@ -57,6 +57,6 @@ finally:
     work.close()
 text = (f"The fast check fails on `{base()}` since this landed, on {MACHINE}. This reverts commit {broke}.\n\n"
         f"<details><summary>What the check said</summary>\n\n{wrong}\n\n</details>")
-flow.propose(branch, f"Take out: {title}", text)  # once it has landed, `merge` asks for it to be built again
+flow.propose(branch, f"Take out: {title}", text)  # once it has landed, `merge-pr` asks for it to be built again
 tell(f"`{base()}` was broken by *{title}*, so that is being taken out, and then built again.")
 print(f"Took out {broke[:12]}, {title}, because the check failed with it.")

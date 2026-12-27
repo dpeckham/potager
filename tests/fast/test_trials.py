@@ -13,8 +13,8 @@ from core.run import Run
 
 class NextJob(unittest.TestCase):
     def picked(self, touched_factory=False, **fields):
-        record = {"run": "a", "agent": "build", "outcome": "landed", "turns": [{}], "setup": "now", "machine": MACHINE, "commit": "c", **fields}
-        with mock.patch.object(trials, "running", return_value=[{"name": "t", "agent": "build", "proof": "not yet"}]), \
+        record = {"run": "a", "agent": "build-feature", "outcome": "landed", "turns": [{}], "setup": "now", "machine": MACHINE, "commit": "c", **fields}
+        with mock.patch.object(trials, "running", return_value=[{"name": "t", "agent": "build-feature", "proof": "not yet"}]), \
                 mock.patch.object(trials, "changed_factory", return_value=touched_factory), \
                 mock.patch.object(Run, "told", return_value=({}, "", "now")), \
                 mock.patch.object(records, "runs", return_value=[record]), mock.patch.object(records, "text", return_value="asked"):
