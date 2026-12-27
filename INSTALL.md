@@ -21,7 +21,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - `check` is the fast check, which every pull request has to pass: does it build, start and pass the quick tests? Not the whole suite. How much it does is for the
      person to say: only compiling or linting is fine to start with. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
-   - `try` runs the product for a person.
+   - `try` runs the product for a person. It should work with nothing started beforehand, and end with the product open. For a phone app, that means starting an
+     emulator or simulator when no phone is connected, not only installing the app.
    - `full_check` is the whole test suite, and packaging the product if it is packaged, as in `make test && make package`. `release` gives the product to customers. Leave empty what doesn't exist. Nothing is released that
      `full_check` hasn't passed on.
    - `[phases]` names the project's own build and test scripts, if it has any, so that the dashboard can say where the time went.
@@ -90,6 +91,22 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - Clang and Swift need `CLANG_MODULE_CACHE_PATH`, such as `"{local}/cache/clang"`, and `SDKROOT`, which is what `xcrun --show-sdk-path` prints. That one
      differs between machines, so it goes under `[env]` in `.factory/local/machine.toml`.
    - Cargo needs `XDG_CONFIG_HOME`, such as `"{local}/cache/config"`, because it reads git's settings there.
+   - Java looks for its temporary folder and the home folder where the sandbox hides them, whatever `TMPDIR` and `HOME` say, so name both in `JAVA_TOOL_OPTIONS`.
+     Gradle also leaves a daemon behind, and Kotlin another. One that stays keeps the sandbox of the checkout that started it, and can't build in another, so turn both off.
+     Name the two folders under `write` as well, although they are inside the cache: the factory makes the folders named there, and Java doesn't make its own.
+     For an Android app, for example:
+     ```toml
+     [reach]
+     write = ["{local}/cache", "{local}/cache/tmp", "{local}/cache/home"]
+
+     [env]
+     GRADLE_USER_HOME  = "{local}/cache/gradle"
+     ANDROID_USER_HOME = "{local}/cache/android"
+     JAVA_TOOL_OPTIONS = "'-Djava.io.tmpdir={local}/cache/tmp' '-Duser.home={local}/cache/home'"
+     GRADLE_OPTS       = "-Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process"
+     ```
+     If the Android SDK is in the person's home folder, as Android Studio puts it, name it under `read` in `[reach]` and as `ANDROID_HOME` under `[env]`, with its full path.
+     That differs between machines, so both go in `.factory/local/machine.toml`.
 
    Commit and push what you changed.
 10. **If `measure-it` is on, run `.factory/factory run measure-it`**, so there is something to compare with.
