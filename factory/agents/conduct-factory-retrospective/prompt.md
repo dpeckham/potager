@@ -1,0 +1,3 @@
+Look back at how this factory has been working, and find the one change to it that would help most: what wastes time or money, what fails again and again, or what lands on a person and shouldn't. Start from what the agents did, not from what they might do. Taking something out beats putting something in. Don't suggest what was tried or turned down before without a new reason.
+Change nothing yourself, because a person decides. Put it to them after "Needs a person:". Its first line says what you suggest. After that come the numbers that show why, what it would gain, what could get worse, and what exactly to change, so that whoever builds it needs nothing else.
+If nothing is worth their time, say so and ask nothing.

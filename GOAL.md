@@ -38,8 +38,8 @@ without being asked.
 
 **You set the pace.** When customers get something is a business decision. How long it took to build shouldn't make it for you.
 
-**The factory gets better too.** It is judged as strictly as the product. A hunch about how to improve it is tried on real work, and kept
-only if it proves itself.
+**The factory gets better too.** It is judged as strictly as the product. It looks back at its own work, and
+suggests what would help most. You decide, and can have it tried on real work first.
 
 **It runs where you work.** Mac, Linux and Windows alike. Most people will keep their code in Git and on GitHub, so those come first.
 
