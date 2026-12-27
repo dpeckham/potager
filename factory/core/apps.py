@@ -47,10 +47,7 @@ class Making:
         return App(self.client_id(), self.key, repository())
 
     def described(self, back):
-        owner, name = repository().split("/")
-        called = f"{name}-{self.who}-{owner}"
-        if len(called) > LONGEST:
-            called = f"{name[:LONGEST - len(self.who) - 1]}-{self.who}"
+        called = f"factory-{self.who}-{repository().split('/')[0]}"[:LONGEST].rstrip("-")  # not the project's name: the same apps can serve several
         return {"name": called, "url": f"{SERVER}/{repository()}", "redirect_url": back, "public": False, "default_events": [], "default_permissions": self.needs}
 
     def make(self, code):
