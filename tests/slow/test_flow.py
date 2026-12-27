@@ -454,6 +454,46 @@ records.add({'runs': rows})""")
         self.sh("git", "revert", "--no-edit", "HEAD")
         self.assertEqual((self.project / "app").read_text(), "one\n")
 
+    def test_what_was_taken_out_is_still_known_when_it_was_squashed(self):
+        self.setting(('merge      = "merge"', 'merge      = "squash"'))
+        (self.project / "app").write_text("one\nmore\n")
+        self.commit("More")
+        head = self.sh("git", "rev-parse", "HEAD")
+        self.agent(f"git revert --no-edit {head}; say 'It is gone.'")
+        self.build()
+        self.go_on(but=("review-changes",))
+        self.assertIn(f"This reverts commit {head}.", self.sh("git", "--git-dir", self.remote, "log", "-1", "--format=%b", "main"))
+
+    def test_a_small_repair_can_be_seen_after_it_was_squashed(self):
+        self.early()
+        self.setting(('merge      = "merge"', 'merge      = "squash"'))
+        self.agent("echo twoo >> app; keep two", reviewer='''if [ "$FACTORY_MODEL" = second ]; then git show $(grep -o "git show [0-9a-f]\\{40\\}" "$FACTORY_RUN_DIR/prompt.md" | cut -c10-) | grep -q "^+two$"
+elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/two/ app > new; mv new app; keep typo; fi; say '{"problems": []}' ''')
+        self.build()
+        for name in ("review-changes", "merge-pr", "review-changes"):
+            shutil.rmtree(self.project / ".factory/local/checkouts", ignore_errors=True)  # as on another machine
+            job = self.jobs()[0]
+            self.assertEqual(job[0], name)
+            self.run_("run", *job)
+        self.assertEqual(self.main("app"), "one\ntwo")
+
+    def test_it_goes_back_also_when_the_setting_is_what_broke(self):
+        self.setting(('merge      = "merge"', 'merge      = "rebase"'), commit="A change to the factory")
+        self.python("from core import basics; from core.loop import Loop; basics.refresh(); Loop().go_back()")
+        self.assertNotIn("rebase", self.main(".factory/factory.toml"))
+
+    def test_it_does_not_go_back_from_going_back_that_a_person_merged(self):
+        self.setting(("[upstream]", "# broken\n[upstream]"), commit="A change to the factory")
+        self.sh("git", "checkout", "-qb", "back")
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace("# broken\n", ""))
+        self.sh("git", "commit", "-qam", "The factory goes back to before 123, because it stopped working")
+        self.sh("git", "checkout", "-q", "main")
+        self.sh("git", "merge", "-q", "--no-ff", "-m", "Merge branch 'back'", "back")
+        self.sh("git", "push", "-q", "origin", "main")
+        self.python("from core import basics; from core.loop import Loop; basics.refresh(); Loop().go_back()")
+        self.assertNotIn("# broken", self.main(".factory/factory.toml"))
+
     def test_it_lands_in_no_other_way_than_these(self):
         self.setting(('merge      = "merge"', 'merge      = "rebase"'))
         self.assertIn("is merge or squash", self.run_("agents", "--names", code=1))

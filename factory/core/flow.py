@@ -392,16 +392,13 @@ def approve(pull):
        "-f", f"body=Every check passed.\n\n{OURS}", who="approver")
 
 
-def how_to_merge():
-    how = settings()["project"].get("merge", "merge")
-    if how not in ("merge", "squash"):
-        raise Stuck("`merge` under [project] in factory.toml is merge or squash")
-    return how
-
-
 def merge(pull, title, text):
     """One commit on the base branch, so that one `git revert` takes out exactly this. Returns it, or why GitHub didn't want to."""
-    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", f"merge_method={how_to_merge()}",
+    how = "squash" if settings()["project"].get("merge") == "squash" else "merge"
+    if how == "squash":  # the messages of its commits go, but what was taken out is counted by them
+        undone = re.findall(r"^This reverts commit [0-9a-f]{40}", mirror("log", "--format=%b", f"{BASE}..{pull.sha}"), re.M)
+        text = "\n\n".join([text, *(f"{line}." for line in dict.fromkeys(undone) if line not in text)]).strip()
+    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", f"merge_method={how}",
               "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
     if done.returncode:
         return "", last(done.stderr or done.stdout, 600)
