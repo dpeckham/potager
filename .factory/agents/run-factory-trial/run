@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Does one finished build again with the setup of a trial, from the commit it started at. The result is compared, and never lands."""
+import sys
+from core import trials
+from core.basics import NOTHING
+from core.run import Run
+
+job = trials.next_job()
+if not job:
+    print("no trial needs another job")
+    sys.exit(NOTHING)
+trial, again = job
+Run(again["agent"], trial=trial, again=again).execute()  # one that fails counts against the trial, and is no problem for a person

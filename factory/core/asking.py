@@ -14,11 +14,12 @@ HEADING = re.compile(r"Needs a human(?:: \d+ decisions?)?|This is waiting for yo
 def split(text):
     """What an agent said without its decisions, and the decisions. Whatever isn't complete stays in the text, so that nothing it asks gets lost."""
     text = hidden(text or "")  # before it is taken apart: a key could be spread over more than one part
-    for value, start, end in reversed([*objects(text)]):
+    decisions = []
+    for value, start, end in reversed([*objects(text)]):  # from the end, so that what comes before stays where it is
         found = read(value.get("decisions"))
         if found:
-            return re.sub(r"```(?:json)?\s*```", "", text[:start] + text[end:]).strip(), found
-    return text, []
+            text, decisions = text[:start] + text[end:], found + decisions
+    return (re.sub(r"```(?:json)?\s*```", "", text).strip() if decisions else text), decisions
 
 
 def read(decisions):
@@ -40,21 +41,23 @@ def line(value):
     return hidden(" ".join(value.split())).replace("<", "&lt;") if isinstance(value, str) else ""
 
 
-def page(why, decisions, details=""):
-    """The whole question. `details` are what it is based on: folded away when there are decisions to read instead, and in full when there are none."""
+def page(why, decisions, details="", pictures="", end=""):
+    """The whole question. `pictures` go right under the choices, because they show them. `end` says what happens without an answer. `details` are what it is based on: folded away when there are decisions to read instead, and in full when there are none."""
     choices = [(n, one["options"]) for n, one in enumerate(decisions, 1) if one["options"]]
     parts = [f"## Needs a human{f': {counted(len(choices))}' if choices else ''}", why or "Something here is for you to decide or do."]
     if choices:
         such = ", ".join(f"{n}{LETTERS[min(at % 2, len(options) - 1)]}" for at, (n, options) in enumerate(choices[:3]))
-        parts.append(f"**To answer, comment with your choices**, such as `{such}`, or `all recommended`. Nothing more happens until you do.")
+        parts.append(f"**To answer, comment with your choices**, such as `{such}`, or `all recommended`. {end or 'Nothing more happens until you do.'}")
     for n, one in enumerate(decisions, 1):
         parts += [f"### {n}. {one['name']}", one["problem"]]
         if one["options"]:
             parts.append("\n".join(["| Option | Pros | Cons |", "|---|---|---|", *(row(at, o) for at, o in enumerate(one["options"]))]))
+    if pictures.strip():
+        parts.append(pictures.strip())
     if details:
         parts.append(f"<details><summary>Technical details</summary>\n\n{details}\n\n</details>" if decisions else details)
     if not choices:
-        parts.append("Answer in a comment, and the factory goes on.")
+        parts.append(end or "Answer in a comment, and the factory goes on.")
     return "\n\n".join(parts)
 
 

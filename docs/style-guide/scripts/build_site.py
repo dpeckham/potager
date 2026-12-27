@@ -42,7 +42,7 @@ def inline(text):
         label, to = found[1], found[2]
         if to == "BRAND_AND_STYLE_GUIDE.md":
             to = "#brand-and-style-guide"
-        elif to == "AGENTS.md":
+        elif to == "STYLE_RULES.md":
             to = "#style-rules-for-agents"
         elif not to.startswith(("#", "https://")):
             to = "../" + to
@@ -122,7 +122,7 @@ def build():
     status = hexes(TOKENS["color"]["status"])
     variables = lambda c: "".join(f"--{k}:{v};" for k, v in {**c, **{k: status[k] for k in ("good", "warn", "bad")}}.items())
     guide = markdown((ROOT / "BRAND_AND_STYLE_GUIDE.md").read_text(encoding="utf-8"))
-    rules = markdown((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+    rules = markdown((ROOT / "STYLE_RULES.md").read_text(encoding="utf-8"))
     contents = "".join(f'<a href="#{slug(t)}">{html.escape(t)}</a>' for t in
                        re.findall(r"^## (.+)$", (ROOT / "BRAND_AND_STYLE_GUIDE.md").read_text(encoding="utf-8"), re.M))
     page = f"""<!doctype html>

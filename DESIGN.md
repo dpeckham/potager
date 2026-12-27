@@ -12,7 +12,7 @@ flowchart LR
     gates -->|yes| main[("<b>main</b>")]
     gates -->|no| fix["<b>Fix</b>"] --> pr
     main --> review["<b>Review</b><br/>afterwards"] -->|"a real problem"| issue
-    main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, packaging, ..."]
+    main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, dependencies, ..."]
     main --> release(["<b>Release</b><br/>a person decides"])
 
     classDef person fill:#dbe7ff,stroke:#2563eb,color:#111
@@ -35,7 +35,7 @@ fixing the thing that builds it. It all gets tangled. Here each has a place, and
 | Working out what the product should do | Exploring | An issue or a pull request |
 | Getting it built | The factory; you don't have to do anything | A change in `main` |
 | Deciding what customers get | The release page | A release |
-| Making the factory better | Any chat | A hunch, which becomes a trial |
+| Making the factory better | Any chat | An issue for the factory, or a trial |
 | Seeing where everything is | The dashboard | What needs you, what is moving, what is waiting and for what |
 
 **This is order, not rules.** People can say anything anywhere, and **submit** works out what it is: "the settings page is confusing" is about
@@ -60,6 +60,7 @@ What we give those tools is a few short **skills**:
 |---|---|
 | **explore** | Start from the product as it is now, show rather than tell, stay away from production and customer data |
 | **submit** | Turn what the person decided into something the factory can use |
+| **attach-pictures** | Put a picture on an issue or pull request, because agents tend to think that GitHub doesn't take any |
 | **add-agent** | Add an agent on a schedule to the factory |
 
 They have to work in any agent, because we can't know which one a person will use:
@@ -73,6 +74,10 @@ They have to work in any agent, because we can't know which one a person will us
 
 Pictures are attached to the issue or pull request itself. The GitHub command line does that with
 [`--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli).
+
+**A picture is better than a description of it.** The skills suggest showing something early, and versions beside each other to choose from. Agents are asked for
+pictures of what people will see, or have to decide on, and the factory puts them under whatever it tells a person: that something is built, repaired, stuck, or
+needs an answer. GitHub takes uploads from a person's login, but not from an app (tried in December 2026), so those are kept with the records and shown from there, for as long as the records are kept in full.
 
 For the product, **submit** turns "I want this one" into:
 
@@ -141,23 +146,25 @@ The best question is one it never has to ask. In order of preference:
 and where the reason is still on record later, so the answer goes there as a comment.
 
 - Only the work that needs the answer waits.
+- An agent that nobody waits for files an issue too, assigned to the repository's owner: when it needs an answer, and when it couldn't do its job. It asks once,
+  and closes the second kind itself when it works again.
 - Passwords and keys never go in Slack or on an issue.
 
 Sending is one line in the config that names a script, so Slack can be swapped for something else.
 
 ## Agents on a schedule
 
-These do the engineering a product manager shouldn't have to think about: security, performance, long tests, packaging,
+These do the engineering a product manager shouldn't have to think about: security, performance, long tests, dependencies,
 documentation, tidying up.
 
 They are **many independent agents, each on its own schedule**. They don't know about each other, and nothing waits for them. Each has
 a short prompt that says what to care about. It works on `main`, and its repairs take the same path as everything else. It doesn't start if there
 is nothing new to look at.
 
-Long tests need no judgement while they pass. The factory runs `full_check` itself and notes the commit it passed on, and the `tests` agent
+Long tests need no judgement while they pass. The factory runs `full_check` itself and notes the commit it passed on, and the `run-all-tests` agent
 is only woken when it fails. A pass counts only for the agent that ran it, so one kind of machine never stands in for another.
 
-Adding one is a few lines in `factory.toml` and a folder with its name. Removing it is deleting both.
+Adding one is a few lines in `factory.toml` and a folder with its name. Turning it off is commenting out its lines in `factory.toml`.
 
 ## Measuring
 
@@ -172,7 +179,7 @@ keeps its own score.
 | The factory | time from "I want this" to "I have it", cost, how often the first try is kept |
 | Each agent | time, tokens, cost, and what became of its work: landed, nothing to repair, stuck or undone |
 
-The person in charge says how much each number counts and which direction is better. When one gets worse, the performance agent wins it back.
+The person in charge says how much each number counts and which direction is better. When one gets worse, **speed-it-up** wins it back. Once a week it also looks for the next thing to gain.
 
 ## Release
 
@@ -194,7 +201,7 @@ gates and lands in `main` like any other. What it does when it lands depends on 
 
 | | For example | What lands |
 |---|---|---|
-| **The factory has a hunch** | "Codex would build this for less" | A trial. The factory stays as it is until the trial is won |
+| **The factory has a suggestion** | "Codex would build this for less" | What the person answers: the change, a trial of it first, or nothing |
 | **A person has a complaint** | "Builds take forever" | The builder looks for the cause, and repairs it |
 | **A person gives a direction** | "Use Codex for builds" | What they choose after a [pause](#a-pause-before-a-direction): a trial, or the change itself |
 | **Something is broken** | A script crashes | The repair, at once |
@@ -216,10 +223,13 @@ Then it asks: **try it, or just do it?** It suggests the trial, unless the recor
 
 The person's answer is final, and nobody asks again.
 
-#### The improver
+#### The retrospective
 
-The **improver** is an agent whose product is the factory. It reads what every run took and what became of the work, and looks for waste
-and repeated failures. Its hunches can be about anything in the config: another model, a shorter prompt, another agent, or one fewer.
+**conduct-factory-retrospective** is an agent that looks at the factory itself. Every two weeks it reads what each run took and what became of the work, and looks
+for waste, for what keeps failing, and for what lands on a person and shouldn't. It can be about anything: another model, a shorter prompt, one agent fewer.
+It changes nothing. It files one issue with its best suggestion and the numbers behind it, and makes no other until that is answered or closed.
+
+**A person decides how their factory works.** The answer is a comment, and then the change is built, reviewed and merged like any other.
 
 #### How the factory can safely change itself
 
@@ -230,17 +240,16 @@ and repeated failures. Its hunches can be about anything in the config: another 
 
 ### Trials
 
-> hunch → trial → evidence → promoted, or dropped
+> hunch → trial → evidence → a person decides
 
-**The change runs alongside the factory as it is, until it proves better.** The factory does its job and lands it as usual, so nobody waits. Then
-the trial does the same job from the same commit, without being able to see how it was done the first time. Its work is only compared. In the
-end the change becomes the factory, or it is dropped.
+**A trial is for when a person wants proof first.** The change runs alongside the factory as it is. The factory does its job and lands it as usual, so nobody waits. Then
+the trial does the same job from the same commit, without being able to see how it was done the first time. Its work is only compared, so every
+job is paid for twice.
 
 For now a trial can change only the builder: its prompt, its tool or its model.
 
-**The judge decides when a change goes into the main factory.** It is an agent like any other, on its own schedule. It looks at every trial that is
-running and promotes the change, drops it, or lets it run on, and writes down why. The improver proposes and the judge decides, so
-no agent rules on its own idea.
+**Numbers say when a trial is over, not an agent.** **run-factory-trial** is a script. If the change proved better, it asks the person whether to have it. If it
+proved worse, or there is no clear difference after 20 jobs, the factory stays as it is, and the builder puts the trial away.
 
 **What makes it rigorous:**
 
@@ -249,16 +258,16 @@ no agent rules on its own idea.
 3. **Neither side judges itself.** Scripts run the same check on both results and compare the numbers.
 4. **Count everything,** including failures and the cost of the trial. Cheaper but worse is not an improvement.
 5. **Run until the difference is unlikely to be luck.** A script works that out, with a test that stays honest when it is looked at along the
-   way. The judge can't promote a change before then. After that it weighs everything else: what got worse, what it cost, and whether the gain is worth having.
+   way. Only then is the person asked, who weighs everything else: what got worse, and whether the gain is worth having.
 6. **It has to prove better.** If it is worse, or there is no real difference, the factory stays as it is.
 7. **One trial at a time for each part of the factory,** so that two trials can't muddy each other.
-8. **A trial can't touch what judges it:** the probes, the fast check, the judge, or what agents can reach. Only a person changes those.
+8. **A trial can't touch what judges it:** the probes, the fast check, or what agents can reach. Only a person changes those.
 9. **Keep the record.** Hunches that failed are kept with their evidence, so nobody tries them again without a new reason.
 
-Nobody has to approve what the judge decides. Why is kept with the trial, and undoing it is one request. Every run
+Why something was decided is kept with the trial, and undoing it is one request. Every run
 records which version of the factory did it, so a change in the numbers can be traced to a change in the factory.
 
-**Taking things out is tested too.** The improver would rather take an instruction out than put one in. That is how the factory stays light.
+**Taking things out counts too.** The retrospective would rather take an instruction out than put one in. That is how the factory stays light.
 
 ## How it is made
 
@@ -269,10 +278,10 @@ records which version of the factory did it, so a change in the numbers can be t
   factory              the command
   factory.toml         every setting: the project's commands, how much each number counts, the agents, and what they may not do
   agents/
-    build/             prompt.md: what it is told
-    security/          the same
-    performance/       and `before`, a script that runs first and says whether there is anything to do
-    judge/             and `after`, a script that does what the agent decided
+    build-feature/     prompt.md: what it is told
+    speed-it-up/       and `before`, a script that runs first and says whether there is anything to do
+    keep-it-on-brand/  and `after`, a script that acts on what the agent answered
+    measure-it/        only `run`, a script that does the job without an agent
     ...
     _shared/           what every agent is told
   probes/              the scripts that measure the product
@@ -281,37 +290,42 @@ records which version of the factory did it, so a change in the numbers can be t
   core/                the machinery
 ```
 
+**Nothing runs that a person didn't turn on.** Every agent comes commented out in `factory.toml`, so a new factory does nothing: `factory` says that nothing is
+enabled, and stops. People turn agents on one at a time, as they come to know what each does.
+
 **Reading `factory.toml` shows the whole factory.** The folders have only what doesn't fit in a setting: prompts and scripts. An agent is a few lines in it:
 
 ```toml
-[agents.security]
+[agents.find-security-holes]
 about = "Finds and repairs security problems"
 when  = "1d"       # a time, or what it waits for: see below
 tool  = "codex"
 on    = "intel"    # only on a machine that says it is this; most agents leave it out
-
-[[agents.security.deny]]   # on top of the [[deny]] for everybody
-edit  = "docs/*"           # or `run`, for a command
-why   = "Another agent looks after the documentation."
+deny  = [{ edit = ".factory/*", why = "That is the factory, not the product." }]   # on top of the [[deny]] for everybody. Or `run`, for a command
+changes = '(?!\.factory/)'   # the only files it may change: here, all but the factory's
 ```
+
+**A caretaker can't change the factory.** Nobody asked for what it does, so nobody would expect that. `deny` says so when it tries, which saves it the
+work, but a shell command gets around it. `changes` is what holds: a script compares it with the finished work, and sends back what doesn't fit. Those who
+build what a person asked for can change the factory, because a person can ask for that.
 
 `when` is what joins the agents together. Each starts by itself when it sees something on GitHub that is for it, and what it leaves there is what the next one
 sees:
 
-| `when` | The agent starts | At first |
+| `when` | The agent starts | The ones that come with it |
 |---|---|---|
-| `issue` | when somebody asks for something, or answers | **build** |
-| `pull` | on every new version of a pull request. It is a gate | **gate**, a script |
-| `failed` | when a gate said no, or a person said something about a pull request | **fix** |
-| `ready` | when every gate said yes | **merge**, a script |
-| `merged` | afterwards | **review** |
-| `main` | when something landed | **guard**, **measure**, **performance**, **trial** |
+| `issue` | when somebody asks for something, or answers. An issue with the label `bug` goes to fix-bug | **build-feature**, **fix-bug** |
+| `pull` | on every new version of a pull request. It is a gate | **check-pr**, a script |
+| `failed` | when a gate said no, or a person said something about a pull request | **revise-pr** |
+| `ready` | when every gate said yes | **merge-pr**, a script |
+| `merged` | afterwards | **review-changes** |
+| `main` | when something landed | **revert-broken-main**, **measure-it**, **speed-it-up**, **run-factory-trial** |
 | a time | that long after it last did | the rest |
 
 Another gate is a few more lines. One that only has a check of its own needs no folder:
 
 ```toml
-[agents.gate-intel]
+[agents.check-pr-intel]
 about = "Runs the fast check on Intel"
 when  = "pull"
 on    = "intel"
@@ -320,7 +334,7 @@ check = "mise exec -- make test"   # without this, the project's own
 
 | Command | |
 |---|---|
-| `factory` | Start everything, and keep going |
+| `factory` | Start what is turned on, and keep going. With nothing on, it says so and stops |
 | `factory run NAME` | Run one agent now |
 | `factory dashboard` | A web page with what needs a person and where everything else is, the numbers as graphs, what is in the next release, and what each agent is doing and when it runs next. A scheduled agent can be run now from it: it is queued, and starts when there is room. Its data is at `/api`, for other dashboards and agents |
 | `factory release` | What would be released. With a version, release it |
@@ -381,7 +395,7 @@ one with plenty of memory, and an older Intel one for what only Intel can do.
 ## Installing and updating
 
 **To install it,** a person opens their project in any agent and says: *"Install the factory from <this repository's address>."* `INSTALL.md`
-tells the agent how. It finds out what it can about the project by itself, writes the config, checks that it works, and tells the person what it set up.
+tells the agent how. It finds out what it can about the project by itself, writes the config, turns on the agents the person wants, checks that it works, and tells the person what it set up.
 
 The project gets **its own copy**, committed in `.factory`. It is theirs, so they and their factory can change any of it. There are no layers of
 defaults and overrides. The copy remembers where it came from and which version it was. The factory is MIT licensed, and

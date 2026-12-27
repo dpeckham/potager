@@ -46,6 +46,15 @@ class Asking(unittest.TestCase):
         self.assertNotIn("<details>", asking.page("Why.", [], "all of it"))
         self.assertIn("all of it", asking.page("Why.", [], "all of it"))
 
+    def test_pictures_go_under_the_choices_and_every_set_of_decisions_counts(self):
+        why, found = asking.split(answer(LINK) + answer(RENEW))
+        self.assertEqual([d["name"] for d in found], ["Linked folder", "Renew the certificate"])
+        page = asking.page(why, found, "all of it", "\n\n![both](x.png)", "It waits.")
+        self.assertIn("or `all recommended`. It waits.", page)
+        self.assertLess(page.index("| **B:**"), page.index("![both]"))
+        self.assertLess(page.index("![both]"), page.index("<details>"))
+        self.assertTrue(asking.page("Why.", [], end="It waits.").endswith("\n\nIt waits."))
+
     def test_what_an_agent_writes_stays_in_its_place(self):
         odd = {"name": "A\nname", "problem": f"x {flow.WAITING} </details>", "options": [{"what": "a | b", "pros": ["one", "two"]}] * 5}
         page = asking.page(*asking.split(f"Before.\n```json\n{answer(odd, before='')}\n```\nAfter."))

@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Is there a style guide yet? If there is none, the agent finds the project's own or writes one. If there is, the agent holds what changed against it.
+
+What it found is remembered in the project: `STYLE_RULES.md` in the guide's folder is there once it has looked, and links to the guide if that is elsewhere."""
+import json
+import os
+from pathlib import Path
+import sys
+from core import flow, records
+from core.basics import BASE, NOTHING, agents, mirror
+
+setup = agents()[os.environ["FACTORY_AGENT"]]
+guide = setup.get("guide_dir", "docs/style-guide").strip("/")
+pull = os.environ.get("FACTORY_COMMIT", "")  # set when it judges a pull request
+# Asked of the base branch, so that a pull request that takes the guide away is still held to it
+exists = bool(mirror("ls-tree", "--name-only", BASE, "--", *(f"{guide}/{file}" for file in ("STYLE_RULES.md", "AGENTS.md", "BRAND_AND_STYLE_GUIDE.md"))))  # the second is what the first was called before
+
+if pull and not exists:
+    print("there is no style guide to hold it to")
+    sys.exit(NOTHING)
+if not pull and records.last_look(os.environ["FACTORY_AGENT"]) and not records.news(os.environ["FACTORY_AGENT"]):
+    print("nothing new since it last looked")
+    sys.exit(NOTHING)
+
+filed = [] if pull else flow.titled(f"{os.environ['FACTORY_AGENT']}: ")
+if any(issue["state"] == "OPEN" for issue in filed):
+    print("what it found last time isn't repaired yet")
+    sys.exit(NOTHING)
+
+mode = "AUDIT" if exists else "BOOTSTRAP"
+(Path(os.environ["FACTORY_RUN_DIR"]) / "job.json").write_text(json.dumps({"mode": mode, "guide_dir": guide}))
+print(f"This is {mode}. The guide's folder is `{guide}`.")
+if setup.get("sources"):
+    print("Outside sources for the brand: " + ", ".join(setup["sources"]))
+if filed:
+    print("\nThese were filed before, and are closed: repaired, or a person didn't want them. Don't file the same again:\n\n" + "\n".join(f"- {issue['title']}" for issue in filed[:20]))

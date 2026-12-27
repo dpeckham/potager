@@ -2,9 +2,18 @@
 from math import comb
 
 from . import records
-from .basics import HERE, MACHINE, Stuck, mirror, read_toml
+from .basics import HERE, MACHINE, Stuck, builder, mirror, read_toml
 
 FOLDER = HERE / "trials"
+MOST = 20  # jobs in one trial. What can't be seen after so many isn't worth paying twice for
+HOW = """A trial is a folder `.factory/trials/<short-name>` with a `trial.toml` in it. Every job is done and paid for twice, until the difference can't be luck.
+
+    hunch  = "What should get better, and why"
+    agent  = "build-feature"  # or another agent that builds from issues. Only those can be tried
+    better = "cost_usd"       # the number that should fall: cost_usd, seconds or tokens_out
+    change = { model = "..." }  # `tool`, `model` or `effort`. To try another prompt, leave this out and put the whole `prompt.md` beside it
+
+It changes one thing only. `run-factory-trial` has to be on. It does the jobs, and says when the trial is over."""
 CAN_CHANGE = {"tool", "model", "effort"}  # and the prompt. Not what an agent may do, or when its work is good enough
 
 
@@ -28,7 +37,7 @@ def running():
 
 def look(folder):
     """A trial with its evidence so far."""
-    trial = {"name": folder.name, "agent": "build", "better": "cost_usd", **read_toml(folder / "trial.toml")}
+    trial = {"name": folder.name, "agent": builder(), "better": "cost_usd", **read_toml(folder / "trial.toml")}
     every = records.runs()
     known = {r["run"]: r for r in every}
     pairs = []
@@ -42,7 +51,7 @@ def look(folder):
                           "first_a": a.get("first_try"), "first_b": b.get("first_try")})
     wins, losses = sum(p["won"] is True for p in pairs), sum(p["won"] is False for p in pairs)
     odds = evidence(wins, losses)
-    proof = "not yet" if odds < 20 else "PROVEN" if wins > losses else "WORSE"
+    proof = ("PROVEN" if wins > losses else "WORSE") if odds >= 20 else "NO DIFFERENCE" if len(pairs) >= MOST else "not yet"
     return {**trial, "pairs": pairs, "wins": wins, "losses": losses, "odds": round(odds, 2), "proof": proof}
 
 

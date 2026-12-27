@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Did a number get worse since the last release? Then the agent wins it back, at once. If none did, it looks for the next thing to make faster, but at most
+once a week, and only if something landed since it last looked."""
+import os
+import sys
+from core import flow, records
+from core.basics import NOTHING
+
+WEEK = 7 * 86400
+
+name = os.environ["FACTORY_AGENT"]
+worse = [(new, old) for new, old, verdict in records.compared() if verdict == "worse"]
+looks = [r["at"] for r in records.runs() if r["agent"] == name and records.looked(r)]
+fresh = worse and records.last_look(name) != worse[0][0]["commit"]
+if not fresh and (looks and flow.since(looks[-1]) < WEEK or not records.news(name)):
+    print("it already looked at the numbers that got worse" if worse else "no number got worse, and it looked for something to make faster less than a week ago, or nothing landed since")
+    sys.exit(NOTHING)
+if worse:
+    print("These got worse since the last release" + (":\n" if fresh else ". You looked at them before, and they still are:\n"))
+    for new, old in worse:
+        print(f"- {new['name']}: {old['value']:g} {new.get('unit', '')} at {old['commit'][:12]}, now {new['value']:g} at {new['commit'][:12]}. "
+              f"Measured by `.factory/probes/{new['probe']}`, on {new['machine']}.")
+else:
+    print("No number that is measured got worse since the last release, so look for the next thing to make faster.")

@@ -35,6 +35,23 @@ class Path_(Case):
         self.assertIn("## Needs a human", self.said())
         self.assertIn("Which bank account?", self.said())
 
+    def test_a_person_can_choose_to_leave_it_as_it_is(self):
+        self.agent('say "Go on."')
+        self.build(code=1)  # nobody chose that
+        self.assertEqual(self.github()["issue"]["7"].get("state", "OPEN"), "OPEN")
+        self.person_says("1B")
+        self.build()
+        self.assertEqual((self.github()["issue"]["7"]["state"], self.records()[-1]["outcome"]), ("CLOSED", "nothing"))
+        self.assertIn("It stays as it is", self.said())
+        self.assertEqual(self.branches(), ["factory-records", "main"])
+
+    def test_work_that_also_asks_something_shows_no_json(self):
+        self.agent("""echo two >> app; keep two; say 'Added two. {"decisions": [{"name": "Colour", "problem": "It is red now."}]}'""")
+        self.build()
+        for text in (self.said(), self.github()["pr"]["8"]["body"]):
+            self.assertIn("Added two.\n\n1. Colour: It is red now.", text)
+            self.assertNotIn("decisions", text)
+
     def test_uncommitted_work_is_not_lost(self):
         self.agent('[ $TURN = 1 ] && echo two >> app || keep two')
         self.land()
@@ -46,6 +63,42 @@ class Path_(Case):
         self.assertNotIn("# x", self.main(".factory/factory.toml"))
         self.assertEqual(self.main("app"), "one\ntwo")
 
+    def shown(self, text):
+        """The pictures in what the factory said: their names, and what is in them. Each has to be where it points."""
+        found = re.findall(r"!\[([^\]]*)\]\(file://\S+?/dana/remote/raw/factory-records/(\S+)\)", text)
+        return [(name, subprocess.run(["git", "--git-dir", self.remote, "show", f"factory-records:{path}"], capture_output=True, check=True).stdout) for name, path in found]
+
+    def test_pictures_are_shown_wherever_a_person_is_told_something(self):
+        draw = "mkdir -p .git/show; printf '\\211PNG\\0\\377' > .git/show/new-button.PNG; "
+        picture = [("new button", b"\x89PNG\0\xff")]
+        self.agent(draw + "echo x > .git/show/notes.txt; echo two >> app; keep two")
+        self.build()
+        self.assertEqual(self.shown(self.said()), picture)
+        self.assertEqual(self.shown(self.github()["pr"]["8"]["body"]), picture)
+        self.go_on(but=("review-changes",))
+        self.agent(draw + "say $'Looked.\\nNeeds a person: which button?'")
+        self.run_("run", "find-security-holes")
+        self.assertEqual(self.shown(self.github()["issue"]["9"]["body"]), picture)
+
+    def test_a_question_comes_with_its_pictures(self):
+        self.agent("mkdir -p .git/show; echo a > .git/show/one.png; echo b > .git/show/two.png; say 'Which one?'")
+        self.build(code=1)
+        self.assertEqual(self.shown(self.said()), [("one", b"a\n"), ("two", b"b\n")])
+
+    def test_what_is_sent_back_says_again_what_the_job_is(self):
+        self.agent('grep -q "Tidy the one place" "$FACTORY_RUN_DIR/prompt.md"; if [ $TURN = 1 ]; then echo bad > app; else echo good > app; fi; keep x')
+        self.run_("run", "tidy-up")
+        self.assertEqual((self.records()[-1]["outcome"], len(self.records()[-1]["turns"])), ("proposed", 2))
+
+    def test_a_caretaker_cannot_change_the_factory_even_from_a_shell(self):
+        self.agent('if [ $TURN = 1 ]; then echo two > .factory/note; else grep -q "may only change some files" "$FACTORY_RUN_DIR/prompt.md"; '
+                   'git rm -q .factory/note; echo two >> app; fi; keep x')
+        self.run_("run", "tidy-up")
+        self.assertEqual(self.records()[-1]["outcome"], "proposed")
+        self.go_on(but=("review-changes",))
+        self.assertEqual(self.main("app"), "one\ntwo")
+        self.assertNotIn("note", self.sh("git", "--git-dir", self.remote, "ls-tree", "--name-only", "main:.factory"))
+
     def test_a_run_that_changed_the_factory_is_not_tried_again(self):
         self.agent("echo two > .factory/note; keep x")
         self.build()
@@ -54,7 +107,7 @@ class Path_(Case):
         trial = self.project / ".factory/trials/cheap"
         trial.mkdir(parents=True)
         (trial / "trial.toml").write_text('hunch = "Cheaper"\nchange = { model = "cheap" }\n')
-        self.run_("run", "trial", code=10)
+        self.run_("run", "run-factory-trial", code=10)
 
     def test_private_keys_stay_out_of_reports(self):
         config = self.project / ".factory/factory.toml"
@@ -107,7 +160,7 @@ class Path_(Case):
         self.agent(f"echo '{unfinished}' > \"$FACTORY_RUN_DIR/result.md\"")
         self.idea()
         self.person_says("Change something", "9", "pr")
-        self.assertEqual(self.go_on(but=("review",))[0], ["fix"])
+        self.assertEqual(self.go_on(but=("review-changes",))[0], ["revise-pr"])
         comment = self.said("9", "pr")
         for kept in ("(hidden)", "Answer in a comment", "<!-- factory: waits for a person -->"):
             self.assertIn(kept, comment)
@@ -126,7 +179,7 @@ class Path_(Case):
     def test_a_pull_request_from_a_person_goes_through_the_same_gate(self):
         self.agent("exit 1")
         self.idea()
-        self.assertEqual(self.go_on(but=("review",))[0], ["gate", "merge"])
+        self.assertEqual(self.go_on(but=("review-changes",))[0], ["check-pr", "merge-pr"])
         self.assertEqual(self.main("app"), "one\nidea")
         self.assertEqual((self.github()["pr"]["9"]["state"], self.records()[-1]["by"]), ("MERGED", ""))
         self.assertIn("idea", self.branches())  # it is theirs to clear away
@@ -165,7 +218,7 @@ class Path_(Case):
         self.agent('echo two >> app; git config user.name Somebody; keep two')
         self.land()
         self.assertEqual(self.github()["pr"]["8"]["mergedBy"], "demo-approver")
-        self.run_("run", "security")
+        self.run_("run", "find-security-holes")
         before = self.sh("git", "rev-parse", "HEAD")
         for branch in (f"{before}..main", "factory-records"):
             who = self.sh("git", "--git-dir", self.remote, "log", "--no-merges", "--format=%an <%ae>%n%cn <%ce>", branch).splitlines()
@@ -254,23 +307,32 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
 
     def test_numbers_are_measured_and_a_worse_one_wakes_performance(self):
         self.probe('''printf '{"name":"size","value":%s,"unit":"bytes"}\\n' $(wc -c < app)''')
-        self.agent('grep -q "size: 4 bytes" "$FACTORY_RUN_DIR/prompt.md"; echo one > app; keep small; say "Made it small again"')
-        self.run_("run", "measure")
-        self.run_("run", "measure", code=10)
+        self.agent('grep -q "look for the next thing to make faster" "$FACTORY_RUN_DIR/prompt.md"; say "Nothing worth it"')
+        self.run_("run", "measure-it")
+        self.run_("run", "measure-it", code=10)
         self.run_("release", "1")
-        self.run_("run", "performance", code=10)
+        self.run_("run", "speed-it-up")  # nothing got worse, so it looks for something to gain
+        (self.project / "other").write_text("x\n")
+        self.commit("something else")
+        self.assertIn("less than a week ago", self.run_("run", "speed-it-up", code=10))
+        before = self.project / ".factory/agents/speed-it-up/before"
+        script = before.read_text()
+        before.write_text(script.replace("7 * 86400", "0"))  # a week later
+        self.run_("run", "speed-it-up")
+        before.write_text(script)
+        self.agent('grep -q "size: 4 bytes" "$FACTORY_RUN_DIR/prompt.md"; echo one > app; keep small; say "Made it small again"')
         self.grow("one two three\n")
-        self.run_("run", "measure")
+        self.run_("run", "measure-it")
         self.assertIn("Needs more thought: Worse than the last release: size", self.run_("release"))
-        self.run_("run", "performance")
-        self.go_on(but=("review",))
+        self.run_("run", "speed-it-up")
+        self.go_on(but=("review-changes",))
         self.assertEqual(self.main("app"), "one")
-        self.assertIn("performance: Made it small again", self.sh("git", "--git-dir", self.remote, "log", "-1", "--format=%s", "main"))
-        self.run_("run", "measure")
+        self.assertIn("speed-it-up: Made it small again", self.sh("git", "--git-dir", self.remote, "log", "-1", "--format=%s", "main"))
+        self.run_("run", "measure-it")
         self.assertIn("1 change hasn't been reviewed", self.run_("release"))
-        self.assertEqual(self.go_on()[0], ["review"])
+        self.assertEqual(self.go_on()[0], ["review-changes"])
         self.assertIn("Thumbs up", self.run_("release"))
-        self.assertEqual([r["value"] for r in self.records("numbers")], [4, 14, 4])
+        self.assertEqual([r["value"] for r in self.records("numbers")], [4, 4, 14, 4])
         page = self.at / "page.html"
         self.run_("dashboard", "--file", page)
         self.assertIn("Made it small again", page.read_text())
@@ -284,75 +346,75 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
     def test_long_tests_that_pass_wake_no_agent(self):
         self.full_check("echo left > behind; ! grep -q broken app")
         self.agent("exit 1")
-        self.run_("run", "tests")
+        self.run_("run", "run-all-tests")
         run, = self.records()
         self.assertEqual((run["outcome"], run["turns"], run["tool"]), ("passed", [], ""))
         head = self.sh("git", "rev-parse", "HEAD")
         self.assertEqual([r["commit"] for r in self.records("passed")], [head])
-        self.assertIn("nothing new", self.run_("run", "tests", code=10))
+        self.assertIn("nothing new", self.run_("run", "run-all-tests", code=10))
 
     def test_long_tests_that_fail_wake_an_agent_to_repair_them(self):
         self.full_check()
         self.grow("broken\n")
         self.agent('grep -q "`full_check`, `sh full`, failed" "$FACTORY_RUN_DIR/prompt.md"; echo mended > app; keep mend; say "Mended"')
-        self.run_("run", "tests")
+        self.run_("run", "run-all-tests")
         self.assertEqual(self.records()[-1]["outcome"], "proposed")
         self.assertEqual(self.records("passed"), [])
-        self.go_on(but=("review",))
+        self.go_on(but=("review-changes",))
         self.assertEqual(self.main("app"), "mended")
-        self.run_("run", "tests")  # its own repair is run too, and costs nothing
+        self.run_("run", "run-all-tests")  # its own repair is run too, and costs nothing
         self.assertEqual(self.records()[-1]["outcome"], "passed")
 
     def test_nothing_is_released_that_the_long_tests_have_not_passed_on(self):
         self.probe("""echo '{"name":"size","value":1}'""")
         self.full_check()
         self.grow("broken\n")
-        self.run_("run", "measure")
+        self.run_("run", "measure-it")
         said = self.run_("release")
         self.assertIn("hasn't passed on the latest commit", said)
         self.assertIn("so it is run first", said)
         self.assertIn("nothing was released", self.run_("release", "1", code=1))
         self.assertEqual(self.sh("git", "--git-dir", self.remote, "tag"), "")
         self.grow("fine\n")
-        self.run_("run", "measure")
+        self.run_("run", "measure-it")
         self.assertIn("released v1", self.run_("release", "1"))
         self.assertNotIn("full_check", self.run_("release"))
 
     def test_a_commit_that_passed_is_not_tested_again_for_a_release(self):
         self.probe("""echo '{"name":"size","value":1}'""")
         self.full_check()
-        self.run_("run", "measure")
-        self.run_("run", "tests")
+        self.run_("run", "measure-it")
+        self.run_("run", "run-all-tests")
         self.assertNotIn("sh full", self.run_("release", "1"))
 
-    def two_kinds(self, folder="tests"):
+    def two_kinds(self, folder="run-all-tests"):
         """A tests agent for each of two kinds of machine, and what says which of them this one is."""
         config = self.project / ".factory/factory.toml"
-        config.write_text(config.read_text() + "".join(f'\n[agents.tests-{k}]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "{folder}"\non = "{k}"\n'
+        config.write_text(config.read_text() + "".join(f'\n[agents.run-all-tests-{k}]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "{folder}"\non = "{k}"\n'
                                                        for k in ("intel", "arm")))
-        config.write_text(re.sub(r"^\[agents\.tests\]\n.*?\n\n", "", config.read_text(), flags=re.S | re.M))
+        config.write_text(re.sub(r"^\[agents\.run-all-tests\]\n.*?\n\n", "", config.read_text(), flags=re.S | re.M))
         self.full_check()
         return lambda kind: (self.project / ".factory/local/machine.toml").write_text(f'name = "{kind}"\nis = ["{kind}"]\n')
 
     def test_a_pass_on_one_kind_of_machine_does_not_count_for_another(self):
         self.probe("""echo '{"name":"size","value":1}'""")
-        am = self.two_kinds("tests/")  # the same folder as "tests"
-        self.run_("run", "measure")
+        am = self.two_kinds("run-all-tests/")  # the same folder as "run-all-tests"
+        self.run_("run", "measure-it")
         am("intel")
-        self.run_("run", "tests-intel")
-        self.assertIn("nothing new", self.run_("run", "tests-intel", code=10))
+        self.run_("run", "run-all-tests-intel")
+        self.assertIn("nothing new", self.run_("run", "run-all-tests-intel", code=10))
         self.assertIn("one that is `arm`", self.run_("release"))
         self.assertIn("nothing was released", self.run_("release", "1", code=1))
         self.assertEqual(self.sh("git", "--git-dir", self.remote, "tag"), "")
         am("arm")
-        self.run_("run", "tests-arm")
-        self.assertEqual([r["agent"] for r in self.records("passed")], ["tests-intel", "tests-arm"])
+        self.run_("run", "run-all-tests-arm")
+        self.assertEqual([r["agent"] for r in self.records("passed")], ["run-all-tests-intel", "run-all-tests-arm"])
         self.assertIn("released v1", self.run_("release", "1"))
 
     def test_a_release_runs_the_tests_on_each_kind_of_machine_it_is_asked_on(self):
         self.probe("""echo '{"name":"size","value":1}'""")
         am = self.two_kinds()
-        self.run_("run", "measure")
+        self.run_("run", "measure-it")
         am("intel")
         self.assertIn("one that is `arm`", self.run_("release", "1", code=1))
         am("arm")
@@ -360,30 +422,108 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
 
     def test_a_second_tests_agent_runs_after_the_first_passed(self):
         config = self.project / ".factory/factory.toml"
-        config.write_text(config.read_text() + '\n[agents.tests-other]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "tests"\n')
+        config.write_text(config.read_text() + '\n[agents.run-all-tests-other]\nabout = "long tests"\nwhen = "1d"\ntool = "fake"\nfolder = "run-all-tests"\n')
         self.full_check()
-        self.run_("run", "tests")
-        self.run_("run", "tests-other")
-        self.assertEqual([r["agent"] for r in self.records("passed")], ["tests", "tests-other"])
+        self.run_("run", "run-all-tests")
+        self.run_("run", "run-all-tests-other")
+        self.assertEqual([r["agent"] for r in self.records("passed")], ["run-all-tests", "run-all-tests-other"])
 
     def test_an_agent_with_nothing_new_to_look_at_does_not_start(self):
         self.agent('say "All fine"')
-        self.run_("run", "security")
+        self.run_("run", "find-security-holes")
         self.assertEqual(self.records()[0]["outcome"], "nothing")
-        self.run_("run", "security", code=10)
+        self.run_("run", "find-security-holes", code=10)
         self.grow("two\n")
-        self.run_("run", "security")
+        self.run_("run", "find-security-holes")
+
+    def test_a_known_vulnerability_wakes_the_security_agent_once(self):
+        prompt = lambda: max((self.project / ".factory/local/runs").glob("*-find-security-holes-*/turn-1/prompt.md"), key=lambda p: p.stat().st_mtime).read_text()
+        (self.project / "deps.lock").write_text("")
+        self.commit("a lock file")
+        self.agent('say "All fine"')
+        self.run_("run", "find-security-holes")
+        self.assertIn("found no known vulnerability", prompt())
+        self.assertIn("no new vulnerability", self.run_("run", "find-security-holes", code=10))
+        # the same code, but now something is known about it
+        scanner = self.at / "bin/osv-scanner"
+        scanner.parent.mkdir()
+        says = lambda line: scanner.write_text(f"#!/bin/sh\nfor a; do case $a in */found.json) out=$a;; esac; done\n{line}\n") and scanner.chmod(0o755)
+        self.env["PATH"] = f"{scanner.parent}:{self.env['PATH']}"
+        found = '{"results": [{"source": {"path": "\'"$PWD"\'/deps.lock"}, "packages": [{"package": {"name": "time", "version": "0.1"}, "groups": [{"ids": ["RUSTSEC-1"]}]}]}]}'
+        says(f"echo '{found}' > $out; exit 1")
+        self.run_("run", "find-security-holes")
+        self.assertIn("- time 0.1 in deps.lock: RUSTSEC-1\n", prompt() + "\n")
+        self.run_("run", "find-security-holes", code=10)  # it was told
+        says("echo no network; exit 127")
+        for _ in range(2):
+            self.assertIn("couldn't be checked for known vulnerabilities", self.run_("run", "find-security-holes", code=1))
+        issues = self.github()["issue"]
+        self.assertEqual({n: i["title"] for n, i in issues.items() if n != "7"}, {"8": "find-security-holes couldn't do its job"})  # once
+        self.assertEqual(issues["8"]["assignees"], ["dana"])
+        self.assertIn("no network", issues["8"]["body"])
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])  # it is for a person, not for the builder
+        says(f"echo '{found}' > $out; exit 1")
+        self.run_("run", "find-security-holes", code=10)
+        self.assertEqual(self.github()["issue"]["8"]["state"], "CLOSED")
+        says("echo no network; exit 127")
+        self.grow("two\n")
+        self.run_("run", "find-security-holes")  # there is something else to look at, and it is told what wasn't checked
+        self.assertIn("so do that yourself", prompt())
+
+    def test_dependencies_are_updated_and_one_that_breaks_the_product_becomes_an_issue_for_the_owner(self):
+        self.agent("exit 1")
+        self.assertIn("depends on nothing", self.run_("run", "update-dependencies", code=10))
+        (self.project / "Cargo.toml").write_text('serde = "1"\ntokio = "1"\n')
+        self.commit("dependencies")
+        self.agent("""sed -i.old 's/serde = "1"/serde = "2"/' Cargo.toml; rm Cargo.toml.old; git diff --quiet || keep serde
+say $'Updated serde.\\n\\n## Couldn\\'t update tokio from 1.0 to 2.0\\n\\nIt does not start.\\n{"decisions": [{"name": "Newer tokio", "problem": "It does not start.", "options": [{"what": "Wait", "pros": "Safe", "cons": "Older"}]}]}\\n\\n## Couldn\\'t update a b from 1 to 3\\n\\nOther.'""")
+        self.run_("run", "update-dependencies")
+        issues = {i["title"]: i for i in self.github()["issue"].values()}
+        self.assertEqual(sorted(issues), ["Add two", "Couldn't update a b from 1 to 3", "Couldn't update tokio from 1.0 to 2.0"])
+        asked = issues["Couldn't update tokio from 1.0 to 2.0"]
+        self.assertEqual((asked["assignees"], asked["labels"]), (["dana"], []))
+        self.assertIn("It does not start.", asked["body"])
+        self.assertIn("**A (recommended):** Wait", asked["body"])
+        self.assertIn("To stay on 1.0, close this.", asked["body"])
+        self.assertNotIn("Other.", asked["body"])
+        self.assertEqual(self.jobs()[-1], ["build-feature", "7"])  # nobody builds it before the person answers
+        self.go_on(but=("review-changes", "build-feature"))
+        self.assertEqual(self.main("Cargo.toml"), 'serde = "2"\ntokio = "1"')
+        self.run_("run", "update-dependencies")  # nothing landed, but new versions can be out. Nobody is asked twice
+        self.assertEqual(len(self.github()["issue"]), 3)
+        prompt = max((self.project / ".factory/local/runs").glob("*-update-dependencies-*/turn-1/prompt.md"), key=lambda p: p.stat().st_mtime).read_text()
+        self.assertIn("leave them as they are:\n\n- Couldn't update", prompt)
+
+    @unittest.skipUnless(CAN_CONFINE, "there is no sandbox here")
+    def test_mise_installs_in_the_checkout_when_it_is_in_the_sandbox(self):
+        shield = lambda place: self.sh("python3", ROOT / "factory/tools/shield", "--write", place, "--", "sh", "-c", 'echo "${MISE_DATA_DIR-none}"', cwd=place)
+        self.env.pop("MISE_DATA_DIR", None)
+        self.assertEqual(shield(self.project), f"{self.project}/.git/mise")
+        (self.at / "plain").mkdir()
+        self.assertEqual(shield(self.at / "plain"), "none")
+        self.env["MISE_DATA_DIR"] = "/chosen"  # by the project, under [env]
+        self.assertEqual(shield(self.project), "/chosen")
+
+    def test_the_tests_agent_says_so_when_there_are_no_tests_to_run(self):
+        self.assertIn("`full_check` under [project]", self.run_("run", "run-all-tests", code=1))
+        self.assertEqual(self.github()["issue"]["8"]["title"], "run-all-tests couldn't do its job")
 
     def test_an_agent_can_reach_a_person(self):
         self.agent("say $'Looked around.\\nNeeds a person: renew the certificate'")
-        self.run_("run", "security")
+        self.run_("run", "find-security-holes")
         self.assertIn("renew the certificate", self.github()["issue"]["8"]["body"])
+        self.assertEqual(self.github()["issue"]["8"]["assignees"], ["dana"])
+        self.grow("two\n")
+        self.run_("run", "find-security-holes")
+        self.assertEqual(sorted(self.github()["issue"]), ["7", "8"])  # it isn't asked twice, and the agent knows
+        prompt = max((self.project / ".factory/local/runs").glob("*-find-security-holes-*/turn-1/prompt.md"), key=lambda p: p.stat().st_mtime).read_text()
+        self.assertIn("again, also not in other words:\n\n- renew the certificate", prompt)
 
     def test_what_an_agent_asks_a_person_is_laid_out_and_stays_out_of_its_pull_request(self):
         self.agent("""echo two >> app; keep two; say 'Added two.
 Needs a person: the certificate ends on Friday.
 {"decisions": [{"name": "Old certificate", "problem": "It ends on Friday.", "options": [{"what": "Renew it", "pros": "Nothing changes", "cons": "Costs money"}]}]}'""")
-        self.run_("run", "security")
+        self.run_("run", "find-security-holes")
         data = self.github()
         (issue,), (pull,) = [i for n, i in data["issue"].items() if n != "7"], data["pr"].values()
         for part in ("## Needs a human: 1 decision", "the certificate ends on Friday.", "### 1. Old certificate", "**A (recommended):** Renew it"):
@@ -400,44 +540,80 @@ Needs a person: the certificate ends on Friday.
         label = "RSA PRIVATE KEY"
         key = f"-----BEGIN {label}-----\nfirst-part\n-----END {label}-----"
         self.agent(f"say 'Looked around.\n**Needs a person:** {key}\nthen rotate it'")
-        self.run_("run", "security")
+        self.run_("run", "find-security-holes")
         issue = self.github()["issue"]["8"]
         for report in (issue["title"], issue["body"], (self.at / "notice").read_text()):
             self.assertIn("(hidden)", report)
             self.assertNotIn("first-part", report)
         self.assertIn("(hidden)\nthen rotate it", issue["body"])
 
-    def test_a_better_builder_is_proven_and_promoted(self):
+    def try_out(self, cost):
+        """Eight jobs, and a trial of a model that costs this much. The builder's costs 2. An issue about the trial has the builder put it away."""
         issues = {str(n): {"title": f"Add {n}"} for n in range(11, 19)}
         self.github(issue=issues)
-        self.agent('''case "$FACTORY_MODEL" in cheap) COST=1;; *) COST=2;; esac
-if grep -q "each trial" "$FACTORY_RUN_DIR/prompt.md"; then say 'I decide: [{"trial": "cheap", "decision": "promote", "why": "Half the cost."}]'; exit 0; fi
-date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usage.json"''')
+        self.agent(f'''if grep -q "The trial cheap is over" "$FACTORY_RUN_DIR/prompt.md"; then
+  if grep -q "Yes, please" "$FACTORY_RUN_DIR/prompt.md"; then sed -i 's/^\\[agents.build-feature\\]/&\\nmodel = "cheap"/' .factory/factory.toml; fi
+  mkdir -p .factory/trials/done; git mv .factory/trials/cheap .factory/trials/done/cheap; echo "Decided." > .factory/trials/done/cheap/decision.md; keep decided; exit 0; fi
+case "$FACTORY_MODEL" in cheap) COST={cost};; *) COST=2;; esac
+date +%N >> new; keep x; echo "{{\\"cost_usd\\": $COST}}" > "$FACTORY_RUN_DIR/usage.json"''')
         for n in issues:
             self.land(n)
         self.sh("git", "pull", "-q", "origin", "main")
         trial = self.project / ".factory/trials/cheap"
         trial.mkdir()
-        (trial / "trial.toml").write_text('hunch = "A cheap model is good enough"\nagent = "build"\nbetter = "cost_usd"\nchange = { model = "cheap" }\n')
+        (trial / "trial.toml").write_text('hunch = "A cheap model is good enough"\nagent = "build-feature"\nbetter = "cost_usd"\nchange = { model = "cheap" }\n')
         self.commit("a trial")
-        self.run_("run", "trial")
-        self.assertIn("not yet", self.run_("trials"))
-        self.run_("run", "judge")  # it says promote, but that isn't proven
-        before = self.main(".factory/factory.toml")
-        self.assertNotIn("cheap", before)
+        before = max(map(int, self.github()["issue"]))
         for _ in range(7):
-            self.run_("run", "trial")
-        self.run_("run", "trial", code=10)
-        self.assertIn("PROVEN", self.run_("trials"))
-        self.run_("run", "judge")
+            self.run_("run", "run-factory-trial")
+        self.assertIn("not yet", self.run_("trials"))
+        self.assertEqual(max(map(int, self.github()["issue"])), before)  # nobody hears of it before it is over
+        self.run_("run", "run-factory-trial")
+        self.run_("run", "run-factory-trial", code=10)
+        found = [(n, i) for n, i in self.github()["issue"].items() if i["title"] == "The trial cheap is over"]
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def test_a_better_builder_is_proven_and_a_person_decides(self):
+        number, issue = self.try_out(1)
+        self.assertIn("PROVEN", issue["body"])
+        self.assertIn("**A (recommended):** Yes, work like this from now on | Better on 8 jobs", issue["body"])
+        self.assertEqual((issue["labels"], issue["assignees"]), ([], ["dana"]))
+        self.assertEqual(self.go_on(but=("review-changes",))[0], [])  # it waits for the person
+        before = self.main(".factory/factory.toml")
+        self.person_says("Yes, please", number)
         self.go_on()  # it changes the factory, so it is reviewed before it is merged
         self.assertEqual(set(self.main(".factory/factory.toml").splitlines()) - set(before.splitlines()), {'model = "cheap"'})
-        self.assertIn("Half the cost", self.main(".factory/trials/done/cheap/decision.md"))
+        self.assertIn("Decided", self.main(".factory/trials/done/cheap/decision.md"))
+
+    def test_a_worse_builder_is_put_away_without_asking(self):
+        number, issue = self.try_out(3)
+        self.assertIn("It proved worse", issue["body"])
+        before = self.main(".factory/factory.toml")
+        self.go_on()
+        self.assertEqual(self.main(".factory/factory.toml"), before)
+        self.assertIn("Decided", self.main(".factory/trials/done/cheap/decision.md"))
+
+    def test_the_factory_looks_back_and_suggests_one_thing_at_a_time(self):
+        self.agent("echo two >> app; keep two")
+        self.land()
+        self.agent("""if [ $TURN = 1 ]; then grep -q "| build-feature | 1 | 1 | 0 |" "$FACTORY_RUN_DIR/prompt.md"; echo x >> .factory/note; keep x; else git rm -q .factory/note; keep y; fi
+say $'Looked back.\\nNeeds a person: Use a cheaper model\\n\\nIt would save half.'""")
+        self.run_("run", "conduct-factory-retrospective")
+        self.assertEqual((self.records()[-1]["outcome"], len(self.records()[-1]["turns"])), ("nothing", 2))  # it may change nothing at all
+        found = [(n, i) for n, i in self.github()["issue"].items() if i["title"] == "conduct-factory-retrospective asks: Use a cheaper model"]
+        self.assertEqual([(i["labels"], i["assignees"]) for _, i in found], [([], ["dana"])])
+        self.assertIn("It would save half", found[0][1]["body"])
+        self.sh("git", "pull", "-q", "origin", "main")
+        self.grow("three\n")
+        self.assertIn("still waiting for an answer", self.run_("run", "conduct-factory-retrospective", code=10))
+        self.person_says("Do it", found[0][0])
+        self.assertIn(["build-feature", found[0][0]], self.jobs())
 
     def test_the_loop_builds_what_is_asked_and_waits_when_it_asked(self):
         self.github(issue={"7": {"title": "Add two"}, "8": {"title": "Unclear"}})
         self.agent('grep -q Unclear "$FACTORY_RUN_DIR/prompt.md" && say "Which one?" || { echo two >> app; keep two; }')
-        self.only("build", "gate", "merge")
+        self.only("build-feature", "check-pr", "merge-pr")
         self.commit("only the builder")
         loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
@@ -455,7 +631,7 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
     def test_the_loop_reloads_itself_when_the_factory_changes(self):
         """What runs is finished first, and the process and its lock stay the same."""
         self.agent("sleep 8; echo two >> app; keep two")
-        self.only("build", "gate", "merge")
+        self.only("build-feature", "check-pr", "merge-pr")
         self.commit("only the builder")
         other, state, log = self.at / "other", self.project / ".factory/local/loop.json", self.at / "loop.log"
         own, queue = self.project / ".factory/local/asked", self.project / ".factory/local/loop/asked"  # a build may have had the first for itself
@@ -483,14 +659,14 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
             (queue / "nobody").touch()  # makes it look at once
             wait(say)
         try:
-            wait("started build 7")
+            wait("started build-feature 7")
             change("Ctrl-C stops it.", "Ctrl-C stops it. Changed.", "it reloads when what runs now is finished")
             self.assertNotIn("reloaded", log.read_text())
             wait("Changed.")
             said = log.read_text()
-            self.assertLess(said.index("finished build 7"), said.index("reloaded"), said)
+            self.assertLess(said.index("finished build-feature 7"), said.index("reloaded"), said)
             self.assertEqual(json.loads(state.read_text())["pid"], loop.pid)
-            self.assertIn("build", json.loads(state.read_text())["started"])
+            self.assertIn("build-feature", json.loads(state.read_text())["started"])
             self.assertIn("already running", self.run_(code=1))
             change("import uuid\n", "import uuid\nimport no_such_module\n", "the new one doesn't start")
             self.assertIsNone(loop.poll())
@@ -540,7 +716,7 @@ for n in range(0, 420, 7):
     records.today = lambda: day
     os.environ['GIT_COMMITTER_DATE'] = f'{day}T12:00:00Z'
     number = {'name': 'speed', 'value': n, 'machine': 'm', 'commit': head if n == 0 else f'{n:040d}', 'at': f'{day}T12:00:00Z'}
-    run = {'run': f'r{n}', 'agent': 'tidy' if n == 7 else 'build', 'at': f'{day}T12:00:00Z', 'seconds': 60, 'outcome': 'nothing', 'folder': f'days/{day}/r{n}'}
+    run = {'run': f'r{n}', 'agent': 'tidy-up' if n == 7 else 'build-feature', 'at': f'{day}T12:00:00Z', 'seconds': 60, 'outcome': 'nothing', 'folder': f'days/{day}/r{n}'}
     records.add({'numbers': [number], 'runs': [run]}, {f'days/{day}/r{n}/asked.md': 'asked'})
 print([r['value'] for r in records.numbers()], [r['run'] for r in records.runs()], len(records.averages('day')) // 2, len(records.averages('week')) // 2)
 print(basics.mirror('rev-list', '--count', records.REF), sum(p.endswith('asked.md') for p in records.paths(records.REF)), records.text(run, 'asked.md'))
@@ -557,7 +733,7 @@ print([row['sum'] / row['n'] for day, row in records.averages('week') if row['of
                   "l.start = start\n"
                   "l.look(); print(started); l.look(); print(started)\n"  # the build is running, so measuring waits, and nothing else starts
                   "l.running = {}; import core.loop; core.flow.jobs = lambda *_: []; l.look(); print(started); l.look(); print(started)")
-        self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["[('build', '7')]"] * 2 + ["[('build', '7'), ('measure',)]"] * 2)
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["[('build-feature', '7')]"] * 2 + ["[('build-feature', '7'), ('measure-it',)]"] * 2)
 
     def test_run_now_queues_a_scheduled_agent_for_the_next_free_slot(self):
         script = """
@@ -568,31 +744,31 @@ l = loop.Loop(); started = []
 def start(*what): started.append(what); l.running[what] = None
 l.start = start
 agent = lambda name: next(a for a in dashboard.gather()['agents'] if a['name'] == name)
-print(dashboard.run_now('docs')[0], agent('docs')['next']['state'], dashboard.gather()['live'])  # no factory runs here
+print(dashboard.run_now('update-docs')[0], agent('update-docs')['next']['state'], dashboard.gather()['live'])  # no factory runs here
 loop.working = lambda pid: True
 l.save()
-print(dashboard.run_now('build')[0], dashboard.run_now('nobody')[0])
-print(agent('docs')['next']['state'], agent('docs')['last'] == '', agent('build')['next']['say'], agent('measure')['schedule'])
-l.started['docs'] = ('', __import__('time').time()); l.save()  # it just ran, so it isn't due
-print(agent('docs')['next']['state'], dashboard.run_now('docs')[0], agent('docs')['next']['state'])
-l.running = {('build', '1'): None, ('build', '2'): None}; l.look(); print(started, agent('docs')['next']['state'])  # no room
-l.running = {}; l.look(); print(started[0], agent('docs')['next']['state'], loop.asked())
+print(dashboard.run_now('build-feature')[0], dashboard.run_now('nobody')[0])
+print(agent('update-docs')['next']['state'], agent('update-docs')['last'] == '', agent('build-feature')['next']['say'], agent('measure-it')['schedule'])
+l.started['update-docs'] = ('', __import__('time').time()); l.save()  # it just ran, so it isn't due
+print(agent('update-docs')['next']['state'], dashboard.run_now('update-docs')[0], agent('update-docs')['next']['state'])
+l.running = {('build-feature', '1'): None, ('build-feature', '2'): None}; l.look(); print(started, agent('update-docs')['next']['state'])  # no room
+l.running = {}; l.look(); print(started[0], agent('update-docs')['next']['state'], loop.asked())
 """
-        self.only("build", "docs", "measure")
+        self.only("build-feature", "update-docs", "measure-it")
         self.commit("fewer agents")
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), [
-            "409 due False", "404 404", "due True On new issue when something lands", "upcoming 202 queued", "[] queued", "('docs',) running []"])
+            "409 due False", "404 404", "due True On new issue when something lands", "upcoming 202 queued", "[] queued", "('update-docs',) running []"])
 
     def test_an_agent_with_an_open_pull_request_is_not_running(self):
         script = """
 import sys, types; sys.path.insert(0, '.factory')
 from core import basics, dashboard
 basics.refresh()
-setup = basics.agents()['docs']
-for by, branches in (('', ['factory/docs']), ('other', [])):
-    now = types.SimpleNamespace(claims={'docs': by}, pulls=[types.SimpleNamespace(branch=b) for b in branches])
-    for wanted in (set(), {'docs'}):
-        found = dashboard.schedule('docs', setup, [], {'running': [], 'started': {}}, wanted, now)
+setup = basics.agents()['update-docs']
+for by, branches in (('', ['factory/update-docs']), ('other', [])):
+    now = types.SimpleNamespace(claims={'update-docs': by}, pulls=[types.SimpleNamespace(branch=b) for b in branches])
+    for wanted in (set(), {'update-docs'}):
+        found = dashboard.schedule('update-docs', setup, [], {'running': [], 'started': {}}, wanted, now)
         print(found['next']['state'], found['held'])
 """
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["due True", "queued True", "running False", "running False"])
@@ -626,7 +802,7 @@ for by, branches in (('', ['factory/docs']), ('other', [])):
             wrong.exception.close()
         for headers, code in (({}, 403), ({"X-Factory": "run"}, 409), ({"X-Factory": "run", "Host": "elsewhere.example"}, 403)):  # no factory runs here
             with self.assertRaises(urllib.error.HTTPError) as wrong:
-                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/docs", method="POST", headers={"Host": f"localhost:{port}", **headers}))
+                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/run/update-docs", method="POST", headers={"Host": f"localhost:{port}", **headers}))
             self.assertEqual(wrong.exception.code, code)
             wrong.exception.close()
         with self.assertRaises(urllib.error.HTTPError) as known:  # the name as the button sends it: found, though no factory runs here
@@ -635,7 +811,7 @@ for by, branches in (('', ['factory/docs']), ('other', [])):
         known.exception.close()
 
     def test_a_trial_cannot_change_what_an_agent_may_do(self):
-        script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build', 'free')"
+        script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build-feature', 'free')"
         trial = self.project / ".factory/trials/free"
         trial.mkdir()
         (trial / "trial.toml").write_text('hunch = "x"\nchange = { deny = [] }\n')
@@ -692,13 +868,16 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
         """Half a second of reading, then a second of tests with a search beside them. The check fails once. A run from before this is there too."""
         (self.project / "check").write_text("sleep 1; ! grep -q bad app\n")
         self.commit("a slow check")
+        hook = self.remote / "hooks/pre-receive"  # and a GitHub that takes a moment, because what takes no time isn't written down
+        hook.write_text("#!/bin/sh\nsleep .2\n")
+        hook.chmod(0o755)
         old = """
 import sys
 sys.path.insert(0, '.factory')
 from core import basics, records
 basics.refresh()
 at = f'{records.today()}T00:00:00Z'
-records.add({'runs': [{'run': 'old', 'agent': 'build', 'at': at, 'asked': at, 'landed': at, 'seconds': 600, 'outcome': 'landed', 'folder': 'days/x/old',
+records.add({'runs': [{'run': 'old', 'agent': 'build-feature', 'at': at, 'asked': at, 'landed': at, 'seconds': 600, 'outcome': 'landed', 'folder': 'days/x/old',
                        'number': 1, 'title': 'Old', 'turns': [{'seconds': 500, 'tokens_out': 5}]}]})
 """
         self.sh("python3", "-c", old)
@@ -717,8 +896,7 @@ if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
         self.assertEqual([c["passed"] for c in run["checks"]], [False, True])
         self.assertEqual(run["phases"]["check"], round(sum(c["seconds"] for c in run["checks"]), 1))
         self.assertGreaterEqual(run["phases"]["check"], 2)
-        if CAN_CONFINE:
-            self.assertGreater(run["phases"]["landing"], 0)
+        self.assertGreaterEqual(run["phases"]["landing"], .2)
         self.assertAlmostEqual(run["phases"]["reading"], 1, delta=.2)
         self.assertAlmostEqual(run["phases"]["testing"], 2, delta=.2)
         self.assertAlmostEqual(sum(run["phases"].values()), run["seconds"], delta=.5)
@@ -726,14 +904,14 @@ if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
             self.assertAlmostEqual(sum(turn["phases"].values()), turn["seconds"], delta=.7)
         page = "import json, sys; sys.path.insert(0, '.factory'); from core import basics, dashboard; basics.refresh(); print(json.dumps(dashboard.gather()))"
         data = json.loads(self.sh("python3", "-c", page))
-        builder = next(a for a in data["agents"] if a["name"] == "build")
+        builder = next(a for a in data["agents"] if a["name"] == "build-feature")
         self.assertEqual((builder["runs"], builder["timed"], sum(builder["phases"].values())), (2, 1, sum(run["phases"].values())))
         self.assertEqual([r["phases"] for r in data["runs"]], [self.records()[-1]["phases"], run["phases"], None])
         for name in ("ai", "programs", "check"):  # one value, and an average of one: the old run isn't in it as nothing
             graph = next(g for g in data["graphs"] if (g["of"], g["name"]) == ("request", name))
             self.assertEqual([len(graph[size]) for size in ("month", "day", "week")], [1, 1, 1])
             self.assertGreater(graph["day"][0]["value"], 0)
-        self.assertRegex(self.sh("env", "PYTHONPATH=.factory", "FACTORY_AGENT=improver", ".factory/agents/improver/before"), r"Time: AI [\d.]+m \(\d+%\), programs .*testing")
+        self.assertRegex(self.sh("env", "PYTHONPATH=.factory", "FACTORY_AGENT=conduct-factory-retrospective", ".factory/agents/conduct-factory-retrospective/before"), r"Time: AI [\d.]+m \(\d+%\), programs .*testing")
 
     def test_a_setting_for_phases_that_means_nothing_is_found_early(self):
         config = self.project / ".factory/factory.toml"

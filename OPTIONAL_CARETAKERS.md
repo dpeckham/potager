@@ -1,17 +1,17 @@
 # Optional caretakers
 
-The factory ships with a small set of scheduled agents in [`factory/factory.toml`](factory/factory.toml): `docs`, `packaging`, `security`, `tests`, `tidy`, and `performance`. They cover the basics without running more agents than a project needs.
+The factory ships with a small set of caretakers, all switched off, in [`factory/factory.toml`](factory/factory.toml): `update-dependencies`, `update-docs`, `find-security-holes`, `run-all-tests`, `tidy-up`, `speed-it-up`, and `optimize-external-api-use`. They cover the basics. To turn one on, take the comment marks off its block in `.factory/factory.toml`.
 
-Below are optional caretakers that apply to almost any software project. Paste any prompt into an agent in your project—the [`add-agent`](skills/add-agent/SKILL.md) skill handles the setup in `.factory`. Start light, and delete what stops pulling its weight.
+Below are more caretakers that apply to almost any software project. Paste any prompt into an agent in your project—the [`add-agent`](skills/add-agent/SKILL.md) skill handles the setup in `.factory`. Start light, and delete what stops pulling its weight.
 
 ## Brand and style guide
 
-Without a style guide, writes one in `docs/style-guide/` from what the product already looks like. With one, reports where the product has drifted from it. It comes with the factory, switched off.
+The first time, looks for a style guide the project already has and uses it, or writes one in `docs/style-guide/` from what the product already looks like. Afterwards, files an issue for the most important places where the product has drifted from it, one at a time. It comes with the factory, switched off like the others.
 
 **Suggested schedule:** Weekly (`1w`), or `pull` to check every pull request against the guide.
 
 ```text
-Turn on the `style` agent in the factory: take the comment marks off `[agents.style]` in `.factory/factory.toml`.
+Turn on the `keep-it-on-brand` agent in the factory: take the comment marks off `[agents.keep-it-on-brand]` in `.factory/factory.toml`.
 ```
 
 ## Upgrades and backwards compatibility
@@ -26,7 +26,7 @@ Add a weekly `compat` caretaker agent to the factory to catch changes since the 
 
 ## Test quality and coverage gaps
 
-Inspects newly landed work for untested critical paths, missing edge cases, and flaky or brittle tests—going beyond `tests`, which runs the whole suite and repairs what broke, including tests that are wrong.
+Inspects newly landed work for untested critical paths, missing edge cases, and flaky or brittle tests—going beyond `run-all-tests`, which runs the whole suite and repairs what broke, including tests that are wrong.
 
 **Suggested schedule:** Weekly (`1w`), gated on recent non-test changes.
 
@@ -34,14 +34,14 @@ Inspects newly landed work for untested critical paths, missing edge cases, and 
 Add a weekly `coverage` caretaker agent to the factory to find untested critical paths and flaky tests in recently changed code and add the highest-value tests.
 ```
 
-## Dependency lifecycle and deprecations
+## Deprecations and end-of-life runtimes
 
-Stays ahead of deprecation warnings, outdated minor/patch dependencies, and approaching end-of-life runtimes before they turn into a painful rewrite.
+Stays ahead of deprecation warnings and approaching end-of-life runtimes before they turn into a painful rewrite—going beyond `update-dependencies`, which brings in new versions of what the product depends on.
 
-**Suggested schedule:** Weekly (`1w`), gated on outdated dependencies or deprecation warnings.
+**Suggested schedule:** Weekly (`1w`), gated on deprecation warnings.
 
 ```text
-Add a weekly `deps` caretaker agent to the factory to address deprecation warnings and keep dependencies and runtimes current in small, safe increments.
+Add a weekly `deprecations` caretaker agent to the factory to address deprecation warnings and keep runtimes supported in small, safe increments.
 ```
 
 ## License and supply-chain compliance
@@ -66,7 +66,7 @@ Add a weekly `tos` caretaker agent to the factory to track third-party APIs and 
 
 ## Architectural drift and consolidation
 
-Looks across modules for structural rot that local `tidy` passes miss: competing patterns for the same job, circular dependencies, boundary violations, and dead feature flags.
+Looks across modules for structural rot that local `tidy-up` passes miss: competing patterns for the same job, circular dependencies, boundary violations, and dead feature flags.
 
 **Suggested schedule:** Every two weeks (`2w`), gated on enough landed changes to warrant a pass.
 

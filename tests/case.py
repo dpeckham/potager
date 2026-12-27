@@ -43,12 +43,19 @@ class Case(unittest.TestCase):
         config = self.project / ".factory/factory.toml"
         config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
         config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
+        self.turn_on()
         if not CAN_CONFINE:
             config.write_text(config.read_text().replace("[reach]", "[reach]\nconfine = false", 1))
         (self.project / "check").write_text("! grep -q bad app\n")
         (self.project / "app").write_text("one\n")
         self.commit("start")
         self.github(issue={"7": {"title": "Add two"}}, protected=True)
+
+    def turn_on(self, *names):
+        """Takes the comment marks off these agents, or off all but `keep-it-on-brand`. They come switched off."""
+        config = self.project / ".factory/factory.toml"
+        wanted = "|".join(names) or r"(?!keep-it-on-brand\])[\w-]+"
+        config.write_text(re.sub(rf"^# \[agents\.(?:{wanted})\].*?(?=^$)", lambda block: re.sub("^# ", "", block[0], flags=re.M), config.read_text(), flags=re.S | re.M))
 
     def sh(self, *args, cwd=None, code=0):
         done = subprocess.run([str(a) for a in args], cwd=cwd or self.project, env=self.env, capture_output=True, text=True)
@@ -89,7 +96,7 @@ class Case(unittest.TestCase):
                 shutil.rmtree(folder)
 
     def build(self, number=7, code=0):
-        return self.sh(self.project / ".factory/factory", "run", "build", number, code=code)
+        return self.sh(self.project / ".factory/factory", "run", "build-feature", number, code=code)
 
     def jobs(self, where=None):
         """What a machine would do now about issues and pull requests, and then about what was merged."""
@@ -112,7 +119,7 @@ class Case(unittest.TestCase):
     def land(self, number=7):
         """From an issue to the base branch, without the review after it."""
         said = self.build(number)
-        return said + self.go_on(but=("review", "build"))[1]
+        return said + self.go_on(but=("review-changes", "build-feature"))[1]
 
     def run_(self, *args, code=0):
         return self.sh(self.project / ".factory/factory", *args, code=code)

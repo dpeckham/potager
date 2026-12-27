@@ -62,6 +62,28 @@ def agents():
     return settings().get("agents", {})
 
 
+TESTS = {"run-all-tests", "tests"}  # the folder of the agent that runs all the tests. The second is what it was called before
+
+
+def builder():
+    """The agent that builds what issues ask for. With several, it is the first that isn't only for a label."""
+    found = [(bool(setup.get("label")), name) for name, setup in agents().items() if setup.get("when") == "issue"]
+    return min(found, key=lambda f: f[0])[1] if found else "build-feature"
+
+
+def folder(name):
+    """Where an agent's prompt and scripts are. Two agents can share one, such as the same job on two kinds of machine."""
+    return HERE / "agents" / agents()[name].get("folder", name)
+
+
+def off():
+    """The agents that came with the factory, or that have a folder, and that factory.toml doesn't turn on."""
+    known = {p.name for p in (HERE / "agents").iterdir() if p.is_dir() and not p.name.startswith("_")}
+    scripts = {setup.get("when") for setup in agents().values() if not setup.get("tool")}
+    known |= {name for name, when in (("check-pr", "pull"), ("merge-pr", "ready")) if when not in scripts}  # these need no folder
+    return sorted(known - {folder(name).name for name in agents()})
+
+
 def with_setting(text, table, key, value):
     """The text of a TOML file with one setting changed, and everything a person wrote around it kept."""
     lines = text.splitlines()
