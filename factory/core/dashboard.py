@@ -168,12 +168,12 @@ def board(now):
     machines, need, claimed = flow.hosts(), lambda name: agents()[name].get("on"), flow.branches()
     gone = lambda by: by != MACHINE and by in machines and machines[by]["old"] >= flow.AWAY  # a claim of this machine counts only while its run is alive
 
-    def add(group, item, say, by="", stuck=False, pending=False, busy=(), stage=None):
+    def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None):
         pull = item if isinstance(item, flow.Pull) else None
         since = [claimed[name][1] for name in (flow.lock((agent, str(item.number))) for agent in busy) if name in claimed]
         groups[group].append({"number": item.number, "title": item.title, "url": item.url, "say": say, "machine": by,
                               "issue": pull.issue if pull else item.number, "opened_by": opened_by(pull) if pull else "", "urgent": flow.URGENT in item.labels,
-                              "lane": "pending" if pending else "working", "stuck": stuck, "agents": list(busy), "seconds": round(max(since)) if since else None,
+                              "lane": "pending" if pending else "working", "stuck": stuck, "held": held, "agents": list(busy), "seconds": round(max(since)) if since else None,
                               "steps": steps("stuck" if stuck else group, pull, stage, busy), "decisions": asking.choices(item.last) if group == "you" and OURS in item.last and (stage.say if stage else say) == flow.question(item.last) else []})
 
     stages = {pull.number: flow.stage(pull, now.issues) for pull in now.pulls if not pull.draft}
@@ -206,6 +206,8 @@ def board(now):
             silent = gone(by)
             add("waiting" if silent else "moving", item, f"It was being built on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{flow.for_issue(item.number)} to let another machine start again."
                 if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else flow.builders(item)[:1])
+        elif item.held:
+            add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
         elif not item.wanted:
             add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
         elif not flow.of_kind("issue"):
