@@ -25,8 +25,13 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
 4. **Give the factory its own identity.** Everything it does on GitHub, it does as a GitHub App, so it shows up as `NAME[bot]`. It never uses a person's
    login, and does nothing until this is in place. There are two, because GitHub lets nobody approve their own work: a **builder**, which opens pull requests, and
-   an **approver**, which says what the gates found, approves and merges. The person does this once; the same apps can serve several projects:
-   - On GitHub, under *Settings, Developer settings, GitHub Apps*, they make the two apps, or use ones they have. No webhook. Repository permissions:
+   an **approver**, which says what the gates found, approves and merges. The person does this once; the same apps can serve several projects.
+   - **To make them,** run `.factory/factory apps`, with `--workflows` only if agents may change what is in `.github/workflows`. It waits for up to an hour, so run
+     it in the background. It opens a page in the person's browser, where they press two buttons for each app: one makes it, one installs it, and they choose this
+     repository only. The keys and client IDs then go where they belong by themselves. On a machine without a browser, forward the port it prints. Run it again
+     if it was cut short. The keys go in the `.factory/local` of the folder you run it in, so if that is a worktree, move them to the clone the factory runs from.
+   - **To use apps they have, or to make them by hand,** they need no webhook, and these repository permissions. By hand is under *Settings, Developer settings,
+     GitHub Apps* on GitHub:
 
      | | Builder | Approver |
      |---|---|---|
@@ -36,8 +41,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      | *Workflows*, only if agents may change what is in `.github/workflows` | read and write | read and write |
 
      When an app that is installed already gets more permissions, its owner has to accept that on the installation's page. Until then it doesn't have them.
-   - They install both on this repository only, with *Install App*.
-   - They generate a private key for each, and move the files to `.factory/local/github-app.pem` and `.factory/local/github-approver.pem` with `chmod 600`. They
+     They install both on this repository, with *Install App*.
+   - Then they generate a private key for each, and move the files to `.factory/local/github-app.pem` and `.factory/local/github-approver.pem` with `chmod 600`. They
      never go in the chat or in git. To keep them elsewhere, `.factory/local/machine.toml` can say so: `[github]`, `private_key = "~/keys/builder.pem"` and
      `approver_key = "~/keys/approver.pem"`.
    - Put the apps' client IDs, which aren't secrets, in `factory.toml` as `client_id` and `approver` under `[github]`.

@@ -3,8 +3,8 @@ import re
 import subprocess
 import sys
 
-from . import dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, off, out, refresh, settings, sha
+from . import apps, dashboard, flow, phases, records, trials
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, needs, off, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -78,10 +78,10 @@ def status():
 
 def signs_in():
     """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job."""
-    both, alone = {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read"}, app("approver") is app()
-    for who, needs in (("builder", {**both, "statuses": "write" if alone else "read"}), *([] if alone else [("approver", {**both, "statuses": "write"})])):
+    alone = app("approver") is app()
+    for who in ("builder",) if alone else ("builder", "approver"):
         as_app(who)
-        missing = app(who).lacks(needs)
+        missing = app(who).lacks(needs(who, alone))
         if missing:
             return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
     if not alone and app().name == app("approver").name:
@@ -198,4 +198,4 @@ def updates():
 
 
 COMMANDS = {"agents": show_agents, "status": status, "check": check, "try": try_it, "release": release, "trials": show_trials,
-            "updates": updates, "dashboard": dashboard.serve}
+            "updates": updates, "apps": apps.make_apps, "dashboard": dashboard.serve}

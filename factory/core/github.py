@@ -22,27 +22,33 @@ class Refused(Exception):
     """The app can't be used. The message says what a person has to do."""
 
 
+def ask(path, bearer="", body=None, why=None):
+    """One question to GitHub. `why` says what an error means here: {code: message}."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "factory", "Content-Type": "application/json"}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    request = urllib.request.Request(f"{API}{path}", data=None if body is None else json.dumps(body).encode(), headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return json.load(answer)
+    except urllib.error.HTTPError as error:
+        raise Refused((why or {}).get(error.code, f"GitHub answered {error.code} to {path}")) from None
+    except (OSError, ValueError) as error:
+        raise Refused(f"couldn't reach GitHub: {error}") from None
+
+
 class App:
     def __init__(self, client_id, key, repository):
         self.client_id, self.key, self.repository = client_id, Path(key).expanduser(), repository
         self.token, self.until, self.name, self.email, self.may = "", 0, "", "", {}
 
     def ask(self, path, bearer, body=None):
-        request = urllib.request.Request(f"{API}{path}", data=None if body is None else json.dumps(body).encode(), headers={
-            "Accept": "application/vnd.github+json", "Authorization": f"Bearer {bearer}", "User-Agent": "factory", "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=30) as answer:
-                return json.load(answer)
-        except urllib.error.HTTPError as error:
-            why = {401: "GitHub doesn't accept the app's key or client id", 404: f"the app isn't installed on {self.repository}"}
-            raise Refused(why.get(error.code, f"GitHub answered {error.code} to {path}")) from None
-        except (OSError, ValueError) as error:
-            raise Refused(f"couldn't reach GitHub: {error}") from None
+        return ask(path, bearer, body, {401: "GitHub doesn't accept the app's key or client id", 404: f"the app isn't installed on {self.repository}"})
 
     def proof(self):
         """That this is the app: a claim signed with its key, good for a few minutes."""
         if not self.client_id:
-            raise Refused("the factory works as a GitHub App of its own, and `client_id` under [github] in factory.toml doesn't name one yet. INSTALL.md says how")
+            raise Refused("the factory works as a GitHub App of its own, and `client_id` under [github] in factory.toml doesn't name one yet. `.factory/factory apps` makes it")
         if not self.key.is_file():
             raise Refused(f"the private key of the factory's GitHub App isn't at {self.key}. INSTALL.md says how to get one")
         part = lambda data: base64.urlsafe_b64encode(data).rstrip(b"=")
