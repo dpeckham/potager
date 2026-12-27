@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import time
+import urllib.parse
 import webbrowser
 
 from . import flow, loop, phases, records, trials
@@ -64,7 +65,7 @@ def gather():
         graphs[("number", new["machine"], "", new["name"])].update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
-    untested = head[:9] if full and not records.passed(head, full) else ""
+    untested = head[:9] if full and records.untested(head, full) else ""
     return {"project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
@@ -136,8 +137,10 @@ def board(now):
                 if silent else f"Being built on {by}.", by)
         elif not item.wanted:
             add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
+        elif not flow.of_kind("issue"):
+            add("waiting", item, "No agent that builds is turned on.")
         else:
-            absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.of_kind("issue") if need(b))})) if a]
+            absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.builders(item) if need(b))})) if a]
             add("waiting" if absent else "moving", item, f"Building it needs {', and '.join(absent)}." if absent else "Next to be built.")
     names = {"you": "Needs you", "moving": "Moving", "waiting": "Waiting"}
     return [{"key": key, "name": names[key], "items": items} for key, items in groups.items()]
@@ -200,8 +203,11 @@ def schedule(name, setup, every, state, wanted, now):
         last = max(last, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started[name][1])))
     found["last"] = last
     if found["scheduled"]:
+        # A pull request it opened keeps its claim, with no machine: it isn't at work, but it can't start again yet.
+        claim = flow.lock((name,))
+        found["held"] = bool(now) and any(p.branch == f"factory/{claim}" for p in now.pulls)
         before, due = loop.due_at(name, when, every, started)
-        if name in (state or {}).get("running", []) or now and flow.lock((name,)) in now.claims:
+        if name in (state or {}).get("running", []) or now and now.claims.get(claim):
             found["next"] = {"state": "running"}
         elif state and name in wanted:
             found["next"] = {"state": "queued"}
@@ -268,7 +274,7 @@ def serve(*args):
             if self.headers.get("X-Factory") != "run":
                 return self.send_error(403)
             parts = self.path.strip("/").split("/")
-            code, why = run_now(parts[2]) if len(parts) == 3 and parts[:2] == ["api", "run"] else (404, "nothing is there")
+            code, why = run_now(urllib.parse.unquote(parts[2])) if len(parts) == 3 and parts[:2] == ["api", "run"] else (404, "nothing is there")
             if code != 202:
                 return self.send_error(code, why)
             self.send_response(code)

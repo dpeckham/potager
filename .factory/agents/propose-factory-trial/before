@@ -20,7 +20,7 @@ print("""The factory is `.factory`: `factory.toml` has every setting, each agent
 To propose a trial, make a folder `.factory/trials/<short-name>` and commit it, with a `trial.toml` in it:
 
     hunch  = "What you think will be better, and why"
-    agent  = "build"       # the only one that can be tried for now
+    agent  = "build-feature"  # or "fix-bug". Only those that build can be tried for now
     better = "cost_usd"    # the number that should fall: cost_usd, seconds or tokens_out
     change = { model = "..." }  # `tool`, `model` or `effort`. To try another prompt, leave this out and put the whole `prompt.md` beside it
 

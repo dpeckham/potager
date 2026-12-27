@@ -1,3 +1,3 @@
 hunch  = "A build is faster if the builder runs only the tests for what it changed. The whole suite takes over four minutes, and the check runs it again right after the builder, so most builds wait for it twice."
-agent  = "build"
+agent  = "build-feature"
 better = "seconds"

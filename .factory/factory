@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: MIT
 """factory: people say what they want and what ships. Agents do the rest.
 
-  factory                 start everything, and keep going: new issues and pull requests, and every agent when it is due
-  factory run NAME [N]    run one agent now. For build, N is the issue. For gate, fix, merge and review, it is the pull request
+  factory                 start every agent that is turned on when it is due, and keep going. They are all off at first: factory.toml turns them on
+  factory run NAME [N]    run one agent now. For build-feature and fix-bug, N is the issue. For the other workers, it is the pull request
   factory dashboard       the numbers as graphs, what is in the next release, and what the agents are doing. `factory` shows it too, while it runs.
                           Its data is at /api, for other dashboards and agents. --file PATH writes the page to a file
   factory release V       release the newest measured version as V. Without V, say what would be in it
-  factory agents          every agent, when it runs, and what it last did
+  factory agents          every agent that is on, when it runs, and what it last did, and which are off
   factory trials          what is being tried, and what came of it
   factory status          what needs you, what is moving, what is waiting and for what, and what the last runs took
   factory check           run the fast check on main as it is, to see that this machine can

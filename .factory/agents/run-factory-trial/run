@@ -10,4 +10,4 @@ if not job:
     print("no trial needs another job")
     sys.exit(NOTHING)
 trial, again = job
-sys.exit(Run(again["agent"], trial=trial, again=again).execute())
+Run(again["agent"], trial=trial, again=again).execute()  # one that fails counts against the trial, and is no problem for a person

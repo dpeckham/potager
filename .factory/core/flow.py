@@ -1,6 +1,7 @@
 """Where everything is on its way from "I want this" to `main`, and what it needs next.
 
-It is worked out from GitHub each time and kept nowhere else, so any machine can go on where another one stopped:
+It is worked out from GitHub each time and kept nowhere else, so any machine can go on where another one stopped. Only the repository's owner and the
+factory's own apps are listened to. Whatever anybody else opens or says is as if it weren't there, because on a public repository anybody can.
 
   an issue           is asked for while the last word on it is a person's, or when the factory filed it as work
   factory/<name>     a branch that says who is at work. While its newest commit is a claim, that run has the job. For an issue the finished work
@@ -15,17 +16,21 @@ import json
 import re
 import time
 
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, base, gh, hidden, last, machine, mirror, sha, working
+from . import records
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
 BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
-WORK, URGENT = "factory:work", "factory:urgent"  # labels. The first is on what the factory asks of itself, and people can use the second as well
+WORK, URGENT, BUG = "factory:work", "factory:urgent", "bug"  # labels. The first is on what the factory asks of itself, and people can use the second as well
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
+CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
 AWAY = 900  # seconds without a word from a machine before it counts as off
-FIELDS = "number,title,body,url,createdAt,comments,labels"
+MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
+PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
+FIELDS = "number,title,body,url,author,createdAt,comments,labels"
 PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeCommit"
 
 
@@ -38,14 +43,48 @@ def pattern(path, patterns):
     return any(fnmatch.fnmatchcase(path, p) for p in patterns)
 
 
+def bots():
+    """The names of the factory's own apps, the builder's and the approver's, as they are on GitHub: `name[bot]`, which no person can be called."""
+    for who in ("builder", "approver"):
+        as_app(who)  # signing in tells the name
+    return {app(who).name for who in ("builder", "approver")}
+
+
+def owner(login):
+    return (login or "").lower() == app().repository.split("/")[0].lower()
+
+
+def trusted(data):
+    """Did the owner or the factory open this issue or pull request? gh writes an app as `app/name`, and no person can be called that."""
+    author = data.get("author") or {}
+    if author.get("is_bot"):
+        return author.get("login") in {f"app/{name.removesuffix('[bot]')}" for name in bots()}
+    return owner(author.get("login"))
+
+
+def persons(text):
+    """A person's words. A mark of the factory's in them, such as in a quote, doesn't make them the factory's."""
+    return MARKS.sub("", text or "")
+
+
 class Item:
-    """An issue, with what was said about it."""
+    """An issue, with what the owner and the factory said about it."""
 
     def __init__(self, data):
         self.data = data
-        self.number, self.title, self.url, self.body = data["number"], data["title"], data["url"], data["body"] or ""
+        self.number, self.title, self.url = data["number"], data["title"], data["url"]
+        self.body = data["body"] or "" if (data.get("author") or {}).get("is_bot") else persons(data["body"])
         self.labels = {label["name"] for label in data.get("labels") or []}
-        said = [(c.get("createdAt") or "", (c.get("author") or {}).get("login", "somebody"), c["body"]) for c in data["comments"]]
+        said = []
+        for c in data["comments"]:
+            # Only the builder comments, and GitHub says which comments are its own. A name or a mark in the text could be anybody's.
+            if c.get("viewerDidAuthor"):
+                text = c["body"] if OURS in c["body"] else f"{c['body']}\n\n{OURS}"
+            elif c.get("authorAssociation") == "OWNER":
+                text = persons(c["body"])
+            else:
+                continue
+            said.append((c.get("createdAt") or "", (c.get("author") or {}).get("login", "somebody"), text))
         self.said = sorted(said, key=lambda s: s[0])
 
     @property
@@ -69,11 +108,10 @@ class Pull(Item):
         self.sha, self.branch, self.state = data["headRefOid"], data["headRefName"], data.get("state", "OPEN")
         self.elsewhere, self.draft = data.get("isCrossRepository"), data.get("isDraft") or data["baseRefName"] != base()
         self.merged = (data.get("mergeCommit") or {}).get("oid", "")
-        # Other programs comment on pull requests too, and only a person's words are a request.
-        for word in (r for r in data.get("reviews") or [] if r["body"] or r["state"] == "CHANGES_REQUESTED"):
-            self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), word["body"] or "See what is written beside the code."))
-        machines = {(c.get("author") or {}).get("login") for c in data["comments"] if c.get("authorAssociation") == "NONE"}
-        self.said = sorted((s for s in self.said if OURS in s[2] or s[1] not in machines), key=lambda s: s[0])
+        # The factory's own reviews are approvals, which ask for nothing.
+        for word in (r for r in data.get("reviews") or [] if r.get("authorAssociation") == "OWNER" and (r["body"] or r["state"] == "CHANGES_REQUESTED")):
+            self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), persons(word["body"]) or "See what is written beside the code."))
+        self.said.sort(key=lambda s: s[0])
         self.results, self.others = {}, {}
         for one in data.get("statusCheckRollup") or []:
             name = one.get("context") or one.get("name") or ""
@@ -93,7 +131,10 @@ class Pull(Item):
     def agent(self):
         """The agent that made it by itself, on its schedule."""
         name = self.branch.removeprefix("factory/")
-        return name if name != self.branch and name in agents() else "build" if self.issue else ""
+        if not self.issue:
+            return name if name != self.branch and name in agents() else ""
+        # Not from the issue's label, which can have changed since
+        return next((r["agent"] for r in reversed(records.runs()) if r.get("pull") == self.number and r["outcome"] == "proposed" and not r.get("trial")), builder())
 
     def result(self, name):
         """What an agent made of this version, or nothing if it is to look (again)."""
@@ -104,7 +145,7 @@ class Pull(Item):
         """The files it changes. Nothing is known about a version that hasn't been fetched yet."""
         if not sha(self.sha):
             return []
-        return [t for t in mirror("diff", "--name-only", "--no-renames", "-z", f"{BASE}...{self.sha}").split("\0") if t]
+        return mirror("diff", "--name-status", "--no-renames", "-z", f"{BASE}...{self.sha}").split("\0")[1::2]
 
     def count(self, mark):
         """How often something happened to it since a person last said something."""
@@ -124,7 +165,10 @@ class Now:
 
 
 def listed(kind, state, fields, *more):
-    return json.loads(gh(kind, "list", "--state", state, "--json", fields, *more))
+    """The issues or pull requests that the owner or the factory opened, each with all that was said. `fields` has to name `author`."""
+    found = [d for d in json.loads(gh(kind, "list", "--state", state, "--json", fields, *more)) if trusted(d)]
+    # A list stops after a page, and then comments by strangers could push the owner's and the factory's own out of sight.
+    return [json.loads(gh(kind, "view", str(d["number"]), "--json", fields)) if any(len(d.get(k) or []) >= PAGE for k in ("comments", "reviews")) else d for d in found]
 
 
 def now():
@@ -141,7 +185,18 @@ def merged():
 
 
 def one(number):
-    return Pull(json.loads(gh("pr", "view", str(number), "--json", PULL)))
+    """A pull request, or nothing if neither the owner nor the factory opened it."""
+    data = json.loads(gh("pr", "view", str(number), "--json", PULL))
+    return Pull(data) if trusted(data) else None
+
+
+def beside(number):
+    """What the owner or the factory wrote beside the code of a pull request, newest last."""
+    found, page, more = [], 1, True
+    while more:  # all of them, because any number by strangers can come after the owner's
+        got = json.loads(gh("api", f"repos/{app().repository}/pulls/{number}/comments?sort=created&direction=asc&per_page={PAGE}&page={page}"))
+        found, page, more = found + got, page + 1, len(got) == PAGE
+    return [c for c in found if c.get("author_association") == "OWNER" or (c.get("user") or {}).get("login") in bots()]
 
 
 # --- who is at work
@@ -189,9 +244,10 @@ def gates(pull):
     """What has to say yes before this can be merged: {name of its result: agent}."""
     found = {name: name for name, setup in agents().items() if setup["when"] == "pull"}
     early = {name: setup.get("before_merge", []) for name, setup in reviewers().items()}
-    if any(early.values()):
+    if early:
         touched = pull.touched()
-        found.update({name + FIRST: name for name, patterns in early.items() if any(pattern(t, patterns) for t in touched)})
+        factory = any(t.startswith(".factory/") for t in touched)  # a change to the factory is always one that can't wait
+        found.update({name + FIRST: name for name, patterns in early.items() if factory or any(pattern(t, patterns) for t in touched)})
     return found
 
 
@@ -214,6 +270,13 @@ def runs_on(setup, am):
 
 def of_kind(when):
     return [name for name, setup in agents().items() if setup["when"] == when]
+
+
+def builders(issue):
+    """The agents that may build this. One with a `label` is for the issues that have it, and the others are for the rest. If there is none for an issue, all are,
+    so that turning on only one of them leaves nothing undone."""
+    label = {name: agents()[name].get("label") for name in of_kind("issue")}
+    return [n for n in label if label[n] in issue.labels] or [n for n in label if not label[n]] or [*label]
 
 
 def stage(pull, issues):
@@ -243,6 +306,8 @@ def stage(pull, issues):
     slow = [name for name, state in pull.others.items() if state == "pending"]
     if slow:
         return Stage("waiting", f"Waiting for {', '.join(slow)} on GitHub")
+    if not reviewers() and any(t.startswith(".factory/") for t in pull.touched()):
+        return Stage("you", "This changes the factory and needs review before merging. No review agent is configured")
     return Stage("moving", "Ready to be merged", of_kind("ready")) if of_kind("ready") else Stage("you", "Ready. No agent merges, so that is up to you")
 
 
@@ -267,7 +332,7 @@ def jobs(state, am):
         found += [(order[setups[name]["when"]], pull.number, (name, str(pull.number)), why) for name in stage(pull, state.issues).jobs]
     for issue in state.issues.values():
         if issue.wanted and issue.needs <= am:
-            found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in of_kind("issue")]
+            found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
     return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and lock(what) not in state.claims]
 
 
@@ -299,11 +364,21 @@ def propose(branch, title, text):
 
 
 def ask(title, text, labels=()):
-    """Files an issue. With WORK among the labels the factory does it, and without it a person is being asked."""
+    """Files an issue. With WORK among the labels the factory does it. Without it a person is being asked, so it is assigned to the repository's owner."""
     about = {WORK: "Filed by the factory, for the factory to do", URGENT: "Goes before everything else"}
     for name in labels:
-        gh("label", "create", name, "--force", "--description", about.get(name, "Used by the factory"), check=False)
-    return gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+        own = ["--force", "--description", about.get(name, "Used by the factory")] if name != BUG else []  # that one is the project's
+        gh("label", "create", name, *own, check=False)
+    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    if WORK not in labels:  # by itself, so that the issue is there also when GitHub can't assign it
+        gh("issue", "edit", str(number_in(url)), "--add-assignee", app().repository.split("/")[0], check=False)
+    return url
+
+
+def titled(start, state="all"):
+    """The issues whose title starts like this, newest first."""
+    found = listed("issue", state, "number,title,author,state", "--search", f'in:title "{start}"', "--limit", "100")
+    return sorted((i for i in found if i["title"].startswith(start)), key=lambda i: -i["number"])
 
 
 def approve(pull):
@@ -311,7 +386,7 @@ def approve(pull):
     if app("approver") is app():
         return
     seen = json.loads(gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews?per_page=100", who="approver"))
-    if any(r["commit_id"] == pull.sha and r["state"] == "APPROVED" and OURS in (r["body"] or "") for r in seen):
+    if any(r["commit_id"] == pull.sha and r["state"] == "APPROVED" and (r.get("user") or {}).get("login") == app("approver").name for r in seen):
         return
     gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews", "-f", "event=APPROVE", "-f", f"commit_id={pull.sha}",
        "-f", f"body=Every check passed.\n\n{OURS}", who="approver")

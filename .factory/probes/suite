@@ -15,7 +15,7 @@ if done.returncode:
     sys.exit(done.returncode)
 print(json.dumps({"name": "startup", "value": ms, "unit": "ms", "better": "lower", "noise": 20, "group": "Speed"}))
 
-for speed in ("fast", "slow"):  # the slow ones are only counted: running them takes minutes, and the `tests` agent's runs show how long
+for speed in ("fast", "slow"):  # the slow ones are only counted: running them takes minutes, and the `run-all-tests` agent's runs show how long
     count = unittest.TestLoader().discover(f"tests/{speed}", top_level_dir="tests").countTestCases()
     print(json.dumps({"name": f"{speed} tests", "value": count, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests"}))
 
