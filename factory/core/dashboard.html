@@ -139,11 +139,12 @@ const DOING={Build:"Building",Check:"Checking",Review:"Reviewing",Repair:"Repair
 function progress(i){const now=i.steps.find(s=>s.state=="now"),failed=i.steps.some(s=>s.state=="bad"),from=i.opened_by?`Pull request by ${i.opened_by}. `:"";
   if(i.stuck)return["stuck",`Stuck: ${i.say}`];if(items("you").includes(i))return["you","Waiting for you, above"];
   if(now)return[failed?"bad":"now",`${from}${failed?"It was sent back. ":""}${DOING[now.name]} on ${i.machine}${i.seconds==null?"":`, ${time(Math.max(0,Math.round(i.seconds+(Date.now()-new Date(D.at))/1000)))} so far`}`];return[failed?"bad":"note",from+i.say]}
-function lanes(){if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending").sort((a,b)=>b.urgent-a.urgent||a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck);
-  const lane=(kind,name,count,note,none,...cards)=>el("section",{className:"lane "+kind},el("h2",{},el("b",{textContent:count}),el("span",{},name,el("small",{textContent:note}))),count?cards:el("p",{className:"empty",textContent:none}));
+function lanes(){if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held).sort((a,b)=>b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck);
+  const lane=(kind,name,count,note,none,...cards)=>el("section",{className:"lane "+kind},el("h2",{},el("b",{textContent:count}),el("span",{},name,el("small",{textContent:note}))),count?cards:[el("p",{className:"empty",textContent:none}),...cards.slice(1)]);
+  const later=held.length?[el("h3",{textContent:`On hold (${held.length})`}),el("div",{className:"note",textContent:"Take the label factory:hold off to go on with one."}),held.map(i=>el("div",{className:"card"},named(i)))]:"";
   return el("div",{className:"lanes"},
     lane("pending","Pending",pending.length,"in the order they start","Open an issue on GitHub, and it appears here.",pending.map(i=>el("div",{className:"card"},named(i),
-      el("div",{className:"note"+(i.stuck?" stuck":""),textContent:i.stuck?`Stuck: ${i.say}`:(i==first?"Next":"In line")+(i.urgent?", urgent":"")})))),
+      el("div",{className:"note"+(i.stuck?" stuck":""),textContent:i.stuck?`Stuck: ${i.say}`:(i==first?"Next":"In line")+(i.urgent?", urgent":"")}))),later),
     lane("working","Working on",working.length,D.merges?`merges to ${D.base} by itself when all steps pass`:"you merge it when all steps pass","Nothing right now.",working.map(i=>{const[kind,say]=progress(i);
       return el("div",{className:"card"},named(i),el("ol",{className:"steps"},i.steps.map(s=>el("li",{className:s.state,textContent:s.name,"aria-label":`${s.name}: ${{next:"not yet",now:"now",you:"waits for you",bad:"failed"}[s.state]||s.state}`}))),el("div",{className:"note "+kind,textContent:say}))})),
     lane("done","Done",D.done.length,"last 7 days","Nothing in the last 7 days.",D.done.slice(0,allDone?1/0:4).map(i=>el("div",{className:"card"},named(i),

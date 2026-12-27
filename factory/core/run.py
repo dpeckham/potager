@@ -228,6 +228,8 @@ class Run(Work):
             raise SystemExit(f"#{self.number} isn't an issue by the repository's owner or the factory. A pull request goes through the gates by itself")
         if item.data["state"] != "OPEN":
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
+        if item.held:  # also when the label came after this was started
+            raise SystemExit(f"#{self.number} is on hold. Take the label {flow.HOLD} off to have it built")
         self.about(item)
         asked = self.conversation(item)
         self.checkout(BASE)

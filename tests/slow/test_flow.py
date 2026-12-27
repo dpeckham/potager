@@ -649,6 +649,23 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.sh("git", "pull", "-q", "origin", "main", cwd=intel)
         self.assertEqual((self.jobs(), self.jobs(intel)), ([["build-feature", "7"]], []))
 
+    def test_an_issue_on_hold_is_left_alone_until_the_label_is_off(self):
+        hold, held = "On hold. Take the label factory:hold off to go on with it.", {"title": "Later", "labels": [{"name": "factory:hold"}, {"name": "factory:urgent"}]}
+        self.github(issue={"7": held, "8": {"title": "Now"}})
+        self.assertEqual((self.jobs(), self.board()["waiting"]), ([["build-feature", "8"]], {7: hold}))
+        one = self.on_board(7)
+        self.assertEqual((one["lane"], one["held"], one["stuck"]), ("pending", True, False))
+        self.assertIn("#7 is on hold", self.build(code=1))  # the label came when the build was starting
+        self.assertNotIn("pr", self.github())
+        self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", "factory claim other 1 x") + ":refs/heads/factory/issue-7")
+        self.assertEqual(self.board()["moving"][7], "Being built on other.")  # what was started goes on
+        self.sh("git", "push", "-q", "origin", ":refs/heads/factory/issue-7")
+        asks = [{"author": {"login": "demo-factory"}, "body": "Which colour?", "createdAt": "2027-01-01T00:00:00Z"}]
+        self.github(issue={"7": {**held, "comments": asks}})
+        self.assertEqual(self.board()["waiting"], {7: hold})  # a question can wait too
+        self.github(issue={"7": {**held, "labels": []}, "8": {"title": "Now"}})
+        self.assertEqual((self.jobs(), self.board()["waiting"]), ([["build-feature", "7"], ["build-feature", "8"]], {}))
+
     def test_a_job_that_died_is_started_again_by_its_own_machine(self):
         self.is_a(self.project, "mine")
         claim = lambda who, pid: self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", f"factory claim {who} {pid} x") + ":refs/heads/factory/issue-7")

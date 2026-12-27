@@ -87,6 +87,9 @@ For the product, **submit** turns "I want this one" into:
 Either one says what they want, why, and what they hope it will do, with the pictures. The tool writes that, not the person. Something already
 clear, such as a bug or a single screenshot, can skip exploring and be an issue straight away.
 
+An idea for later is always an issue, also when it was built, with the label `factory:hold`. Nobody builds it until a person takes the label off,
+and the dashboard shows it under *On hold*. The label only keeps a build from starting: what is being built already, or has an open pull request, goes on.
+
 ## The path to `main`
 
 **Merging is fast and can be undone. Releasing is deliberate.** So the way to `main` is as light as it can be: no person has to approve anything
