@@ -36,7 +36,7 @@ fixing the thing that builds it. It all gets tangled. Here each has a place, and
 | Getting it built | The factory; you don't have to do anything | A change in `main` |
 | Deciding what customers get | The release page | A release |
 | Making the factory better | Any chat | An issue for the factory, or a trial |
-| Seeing where everything is | The dashboard | What needs you, what is moving, what is waiting and for what |
+| Seeing where everything is | The dashboard | What needs you, and what is pending, being worked on and done, with the step each thing is at and why something is stuck |
 
 **This is order, not rules.** People can say anything anywhere, and **submit** works out what it is: "the settings page is confusing" is about
 the product, "builds take forever" is about the factory. If one conversation held both, it files both, separately.
@@ -342,7 +342,7 @@ check = "mise exec -- make test"   # without this, the project's own
 | `factory` | Start what is turned on, and keep going. With nothing on, it says so and stops |
 | `factory agents` | Every agent: which are on, when they run and what they last did, and which are off |
 | `factory run NAME` | Run one agent now. With a number, on that issue or pull request |
-| `factory dashboard` | A web page with what needs a person and where everything else is, the numbers as graphs, what is in the next release, and what each agent is doing and when it runs next. A scheduled agent can be run now from it: it is queued, and starts when there is room. Its data is at `/api`, for other dashboards and agents |
+| `factory dashboard` | A web page with what needs a person and where everything else is, step by step, the numbers as graphs, what is in the next release, and what each agent is doing and when it runs next. A scheduled agent can be run now from it: it is queued, and starts when there is room. Its data is at `/api`, for other dashboards and agents |
 | `factory release` | What would be released. With a version, release it |
 | `factory try` | Run the product |
 | `factory check` | Run the fast check on `main` as it is, to see that this machine can do the work |

@@ -51,6 +51,15 @@ class Flow(case.Case):
         found = json.loads(self.python("import json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))", where).splitlines()[-1])
         return {g["key"]: {i["number"]: i["say"] for i in g["items"]} for g in found}
 
+    def claimed_by(self, who, what):
+        self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", f"factory claim {who} 1 x") + f":refs/heads/factory/{what}")
+
+    def on_board(self, number, later=0):
+        """What the page is told about one thing that is on its way."""
+        found = json.loads(self.python(f"import time; now = time.time; time.time = lambda: now() + {later}\nimport json; from core import basics, dashboard, flow; basics.refresh(); print(json.dumps(dashboard.board(flow.now())))").splitlines()[-1])
+        one = next(i for g in found for i in g["items"] if i["number"] == number)
+        return {**one, "steps": [(s["name"], s["state"]) for s in one["steps"]]}
+
     def pull(self, number="8"):
         return self.github()["pr"][number]
 
@@ -110,6 +119,88 @@ class Flow(case.Case):
         self.assertEqual(self.go_on(but=("review-changes",))[0], ["revise-pr"])
         self.assertIn("## Needs a human", self.said("8", "pr"))
         self.assertEqual(self.main("app"), "one")
+
+    def test_the_page_says_how_far_everything_is_and_what_there_is_to_choose(self):
+        self.setting(("before_merge = []  ", 'before_merge = ["*"]'))
+        self.assertEqual((self.on_board(7)["lane"], self.on_board(7)["steps"][0]), ("pending", ("Build", "next")))
+        self.agent("echo two >> app; keep two", reviewer=f"say '{PROBLEM % 'true'}'")
+        self.build()
+        one = self.on_board(8)
+        self.assertEqual((one["lane"], one["issue"], one["opened_by"]), ("working", 7, ""))
+        self.assertEqual(one["steps"], [("Build", "done"), ("Check", "done"), ("Review", "next"), ("Merge", "next")])
+        self.go_on(but=("revise-pr",))
+        self.assertEqual(self.on_board(8)["steps"], [("Build", "done"), ("Check", "done"), ("Review", "bad"), ("Repair", "next"), ("Check", "next"), ("Review", "next"), ("Merge", "next")])
+        config = self.project / ".factory/factory.toml"
+        text = config.read_text()
+        config.write_text(text.replace("[agents.revise-pr]\n", '[agents.revise-pr]\non = "arm"\n'))
+        self.assertEqual(self.on_board(8)["steps"][2:4], [("Review", "bad"), ("Repair", "stuck")])
+        config.write_text(text)
+        self.agent(f"say '{DECISIONS}'", reviewer=f"say '{PROBLEM % 'true'}'")
+        self.go_on()
+        one = self.on_board(8)
+        self.assertEqual(one["steps"][2], ("Review", "you"))
+        self.assertEqual([(d["name"], [o["what"] for o in d["options"]]) for d in one["decisions"]], [("Counting twice", ["Count once", "Accept it"])])
+        self.change("issue", "7", state="CLOSED")  # which is what needs a person now, and no longer the question
+        self.assertEqual((self.on_board(8)["decisions"], "was closed" in self.on_board(8)["say"]), ([], True))
+
+    def test_the_page_says_who_is_at_work_and_when_that_machine_is_gone(self):
+        self.is_a(self.project, "mine")
+        self.looks(self.another_machine("old-mac"))
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.claimed_by("old-mac", "merge-pr")
+        self.assertEqual(self.on_board(8)["steps"][-1], ("Merge", "now"))
+        gone = self.on_board(8, later=10800)
+        self.assertEqual((gone["stuck"], gone["steps"][-1]), (True, ("Merge", "stuck")))
+        self.assertIn("on old-mac, last seen 3 hours ago. Delete the branch factory/merge-pr", gone["say"])
+        data = self.github()
+        data["issue"]["9"] = {"title": "Another"}
+        self.github(**data)
+        self.agent("echo more >> other; keep more")
+        self.build(9)
+        self.assertEqual([self.on_board(n)["steps"][-1] for n in (8, 10)], [("Merge", "next")] * 2)  # one of them, and it isn't known which
+        for number in (8, 10):  # but none can be merged once that machine is gone
+            gone = self.on_board(number, later=10800)
+            self.assertEqual((gone["stuck"], gone["steps"][-1], "Delete the branch factory/merge-pr" in gone["say"]), (True, ("Merge", "stuck"), True))
+
+    def test_what_this_machine_is_at_work_on_is_not_given_up_while_the_loop_is_off(self):
+        self.is_a(self.project, "mine")
+        self.looks(self.project)
+        self.agent("echo two >> app; keep two")
+        self.build()
+        run = subprocess.Popen(["sh", "-c", "sleep 60; : factory"])  # what a run started by hand looks like to the others
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)
+        self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", f"factory claim mine {run.pid} x") + ":refs/heads/factory/merge-pr")
+        one = self.on_board(8, later=10800)
+        self.assertEqual((one["stuck"], one["steps"][-1]), (False, ("Merge", "now")))
+
+    def test_the_page_says_when_the_merge_sent_it_back(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        data = self.github()
+        head = self.sh("git", "--git-dir", self.remote, "rev-parse", "factory/issue-7")
+        data.setdefault("statuses", {}).setdefault(head, []).append({"context": "factory/merge-pr", "state": "FAILURE", "startedAt": "2027-01-01T00:00:00Z", "description": "a conflict", "by": "approver"})
+        self.github(**data)
+        self.assertEqual(self.on_board(8)["steps"], [("Build", "done"), ("Check", "done"), ("Merge", "bad"), ("Repair", "next"), ("Check", "next"), ("Merge", "next")])
+
+    def test_what_a_person_merged_is_done_too(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.sh("git", "fetch", "-q", "origin")
+        self.sh("git", "merge", "-q", "--no-ff", "-m", "Merge pull request #8 from factory/issue-7", "origin/factory/issue-7")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        one, = json.loads(self.python("import json; from core import basics, dashboard, records; basics.refresh(); print(json.dumps(dashboard.done(records.runs(), set())))").splitlines()[-1])
+        self.assertEqual((one["number"], one["title"], one["undone"]), (7, "Add two", False))
+
+    def test_what_a_person_made_and_merged_is_done_too(self):
+        self.idea()
+        self.sh("git", "push", "-q", "origin", "origin/idea:refs/pull/9/head")
+        self.sh("git", "merge", "-q", "--no-ff", "-m", "Merge pull request #9 from someone/idea", "-m", "An idea", "origin/idea")
+        self.sh("git", "commit", "-q", "--allow-empty", "-m", "About an issue (#7)")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        one, = json.loads(self.python("import json; from core import basics, dashboard, records; basics.refresh(); print(json.dumps(dashboard.done(records.runs(), set())))").splitlines()[-1])
+        self.assertEqual((one["number"], one["title"], one["url"].endswith("/pull/9")), (9, "An idea", True))
 
     def test_a_person_can_say_more_while_it_is_on_its_way(self):
         self.agent("echo two >> app; keep two")
@@ -540,6 +631,7 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.build()
         self.assertEqual((self.results(), self.jobs()), ({"check-pr": "SUCCESS"}, []))
         self.assertEqual(self.board()["waiting"][8], "check-pr-intel needs a machine that is “intel”, and there is none.")
+        self.assertEqual((self.on_board(8)["stuck"], self.on_board(8)["steps"][1]), (True, ("Check", "stuck")))
         self.assertEqual(self.looks(intel)[0], ["check-pr-intel", "8"])  # and now it was heard from
         self.assertEqual(self.board()["moving"][8], "Waiting for check-pr-intel.")
         self.assertIn("needs old-mac, last seen 3 hours ago", self.python(
