@@ -45,6 +45,33 @@ class Path_(Case):
         self.assertNotIn("# x", self.main(".factory/factory.toml"))
         self.assertEqual(self.main("app"), "one\ntwo")
 
+    def shown(self, text):
+        """The pictures in what the factory said: their names, and what is in them. Each has to be where it points."""
+        found = re.findall(r"!\[([^\]]*)\]\(file://\S+?/dana/remote/raw/factory-records/(\S+)\)", text)
+        return [(name, subprocess.run(["git", "--git-dir", self.remote, "show", f"factory-records:{path}"], capture_output=True, check=True).stdout) for name, path in found]
+
+    def test_pictures_are_shown_wherever_a_person_is_told_something(self):
+        draw = "mkdir -p .git/show; printf '\\211PNG\\0\\377' > .git/show/new-button.PNG; "
+        picture = [("new button", b"\x89PNG\0\xff")]
+        self.agent(draw + "echo x > .git/show/notes.txt; echo two >> app; keep two")
+        self.build()
+        self.assertEqual(self.shown(self.said()), picture)
+        self.assertEqual(self.shown(self.github()["pr"]["8"]["body"]), picture)
+        self.go_on(but=("review-changes",))
+        self.agent(draw + "say $'Looked.\\nNeeds a person: which button?'")
+        self.run_("run", "find-security-holes")
+        self.assertEqual(self.shown(self.github()["issue"]["9"]["body"]), picture)
+
+    def test_a_question_comes_with_its_pictures(self):
+        self.agent("mkdir -p .git/show; echo a > .git/show/one.png; echo b > .git/show/two.png; say 'Which one?'")
+        self.build(code=1)
+        self.assertEqual(self.shown(self.said()), [("one", b"a\n"), ("two", b"b\n")])
+
+    def test_what_is_sent_back_says_again_what_the_job_is(self):
+        self.agent('grep -q "Tidy the one place" "$FACTORY_RUN_DIR/prompt.md"; if [ $TURN = 1 ]; then echo bad > app; else echo good > app; fi; keep x')
+        self.run_("run", "tidy-up")
+        self.assertEqual((self.records()[-1]["outcome"], len(self.records()[-1]["turns"])), ("proposed", 2))
+
     def test_a_caretaker_cannot_change_the_factory_even_from_a_shell(self):
         self.agent('if [ $TURN = 1 ]; then echo two > .factory/note; else grep -q "may only change some files" "$FACTORY_RUN_DIR/prompt.md"; '
                    'git rm -q .factory/note; echo two >> app; fi; keep x')

@@ -1,6 +1,7 @@
 """What happened, kept in git on a branch of its own, `factory-records`. Every machine adds to it and nothing else is needed to know it all.
 
-  days/<day>/         the last 30 days, in full: runs.jsonl, numbers.jsonl, passed.jsonl, and a folder for each run with what the agent was told and answered
+  days/<day>/         the last 30 days, in full: runs.jsonl, numbers.jsonl, passed.jsonl, and a folder for each run with what the agent was told and answered,
+                      and the pictures it made
   averages/day/       one average a day for every number, for the last 3 months
   averages/week/      one average a week, for the last 12 months
   kept/               the few older lines still needed: the last release's numbers, where each agent last looked,
@@ -10,6 +11,7 @@ It doesn't grow for ever. What is older than that is taken out, and each month t
 """
 import datetime
 import json
+from pathlib import Path
 import re
 import tempfile
 import time
@@ -88,6 +90,10 @@ def add(rows, files=None):
             if any(p.startswith("days/") for p in gone):
                 texts.update(kept(parent, gone, rows))
             for path, text in texts.items():
+                if isinstance(text, Path):  # a picture
+                    blob = mirror("hash-object", "-w", "--no-filters", text)
+                    mirror("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
+                    continue
                 text = hidden(text) if isinstance(text, str) else "".join(dumps(redacted(r)) + "\n" for r in text)
                 blob = mirror("hash-object", "-w", "--stdin", feed=text)
                 mirror("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)

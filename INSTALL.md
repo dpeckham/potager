@@ -89,7 +89,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
     reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review-changes]`. Changes to
     `.factory` always are.
 
-It needs `git` 2.38 or newer, `gh`, `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
+It needs `git` 2.38 or newer, `gh` (2.99 or newer, to attach pictures; put it in the project's `mise.toml` if it has one), `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
 
 If a sandboxed command fails on a Mac and you can't find the folder it needs, `confine = false` under `[reach]` in `.factory/local/machine.toml` turns the
 sandbox off for that machine. Agents can then reach everything the person can, so say so and let them decide.

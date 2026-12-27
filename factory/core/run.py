@@ -9,6 +9,7 @@
 """
 import hashlib
 import json
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -18,7 +19,10 @@ import time
 
 from . import flow, phases, records, trials
 from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, off, out, refresh, settings, sha, tell
+from .github import SERVER
 from .work import Work, with_pictures
+
+PICTURES, PICTURE = 8, 10_000_000  # how many a run can show, and how many bytes each can have. They are kept in git
 
 
 class Refused(Exception):
@@ -42,6 +46,7 @@ class Run(Work):
         self.by_itself, self.asks, self.cant = False, f"{name} asks: ", f"{name} couldn't do its job"  # the titles of its issues
         self.name, self.number, self.trial, self.again, self.item, self.pull = name, number, trial, again, None, None
         self.setup, self.prompt, mark = self.told(name, trial)
+        self.shown = None  # its pictures, once somebody is told something
         self.record = {"run": self.id, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "agent": name, "machine": MACHINE, "folder": f"days/{records.today()}/{self.id}",
                        "tool": self.setup.get("tool", ""), "model": self.setup.get("model", ""),
                        "setup": mark,
@@ -192,7 +197,7 @@ class Run(Work):
                 break
             self.say("not right yet: " + wrong.splitlines()[0])
             before = self.git("rev-parse", "HEAD")
-            self.agent(self.setup, f"{shared('sent-back')}\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
+            self.agent(self.setup, f"{self.prompt}\n\nYou did this, but it isn't ready to land. Fix what is wrong with it:\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
             if self.git("rev-parse", "HEAD") == before:  # it has nothing more to try, so going round again won't help
                 raise Stuck(f"{hidden(self.answer)}\n\nWhat is still wrong: {wrong}")
         self.record["first_try"] = len(self.turns) <= 1
@@ -251,8 +256,8 @@ class Run(Work):
         self.claimed = (branch, commit)  # so that it goes away again if there is no pull request for it
         self.vouch(commit)
         if self.item:  # before there is a pull request, or this issue would seem to have something new to say about it
-            self.tell_issue(f"{hidden(self.answer)}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number, self.pictures())
-        self.record["pull"] = flow.propose(branch, title, f"{text}\n\n{self.small_print()}")
+            self.tell_issue(f"{hidden(self.answer)}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number)
+        self.record["pull"] = flow.propose(branch, title, f"{text}{self.pictures()}\n\n{self.small_print()}")
         self.claimed = None
         self.record["changed_factory"] = self.changed_factory
         self.done("proposed")
@@ -330,7 +335,7 @@ class Run(Work):
         self.finish(asked, rules)
         commit = self.deliver(pull.branch, pull.sha)
         self.vouch(commit)
-        self.reply(f"{hidden(self.answer)}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
+        self.reply(f"{hidden(self.answer)}{self.pictures()}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
         self.done("fixed")
 
     def reply(self, text, spoke):
@@ -524,17 +529,11 @@ class Run(Work):
             text = hidden(need[1].strip())
             title = f"{self.asks}{text.splitlines()[0][:120]}"
             if title not in [i["title"] for i in flow.titled(title)]:
-                url = flow.ask(title, f"{text}\n\nAnswer in a comment, and the factory goes on.")
+                url = flow.ask(title, f"{text}{self.pictures()}\n\nAnswer in a comment, and the factory goes on.")
                 tell(f"*The {self.name} agent needs you:* {text}\n{url}")
 
-    def tell_issue(self, text, number, pictures=()):
-        text = f"{text.strip()}\n\n{self.small_print()}"
-        shown = [a for p in pictures for a in ("--attach", str(p))]
-        if not shown or flow.comment("issue", number, text, *shown, check=False).returncode:
-            if shown:  # GitHub lets only some apps upload
-                self.say(f"the pictures couldn't be added to #{number}. They are in {self.dir}")
-                text = text.replace("\n\n<sub>", f"\n\n(It made pictures, but GitHub didn't take them from this app. They are on {MACHINE}, in `{self.dir}`.)\n\n<sub>", 1)
-            flow.comment("issue", number, text)
+    def tell_issue(self, text, number):
+        flow.comment("issue", number, f"{text.strip()}{self.pictures()}\n\n{self.small_print()}")
 
     def stuck(self, why):
         """Says so where it is seen: to the person who asked, or for what is nobody's fault, only in the result."""
@@ -543,7 +542,7 @@ class Run(Work):
             self.tell_issue(f"**This didn't land.**\n\n{why}", self.item.number)
             tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {why[:1500]}\n{self.item.url}")
         elif self.pull and kind == "failed":
-            flow.comment("pr", self.pull.number, f"**This is waiting for you.**\n\n{why}\n\nAnswer in a comment, and the factory goes on.\n\n{self.small_print()}\n\n{flow.WAITING}")
+            flow.comment("pr", self.pull.number, f"**This is waiting for you.**\n\n{why}{self.pictures()}\n\nAnswer in a comment, and the factory goes on.\n\n{self.small_print()}\n\n{flow.WAITING}")
             tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {why[:1500]}\n{self.pull.url}")
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"
@@ -561,12 +560,27 @@ class Run(Work):
                 gh("issue", "close", str(issue["number"]))
 
     def pictures(self):
-        """The ones the agent made of its work. It keeps them out of the commits."""
-        shown = getattr(self, "place", self.dir) / ".git/show"
-        if shown.resolve() != shown:  # an agent led it somewhere else
-            return []
-        found = [p for p in sorted(shown.glob("*")) if p.suffix in (".png", ".jpg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]
-        return [shutil.copy(p, self.dir) for p in found if p.stat().st_mtime > self.started]
+        """What the agent made to look at, ready to go under what it says. GitHub takes uploads from a person, and answers 404 to an
+        app, so they are kept with the records and shown from there. Not being able to show them is no reason to stop."""
+        if self.shown is None:
+            self.shown, folder = "", getattr(self, "place", self.dir) / ".git/show"
+            if folder.resolve() != folder:  # an agent led it somewhere else
+                return ""
+            found = [p for p in sorted(folder.glob("*")) if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]
+            found = [p for p in found if p.stat().st_mtime > self.started and p.stat().st_size <= PICTURE][:PICTURES]
+            kept, shown = {}, []
+            for n, path in enumerate(found, 1):
+                file, name = f"shown-{n}{path.suffix.lower()}", hidden(re.sub(r"[\W_]+", " ", path.stem).strip())
+                kept[f"{self.record['folder']}/{file}"] = Path(shutil.copy(path, self.dir / file))
+                shown.append(f"{'' if path.suffix.lower() == '.mp4' else '!'}[{name}]({SERVER}/{app().repository}/raw/{records.BRANCH}/{self.record['folder']}/{file})")
+            if kept:
+                try:
+                    records.add({}, kept)
+                    self.shown = "\n\n" + "\n\n".join(shown)
+                except Stuck as error:
+                    self.say(f"the pictures couldn't be kept: {error}")
+                    self.shown = f"\n\n(It made pictures, but they couldn't be put here. They are on {MACHINE}, in `{self.dir}`.)"
+        return self.shown
 
     def execute(self):
         for number in (signal.SIGTERM, signal.SIGINT):

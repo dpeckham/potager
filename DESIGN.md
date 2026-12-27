@@ -74,6 +74,10 @@ They have to work in any agent, because we can't know which one a person will us
 Pictures are attached to the issue or pull request itself. The GitHub command line does that with
 [`--attach`](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli).
 
+**A picture is better than a description of it.** The skills suggest showing something early, and versions beside each other to choose from. Agents are asked for
+pictures of what people will see, or have to decide on, and the factory puts them under whatever it tells a person: that something is built, repaired, stuck, or
+needs an answer. GitHub takes uploads from a person's login, but not from an app (tried in December 2026), so those are kept with the records and shown from there, for as long as the records are kept in full.
+
 For the product, **submit** turns "I want this one" into:
 
 - **an issue**, when the idea was only described or drawn
