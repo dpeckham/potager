@@ -1,11 +1,15 @@
 """Making the factory's GitHub Apps, with a fake GitHub and the test as the person's browser."""
+import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import html
 import json
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import threading
+import time
 import tomllib
 import unittest
 from unittest import mock
@@ -29,6 +33,7 @@ class Apps(Case):
             key.unlink()
         self.config.write_text(self.config.read_text().replace(github_app.CLIENT, "").replace(github_app.APPROVER, ""))
         self.addCleanup(github_app.CODES.clear)
+        self.addCleanup(github_app.TROUBLE.clear)
 
     def start(self, *args):
         self.running = subprocess.Popen([str(self.project / ".factory/factory"), "apps", "--quiet", *args], cwd=self.project, env=self.env,
@@ -92,7 +97,7 @@ class Apps(Case):
             self.assertIn("/apps/demo-factory/installations/new", self.get())
             self.assertEqual([*self.forms()], ["approver"])
             self.press("approver")
-            self.assertEqual(json.loads(self.get("far")), [[True, False, ""], [True, False, ""]])
+            self.assertEqual(json.loads(self.get("far")), [[True, True, False, ""], [True, True, False, ""]])
         self.ends()
 
     def test_what_did_not_come_from_its_page_is_refused(self):
@@ -151,6 +156,38 @@ class Apps(Case):
             with ThreadPoolExecutor() as pool:
                 list(pool.map(lambda who: self.get(f"made?code=code-{who}&state={states[who]}"), MADE))
         self.assertEqual(self.named(), (github_app.CLIENT, github_app.APPROVER))
+
+    def test_a_key_that_github_did_not_give_at_once_is_asked_for_again(self):
+        self.start()
+        github_app.TROUBLE.append("502")
+        page = self.press("builder")
+        self.assertIn("GitHub answered 502", page)
+        self.assertEqual([*self.forms()], ["approver"])
+        for _ in range(40):
+            if self.named()[0]:
+                break
+            time.sleep(0.25)
+        self.assertEqual(self.named(), (github_app.CLIENT, ""))
+
+    def test_a_key_that_is_on_its_way_is_saved_when_it_is_stopped(self):
+        self.start()
+        github_app.TROUBLE.append(2)
+        pressed = threading.Thread(target=self.quietly, args=("builder",))
+        pressed.start()
+        time.sleep(1)
+        self.running.send_signal(signal.SIGINT)
+        self.assertIn("What was made is saved", self.ends(1))
+        pressed.join()
+        self.assertEqual(self.named(), (github_app.CLIENT, ""))
+        self.assertTrue(self.keys["builder"].exists())
+
+    def quietly(self, who):
+        with contextlib.suppress(OSError):  # it is stopped before it answers
+            self.press(who)
+
+    def test_only_one_runs_at_a_time(self):
+        self.start()
+        self.assertIn("runs already", self.run_("apps", "--quiet", code=1))
 
     def test_it_says_what_an_app_lacks(self):
         for key in self.keys.values():

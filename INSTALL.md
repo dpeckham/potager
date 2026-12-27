@@ -29,7 +29,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - **To make them,** run `.factory/factory apps`, with `--workflows` only if agents may change what is in `.github/workflows`. It waits for up to an hour, so run
      it in the background. It opens a page in the person's browser, where they press two buttons for each app: one makes it, one installs it, and they choose this
      repository only. The keys and client IDs then go where they belong by themselves. On a machine without a browser, forward the port it prints. Run it again
-     if it was cut short. The keys go in the `.factory/local` of the folder you run it in, so if that is a worktree, move them to the clone the factory runs from.
+     if it was cut short. If that was while GitHub was making an app, that app has no key here, so they delete it on GitHub first. The keys go in the `.factory/local` of the folder you run it in, so if that is a worktree, move them to the clone the factory runs from.
    - **To use apps they have, or to make them by hand,** they need no webhook, and these repository permissions. By hand is under *Settings, Developer settings,
      GitHub Apps* on GitHub:
 
