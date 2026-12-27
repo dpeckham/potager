@@ -17,8 +17,8 @@ if flow.titled(f"{me} asks: ", "open"):
 print(f"""The factory is `.factory`: `factory.toml` has every setting, each agent has a folder in `.factory/agents` with what it is told, and
 `.factory/agents/_shared` is what they are all told.
 
-The person answers your suggestion in a comment, and then it is built. If it is about one of the agents that build, it can also be tried first. Then say so,
-and that they can answer "do it" or "try it first". Give the trial in full, so that it only has to be written down:
+The person answers your suggestion in a comment, and then it is built. If it is about one of the agents that build, it can also be tried first. Then make
+that one of the options, and give the trial in full, so that it only has to be written down:
 
 {trials.HOW}
 

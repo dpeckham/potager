@@ -4,7 +4,7 @@ turned down, nobody is asked again."""
 import os
 from pathlib import Path
 import re
-from core import flow
+from core import asking, flow
 from core.basics import tell
 
 answer = (sorted(Path(os.environ["FACTORY_RUN_DIR"]).glob("turn-*"))[-1] / "result.md").read_text()
@@ -17,5 +17,6 @@ for part in re.split(r"^## +(?=Couldn['’]t update )", answer, flags=re.M)[1:]:
     if not found or found["name"] in open_ or title in {t for t, _ in asked}:
         continue
     open_.add(found["name"])
-    url = flow.ask(title, f"{why.strip()}\n\nThe product still uses {found['old']}. Say in a comment what you want, and the factory does it. To stay on {found['old']}, close this.")
+    why, decisions = asking.split(why)
+    url = flow.ask(title, asking.page(f"{why.strip()}\n\nThe product still uses {found['old']}.", decisions, end=f"The factory does what you say in a comment. To stay on {found['old']}, close this."))
     tell(f"*{title}*, because it breaks the product. That needs you: {url}")

@@ -32,7 +32,25 @@ class Path_(Case):
     def test_a_question_reaches_the_person(self):
         self.agent('say "Which bank account?"')
         self.build(code=1)
+        self.assertIn("## Needs a human", self.said())
         self.assertIn("Which bank account?", self.said())
+
+    def test_a_person_can_choose_to_leave_it_as_it_is(self):
+        self.agent('say "Go on."')
+        self.build(code=1)  # nobody chose that
+        self.assertEqual(self.github()["issue"]["7"].get("state", "OPEN"), "OPEN")
+        self.person_says("1B")
+        self.build()
+        self.assertEqual((self.github()["issue"]["7"]["state"], self.records()[-1]["outcome"]), ("CLOSED", "nothing"))
+        self.assertIn("It stays as it is", self.said())
+        self.assertEqual(self.branches(), ["factory-records", "main"])
+
+    def test_work_that_also_asks_something_shows_no_json(self):
+        self.agent("""echo two >> app; keep two; say 'Added two. {"decisions": [{"name": "Colour", "problem": "It is red now."}]}'""")
+        self.build()
+        for text in (self.said(), self.github()["pr"]["8"]["body"]):
+            self.assertIn("Added two.\n\n1. Colour: It is red now.", text)
+            self.assertNotIn("decisions", text)
 
     def test_uncommitted_work_is_not_lost(self):
         self.agent('[ $TURN = 1 ] && echo two >> app || keep two')
@@ -458,13 +476,15 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
         (self.project / "Cargo.toml").write_text('serde = "1"\ntokio = "1"\n')
         self.commit("dependencies")
         self.agent("""sed -i.old 's/serde = "1"/serde = "2"/' Cargo.toml; rm Cargo.toml.old; git diff --quiet || keep serde
-say $'Updated serde.\\n\\n## Couldn\\'t update tokio from 1.0 to 2.0\\n\\nIt does not start.\\n\\n## Couldn\\'t update a b from 1 to 3\\n\\nOther.'""")
+say $'Updated serde.\\n\\n## Couldn\\'t update tokio from 1.0 to 2.0\\n\\nIt does not start.\\n{"decisions": [{"name": "Newer tokio", "problem": "It does not start.", "options": [{"what": "Wait", "pros": "Safe", "cons": "Older"}]}]}\\n\\n## Couldn\\'t update a b from 1 to 3\\n\\nOther.'""")
         self.run_("run", "update-dependencies")
         issues = {i["title"]: i for i in self.github()["issue"].values()}
         self.assertEqual(sorted(issues), ["Add two", "Couldn't update a b from 1 to 3", "Couldn't update tokio from 1.0 to 2.0"])
         asked = issues["Couldn't update tokio from 1.0 to 2.0"]
         self.assertEqual((asked["assignees"], asked["labels"]), (["dana"], []))
         self.assertIn("It does not start.", asked["body"])
+        self.assertIn("**A (recommended):** Wait", asked["body"])
+        self.assertIn("To stay on 1.0, close this.", asked["body"])
         self.assertNotIn("Other.", asked["body"])
         self.assertEqual(self.jobs()[-1], ["build-feature", "7"])  # nobody builds it before the person answers
         self.go_on(but=("review-changes", "build-feature"))
@@ -498,6 +518,18 @@ say $'Updated serde.\\n\\n## Couldn\\'t update tokio from 1.0 to 2.0\\n\\nIt doe
         self.assertEqual(sorted(self.github()["issue"]), ["7", "8"])  # it isn't asked twice, and the agent knows
         prompt = max((self.project / ".factory/local/runs").glob("*-find-security-holes-*/turn-1/prompt.md"), key=lambda p: p.stat().st_mtime).read_text()
         self.assertIn("again, also not in other words:\n\n- renew the certificate", prompt)
+
+    def test_what_an_agent_asks_a_person_is_laid_out_and_stays_out_of_its_pull_request(self):
+        self.agent("""echo two >> app; keep two; say 'Added two.
+Needs a person: the certificate ends on Friday.
+{"decisions": [{"name": "Old certificate", "problem": "It ends on Friday.", "options": [{"what": "Renew it", "pros": "Nothing changes", "cons": "Costs money"}]}]}'""")
+        self.run_("run", "find-security-holes")
+        data = self.github()
+        (issue,), (pull,) = [i for n, i in data["issue"].items() if n != "7"], data["pr"].values()
+        for part in ("## Needs a human: 1 decision", "the certificate ends on Friday.", "### 1. Old certificate", "**A (recommended):** Renew it"):
+            self.assertIn(part, issue["body"])
+        self.assertIn("Added two.", pull["body"])
+        self.assertNotIn("decisions", pull["body"])
 
     def test_a_private_key_in_a_request_for_a_person_is_hidden(self):
         config = self.project / ".factory/factory.toml"
@@ -545,6 +577,7 @@ date +%N >> new; keep x; echo "{{\\"cost_usd\\": $COST}}" > "$FACTORY_RUN_DIR/us
     def test_a_better_builder_is_proven_and_a_person_decides(self):
         number, issue = self.try_out(1)
         self.assertIn("PROVEN", issue["body"])
+        self.assertIn("**A (recommended):** Yes, work like this from now on | Better on 8 jobs", issue["body"])
         self.assertEqual((issue["labels"], issue["assignees"]), ([], ["dana"]))
         self.assertEqual(self.go_on(but=("review-changes",))[0], [])  # it waits for the person
         before = self.main(".factory/factory.toml")

@@ -5,4 +5,4 @@ At the very end of your answer, after all else, write this for each one that you
 
 ## Couldn't update NAME from OLD to NEW
 
-What breaks, and how to see it. Why, as far as you know. What a person can choose between, and what you would do.
+What breaks, and how to see it. Why, as far as you know. Then the JSON with what a person can choose between.

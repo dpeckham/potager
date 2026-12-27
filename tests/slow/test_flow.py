@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import case
 
 PROBLEM = '{"problems": [{"title": "Two is counted twice", "what": "In app, two is there twice. See it with cat app.", "serious": %s}]}'
+DECISIONS = ('{"decisions": [{"name": "Counting twice", "problem": "Two is counted twice.", "options": [{"what": "Count once", "pros": "Right", "cons": "Slower"}, '
+             '{"what": "Accept it", "pros": "No work", "cons": "Totals are off"}]}]}')
 
 
 class Flow(case.Case):
@@ -78,6 +80,36 @@ class Flow(case.Case):
         self.person_says("Just write right", "8", "pr")
         self.assertEqual(self.go_on(but=("review-changes",))[0], ["revise-pr", "check-pr", "merge-pr"])
         self.assertIn("right", self.main("app"))
+
+    def test_a_person_gets_decisions_and_can_accept_what_a_reviewer_found(self):
+        self.setting(('when         = "merged"', 'when         = "pull"'))
+        reviewer = f"""if grep -q "I choose 1B" "$FACTORY_RUN_DIR/prompt.md"; then say '{{"problems": []}}'; else say '{PROBLEM % 'true'}'; fi"""
+        self.agent(f"""if grep -q "a person has to decide" "$FACTORY_RUN_DIR/prompt.md"; then say 'Here. {DECISIONS}'; echo lost >> app; else date +%N >> app; keep x; fi""", reviewer)
+        self.build()
+        did, said = self.go_on()
+        self.assertEqual(did[-1], "revise-pr", said)
+        asked = self.said("8", "pr")
+        for part in ("## Needs a human: 1 decision\n\nIt was repaired 2 times", "### 1. Counting twice", "**A (recommended):** Count once", "<details><summary>Technical details</summary>", "See it with cat app"):
+            self.assertIn(part, asked)
+        self.assertIn("repaired 2 times", self.board()["you"][8])
+        record = self.records()[-1]
+        self.assertEqual((record["outcome"], len(record["turns"])), ("stuck", 1))
+        self.agent("""grep -q "Counting twice" "$FACTORY_RUN_DIR/prompt.md"; say 'Go on. It stays as it is.'""", reviewer)
+        self.person_says("I choose 1B", "8", "pr")
+        did, said = self.go_on()
+        self.assertEqual((did[0], did[-1]), ("revise-pr", "merge-pr"), said)
+        self.assertNotIn("lost", self.main("app"))
+
+    def test_a_person_cannot_accept_a_check_that_fails(self):
+        self.setting(('when  = "pull"', 'when  = "pull"\ncheck = "grep -q right app"'))
+        self.agent('date +%N >> app; keep x')
+        self.build()
+        self.go_on(but=("review-changes",))
+        self.agent('say "Go on. It stays as it is."')
+        self.person_says("1B", "8", "pr")
+        self.assertEqual(self.go_on(but=("review-changes",))[0], ["revise-pr"])
+        self.assertIn("## Needs a human", self.said("8", "pr"))
+        self.assertEqual(self.main("app"), "one")
 
     def test_a_person_can_say_more_while_it_is_on_its_way(self):
         self.agent("echo two >> app; keep two")
@@ -294,6 +326,8 @@ class Flow(case.Case):
         last = self.github()["issue"][max(self.github()["issue"], key=int)]
         self.assertEqual(last["labels"], [])
         self.assertIn("third time in a row", last["body"])
+        self.assertTrue(last["body"].startswith("## Needs a human\n"))
+        self.assertIn("See it with cat app", last["body"])
         self.assertEqual(len(self.board()["you"]), 1)
 
     def test_a_review_that_does_not_work_is_not_taken_for_a_good_one(self):

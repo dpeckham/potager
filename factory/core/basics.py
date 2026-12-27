@@ -218,5 +218,18 @@ def last(text, limit):
     return hidden(text.strip())[-limit:]
 
 
+def objects(text):
+    """Every JSON object in a text, with where it starts and ends. What is inside one doesn't count by itself."""
+    reader, at = json.JSONDecoder(), text.find("{")
+    while at >= 0:
+        try:
+            value, end = reader.raw_decode(text, at)
+        except ValueError:
+            at = text.find("{", at + 1)
+            continue
+        yield value, at, end
+        at = text.find("{", end)
+
+
 def dumps(value):
     return json.dumps(value, ensure_ascii=False)

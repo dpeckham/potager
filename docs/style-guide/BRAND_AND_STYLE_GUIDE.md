@@ -43,7 +43,8 @@ status colours. The dashboard's heading is **the project's name**, not the facto
 | landed | A change that reached `main` |
 | taken out | A change that was reverted |
 | sent back | Work a gate said no to |
-| Needs a person: | The last line of an agent's answer that asks for someone |
+| Needs a person: | The line in an agent's answer that asks for someone |
+| Needs a human | The heading of everything on GitHub that waits for a person |
 | gate, trial, release | As DESIGN.md defines them |
 
 ## Assets
@@ -148,9 +149,11 @@ This product is about telling someone how things stand, so:
 
 - **Terminal:** progress lines are a lower-case clause without a full stop ("nothing new since it last looked"). Errors start `factory:` and say what to do.
   Commands, files and settings go in backticks.
-- **GitHub comments:** open with a bold plain sentence when a person has to notice ("**This is waiting for you.**", "**This didn't land.**",
-  "**Not ready yet**, says gate: …"), fold long output in `<details>`, and end with what the run took in `<sub>`. A question says how to answer:
-  "Answer in a comment, and the factory goes on."
+- **GitHub comments:** open with a bold plain sentence when a person has to notice ("**Not ready yet**, says gate: …"), fold long output in `<details>`, and end
+  with what the run took in `<sub>`.
+- **When it waits for a person:** the heading "Needs a human: 2 decisions", why it stopped, and how to answer: "comment with your choices, such as `1A, 2B`".
+  Then each decision, numbered: a short name, the problem in plain words, and at most three options with their pros and cons, the recommended one first.
+  Every option has a real downside. `factory/core/asking.py` lays it out. With nothing to choose, it ends "Answer in a comment, and the factory goes on."
 - **Slack:** one bold lead with the number and title, the reason, then the link.
 - **Never a secret.** Everything that leaves goes through `hidden()`.
 

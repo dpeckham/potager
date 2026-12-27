@@ -31,7 +31,7 @@ Why, and the values: [`BRAND_AND_STYLE_GUIDE.md`](BRAND_AND_STYLE_GUIDE.md), [`t
 ## Terminal, GitHub and Slack
 
 - Terminal progress is a lower-case clause without a full stop. Errors are raised as `Stuck`, which prints `factory:`.
-- A comment a person has to act on starts with a bold plain sentence and says how to answer. Long output goes in `<details>`.
+- What waits for a person goes through `asking.page()`: the heading "Needs a human", how to answer, and numbered decisions with options, pros and cons. Long output goes in `<details>`.
 - Everything sent out goes through `hidden()`.
 
 ## Before it ships
