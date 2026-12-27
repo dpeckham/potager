@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from case import CAN_CONFINE, ROOT, Case, github_app
+from case import CAN_CONFINE, ROOT, Case, github_app, hang_up
 
 
 class Path_(Case):
@@ -773,20 +774,44 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
 """
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["due True", "queued True", "running False", "running False"])
 
+    def dashboard(self, stderr=None):
+        """Starts it. Returns its process and its port."""
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        (self.project / ".factory/local/machine.toml").write_text(f"[dashboard]\nport = {port}\n")
+        server = subprocess.Popen([str(self.project / ".factory/factory"), "dashboard", "--quiet"], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=stderr, text=True)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)  # also when it is paused
+        self.assertIn("/api", server.stdout.readline())
+        return server, port
+
+    def test_a_browser_that_leaves_prints_nothing_and_another_error_does(self):
+        errors = self.at / "errors"
+        with open(errors, "w") as file:
+            server, port = self.dashboard(file)
+        for asked in ("GET /", "GET /api", "GET /api/nothing", "POST /api/run/update-docs"):
+            server.send_signal(signal.SIGSTOP)  # so that the browser is gone before the answer, however quick that is
+            hang_up(port, asked)
+            server.send_signal(signal.SIGCONT)
+            with urllib.request.urlopen(f"http://localhost:{port}/api/runs") as answer:
+                self.assertEqual(json.load(answer), [])
+        asked = self.project / ".factory/local/loop/asked"
+        asked.mkdir(parents=True)
+        (asked / "x").symlink_to("x")  # it can't be looked at
+        time.sleep(2)  # until then the last answer is given again
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(f"http://localhost:{port}/api?now")
+        said = errors.read_text()
+        self.assertEqual(re.findall(r"^\w+Error\b", said, re.M), ["OSError"], said)
+
     def test_the_dashboard_is_a_page_and_an_api(self):
         self.agent("echo two >> app; keep two")
         self.land()
         config = self.project / ".factory/factory.toml"
         config.write_text(config.read_text() + '\n[agents."résumé"]\nabout = "Accented"\nwhen = "1d"\ntool = "fake"\n', encoding="utf-8")
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        (self.project / ".factory/local/machine.toml").write_text(f"[dashboard]\nport = {port}\n")
-        server = subprocess.Popen([str(self.project / ".factory/factory"), "dashboard", "--quiet"], cwd=self.project, env=self.env, stdout=subprocess.PIPE, text=True)
-        self.addCleanup(server.stdout.close)
-        self.addCleanup(server.wait)
-        self.addCleanup(server.terminate)
-        self.assertIn("/api", server.stdout.readline())
+        _, port = self.dashboard()
 
         def get(path, host=f"localhost:{port}"):
             with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Host": host})) as answer:

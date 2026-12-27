@@ -5,7 +5,7 @@ The one thing a person can do on it is press Run now, which leaves a request for
 import contextlib
 import datetime
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import re
@@ -16,6 +16,7 @@ import webbrowser
 
 from . import asking, flow, loop, phases, records, trials
 from .basics import BASE, HERE, MACHINE, OURS, PROJECT, Stuck, agents, base, machine, mirror, off, refresh, settings, sha, web
+from .server import Server
 
 # Read when the factory starts, so that they fit this code also after a newer one landed. The second is the page as it was before, for who prefers it.
 PAGES = {"/": (HERE / "core/dashboard.html").read_text(), "/old": (HERE / "core/dashboard-old.html").read_text()}
@@ -386,7 +387,7 @@ def serve(*args):
 
     address = f"http://{'localhost' if host == '127.0.0.1' else host}:{port}/"
     try:
-        server = ThreadingHTTPServer((host, port), Page)
+        server = Server((host, port), Page)
     except OSError as error:
         raise Stuck(f"the dashboard can't use {address}: {error.strerror}. If the factory runs here, it is already showing it")
     print(f"the dashboard is at {address}, and its data at {address}api", flush=True)
