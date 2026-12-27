@@ -396,8 +396,8 @@ def merge(pull, title, text):
     """One commit on the base branch, so that one `git revert` takes out exactly this. Returns it, or why GitHub didn't want to."""
     how = "squash" if settings()["project"].get("merge") == "squash" else "merge"
     if how == "squash":  # the messages of its commits go, but what was taken out is counted by them
-        undone = re.findall(r"^This reverts commit [0-9a-f]{40}", mirror("log", "--format=%b", f"{BASE}..{pull.sha}"), re.M)
-        text = "\n\n".join([text, *(f"{line}." for line in dict.fromkeys(undone) if line not in text)]).strip()
+        undone = re.findall(r"reverts commit [0-9a-f]{40}", mirror("log", "--format=%b", f"{BASE}..{pull.sha}"))
+        text = "\n\n".join([text, *(f"This {said}." for said in dict.fromkeys(undone) if said not in text)]).strip()
     done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", f"merge_method={how}",
               "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
     if done.returncode:

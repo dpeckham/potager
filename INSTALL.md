@@ -16,7 +16,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - The factory only listens to the repository's owner and its own apps. Issues, pull requests and comments by anybody else, collaborators too, are left
      alone. So the repository has to belong to the person who asks for work: in one that an organization owns, nobody can. Tell the person if that is so.
    - `merge` is how work lands: `"merge"`, or `"squash"` where the repository allows only that. `gh api repos/OWNER/NAME --jq '.allow_merge_commit, .allow_squash_merge'`
-     says what it allows. A base branch that requires a linear history takes no merge commits either, whatever that says.
+     says what it allows. The base branch can allow less: one that requires a linear history takes no merge commits, and
+     `gh api repos/OWNER/NAME/rules/branches/BASE` shows the rules that a ruleset has for it.
    - `check` is the fast check, which every pull request has to pass: does it build, start and pass the quick tests? Not the whole suite. How much it does is for the
      person to say: only compiling or linting is fine to start with. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
