@@ -855,7 +855,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
             time.sleep(1)  # so that it is the one that waits
             self.assertIsNone(given())
             here = json.loads(get("/api?local"))
-            self.assertEqual((here["board"], [r["title"] for r in here["runs"]][-1]), (None, "Add two"))
+            self.assertEqual((here["board"], here["runs"][-1]["title"]), (None, "Add two"))
             self.assertFalse(whole.done())
             slow.unlink()
             whole = json.loads(whole.result())
@@ -875,6 +875,18 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
             urllib.request.urlopen(f"http://localhost:{port}/api?local")
         self.assertEqual(nothing.exception.code, 503)
         nothing.exception.close()
+        self.remote.rename(self.at / "away")
+        with self.assertRaises(urllib.error.HTTPError) as why:
+            urllib.request.urlopen(f"http://localhost:{port}/api")
+        self.assertEqual(why.exception.code, 503)
+        self.assertIn("git", json.load(why.exception)["stuck"])
+        why.exception.close()
+
+    def test_no_thumbs_up_before_github_says_what_was_reviewed(self):
+        script = ("import sys; sys.path.insert(0, '.factory'); from core import dashboard\n"
+                  "one = [{'measured': True, 'reviewed': None}]\n"
+                  "for unheard in (False, True): print(dashboard.advise([], one, {'x'}, unheard=unheard)['say'])")
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["Thumbs up", "Can't tell yet"])
 
     def test_a_trial_cannot_change_what_an_agent_may_do(self):
         script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build-feature', 'free')"

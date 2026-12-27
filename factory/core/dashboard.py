@@ -80,7 +80,7 @@ def gather(github=True):
     return {"version": VERSION, "project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
-            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested),
+            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
             "live": bool(state), "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
             "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), **schedule(name, setup, every, state, wanted, now)} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
@@ -90,9 +90,12 @@ def gather(github=True):
                      for r in runs[::-1]]}
 
 
-def advise(worse, changes, seen, untested=""):
-    """A suggestion with its reason. It never blocks a release. `untested` is the latest commit, if `full_check` hasn't passed on it."""
+def advise(worse, changes, seen, untested="", unheard=False):
+    """A suggestion with its reason. It never blocks a release. `untested` is the latest commit, if `full_check` hasn't passed on it.
+    `unheard` is when GitHub hasn't said what was reviewed."""
     advice = judged(worse, changes, seen)
+    if unheard and advice["say"] == "Thumbs up":
+        advice = {"say": "Can't tell yet", "why": "Nothing that counts got worse, but GitHub hasn't said which changes were reviewed."}
     if untested:
         if advice["say"] == "Thumbs up":
             advice["say"] = "Can't tell yet"
@@ -312,7 +315,7 @@ def run_now(name):
 
 def page(data, path="/"):
     # "<" is written another way, so that nothing in the records can end the script it sits in
-    return PAGES[path].replace("/*DATA*/null", json.dumps(data).replace("<", "\\u003c"))
+    return PAGES[path].replace("/*VERSION*/", VERSION).replace("/*DATA*/null", json.dumps(data).replace("<", "\\u003c"))
 
 
 def answer(path, data):
@@ -341,8 +344,11 @@ def serve(*args):
         """What the page shows, worked out once for all who look at about the same time."""
         with one:
             if time.time() - kept["at"] > oldest:
-                with contextlib.suppress(Stuck):  # GitHub is away: what is known here is still worth showing
+                try:
                     refresh()
+                except Stuck:  # GitHub is away: what is known here is still worth showing
+                    if not sha(BASE):  # nothing is, and this says why
+                        raise
                 clicks, data = kept["clicks"], gather()
                 if data["board"] is None:
                     data["before"] = kept["before"]
@@ -391,13 +397,19 @@ def serve(*args):
                 if not data:
                     return self.send_error(503, "nothing is known here yet")
             else:
-                data = latest(ASKED_FOR if query == "now" else KEPT)
+                try:
+                    data = latest(ASKED_FOR if query == "now" else KEPT)
+                except Stuck as stuck:
+                    return self.give(503, "application/json", json.dumps({"stuck": str(stuck)}))
             found = answer(path, data)
             if not found:
                 return self.send_error(404)
-            body = found[1].encode()
-            self.send_response(200)
-            self.send_header("Content-Type", f"{found[0]}; charset=utf-8")
+            self.give(200, *found)
+
+        def give(self, code, kind, text):
+            body = text.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

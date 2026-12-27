@@ -49,6 +49,7 @@ td.n,th.n{text-align:right;white-space:nowrap}td:last-child,th:last-child{paddin
 <div class="buttons"><a class="switch" href="/old" id="switch" hidden>Old view</a><button id="again" hidden><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="8.5" fill="var(--pie)"/><circle id="pie" cx="24" cy="24" r="4.25"/><g id="arrow"><path d="M40 24a16 16 0 1 1-4.69-11.31L40 17.4"/><path d="M40 9.9v7.5h-7.5"/></g></svg></button></div></header>
 <div id="app"></div></main><div id="tip" role="status"></div>
 <script>
+const VERSION="/*VERSION*/";
 let D=/*DATA*/null;
 const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props))k in e?e[k]=v:e.setAttribute(k,v);e.append(...kids.flat(9).filter(k=>k!==null&&k!==undefined&&k!==""));return e};
 const svg=(tag,props={},text)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const[k,v]of Object.entries(props))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;return e};
@@ -112,18 +113,19 @@ const plural=(n,one,many)=>`${n} ${n==1?one:many||one+"s"}`;
 const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?`${d}d${h?` ${h}h`:""}`:h?`${h}h${m%60?` ${m%60}m`:""}`:`${m}m`};
 const ago=t=>{const s=(Date.now()-new Date(t))/1000;return s<60?"just now":s<3600?`${Math.floor(s/60)} min ago`:s<172800?`${Math.floor(s/3600)} h ago`:when(t)};
 // What a person opened, picked or asked to see stays as it is when the page is drawn again.
-const opened=new Set,picked=new Map;let allDone=false,loading=!D,lost=false,old=false,shownAt; // `loading`: nothing from GitHub yet, so D is nothing or only what is known without it. `lost`: the factory gave no answer. `old`: GitHub gave none, and what is shown is from `shownAt`
-function take(d){const last=d.board?d:d.before||(D&&D.board?{board:D.board,at:shownAt}:null);old=!d.board;if(last){d.board=last.board;shownAt=last.at}D=d;loading=false}
+const opened=new Set,picked=new Map;let allDone=false,loading=!D,lost=false,silent="",old=false,shownAt; // `loading`: nothing from GitHub yet, so D is nothing or only what is known without it. `lost`: the factory gave no answer. `silent`: why it can’t tell anything. `old`: GitHub gave none, and what is shown is from `shownAt`
+function take(d){const last=d.board?d:d.before||(D&&D.board?{board:D.board,at:shownAt}:null);old=!d.board;if(last){d.board=last.board;shownAt=last.at}D=d;loading=false;silent=""}
 if(D)take(D);
 const fold=(id,title,note,...kids)=>el("details",{id,className:"fold",open:opened.has(id),ontoggle:e=>opened[e.target.open?"add":"delete"](id)},el("summary",{},el("b",{textContent:title}),el("span",{},note)),el("div",{},...kids));
 const items=key=>(D&&D.board||[]).find(g=>g.key==key)?.items||[],everything=()=>["you","moving","waiting"].flatMap(items);
 const named=i=>link(`${i.issue||i.number}. ${i.title}`,i.url),live=location.protocol.startsWith("http"),stopped=()=>live&&!lost&&!loading&&!D.live&&!D.others.length;
 
 function headline(){const you=items("you").length,stuck=everything().filter(i=>i.stuck).length;
-  if(lost)return"The factory can’t be reached";if(loading)return"Looking at what needs you";if(stopped())return"The factory is stopped";if(!D.board||old)return"GitHub can’t be reached";
+  if(lost)return"The factory can’t be reached";if(silent)return"What needs you isn’t known";if(loading)return"Looking at what needs you";if(stopped())return"The factory is stopped";if(!D.board||old)return"GitHub can’t be reached";
   if(you)return`${plural(you,"thing needs","things need")} you${stuck?`, and ${stuck} ${stuck==1?"is":"are"} stuck`:""}`;return stuck?`${plural(stuck,"thing is","things are")} stuck`:"Nothing needs you"}
 function banner(){const start=[`To start it, run this ${D?`on ${D.machine}, `:""}in the project’s folder:`,el("code",{textContent:".factory/factory"})],then=shownAt?el("b",{textContent:`This is how things were at ${when(shownAt)}. `}):"";
   if(lost)return el("section",{className:"banner"},el("p",{},then,"This page keeps trying. If the factory was stopped, this stays as it is. ",...start));
+  if(silent)return el("section",{className:"banner"},el("p",{},then,"This page keeps trying. ",silent));
   if(loading)return"";
   if(stopped())return el("section",{className:"banner"},el("p",{},"New issues wait on GitHub until it runs again. ",...start));
   if(!D.board)return el("section",{className:"banner"},el("p",{textContent:"So what is on its way isn’t known. Work that is running goes on, nothing new starts until GitHub is back, and the factory keeps trying by itself."}));
@@ -145,7 +147,7 @@ function progress(i){const now=i.steps.find(s=>s.state=="now"),failed=i.steps.so
   if(now)return[failed?"bad":"now",`${from}${failed?"It was sent back. ":""}${DOING[now.name]} on ${i.machine}${i.seconds==null?"":`, ${time(Math.max(0,Math.round(i.seconds+(Date.now()-new Date(D.at))/1000)))} so far`}`];return[failed?"bad":"note",from+i.say]}
 const lane=(kind,name,count,note,none,...cards)=>el("section",{className:"lane "+kind},el("h2",{},el("b",{textContent:count}),el("span",{},name,el("small",{textContent:note}))),count?cards:[el("p",{className:"empty",textContent:none}),...cards.slice(1)]);
 const places=()=>el("div",{className:"lanes","aria-busy":"true"},[["pending","Pending"],["working","Working on"],["done","Done"]].map(([kind,name])=>lane(kind,name,"…","asking GitHub","",el("div",{className:"card blank"}),el("div",{className:"card blank"}))));
-function lanes(){if(loading)return lost?"":places();if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held).sort((a,b)=>b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck);
+function lanes(){if(loading)return lost||silent?"":places();if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held).sort((a,b)=>b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck);
   const later=held.length?[el("h3",{textContent:`On hold (${held.length})`}),el("div",{className:"note",textContent:"Take the label factory:hold off to go on with one."}),held.map(i=>el("div",{className:"card"},named(i)))]:"";
   return el("div",{className:"lanes"},
     lane("pending","Pending",pending.length,"in the order they start","Open an issue on GitHub, and it appears here.",pending.map(i=>el("div",{className:"card"},named(i),
@@ -162,14 +164,14 @@ function starts(a){if(a.scheduled){const n=a.when.slice(0,-1),unit=CLOCK[a.when.
   if(a.when=="merged")return!a.early.length?"After a merge":a.early.includes("*")?"Before a pull request is merged":"After a merge, and before it for some files";
   return{issue:a.label?`When there is an issue labelled “${a.label}”`:"When there is an issue",pull:"When a pull request is opened or changes",failed:"When a check or review fails, or you comment on a pull request",ready:"When every step has passed",main:`When something lands on ${D.base}`}[a.when]}
 function upNext(a){const n=a.next,on=everything().filter(i=>i.agents.includes(a.name)&&i.steps.some(s=>s.state=="now")).map(i=>i.issue||i.number);
-  if(on.length)return["Working on "+on.join(", "),""];if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];
+  if(on.length)return["Working on "+on.join(", "),""];if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];if(loading)return["Asking GitHub",""];
   if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];if(n.state=="upcoming")return["In "+span(Math.max(0,(new Date(n.at)-Date.now())/1000)),when(n.at)];return["",""]}
 let problem="",clicks=0,refresh=()=>{}; // an answer that was asked for before a click doesn’t know of it
 async function runNow(a){const was=a.next;clicks++;a.next={state:"queued"};problem="";draw();
   try{const r=await fetch("/api/run/"+encodeURIComponent(a.name),{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(r.statusText);clicks++;refresh()}
   catch(e){a.next=was;problem=`${a.name} couldn’t be queued: ${e.message}.`;draw()}}
 function runButton(a){if(!live||!D.live||!a.scheduled)return"";const busy=a.next.state=="running",queued=a.next.state=="queued";
-  return el("button",{textContent:busy?"Running…":"Run now",disabled:busy||queued||!a.here,title:a.here?"":`Runs only on a machine that is ${a.on}`,"aria-label":`Run ${a.name} now`,onclick:()=>runNow(a)})}
+  return el("button",{textContent:busy?"Running…":"Run now",disabled:loading||busy||queued||!a.here,title:a.here?"":`Runs only on a machine that is ${a.on}`,"aria-label":`Run ${a.name} now`,onclick:()=>runNow(a)})}
 function agentList(){const button=live&&D.live&&D.agents.some(a=>a.scheduled),ran=D.agents.some(a=>a.runs);
   return[problem?el("p",{role:"alert",textContent:problem}):"",
     el("div",{className:"agents"},table(["Agent","Starts","Last run","Now or next",...button?[""]:[]],D.agents.map(a=>{const[main,more]=upNext(a);return[
@@ -228,18 +230,17 @@ if(live){const EVERY=30,button=document.getElementById("again");let due=0,timer,
   const count=()=>{due=Date.now()+EVERY*1000;button.classList.remove("counting");void button.offsetWidth;button.classList.add("counting");clearTimeout(timer);timer=setTimeout(update,EVERY*1000)};
   // Drawing it again would take away what somebody selected or points at, so that waits a little, but never for news about what needs them.
   const reading=()=>(!getSelection().isCollapsed||tip.style.display=="block")&&headline()==document.getElementById("headline").textContent&&++kept<4;
-  const get=async now=>{const r=await fetch("/api"+(now?"?now":""),{signal:AbortSignal.timeout(60000)});if(!r.ok)throw new Error(r.statusText);return r.json()};
-  const away=()=>button.classList.toggle("away",lost||stopped()||old);
+  const get=async now=>{const r=await fetch("/api"+(now?"?now":""),{signal:AbortSignal.timeout(60000)});if(!r.ok&&r.status!=503)throw new Error(r.statusText);return r.json()};
+  const away=()=>button.classList.toggle("away",lost||!!silent||stopped()||old);
   async function update(now){if(asking||document.hidden&&!loading)return;asking=true;clearTimeout(timer);button.classList.remove("counting");button.classList.add("asking");
     try{let d,before;do{before=clicks;d=await get(now).catch(()=>new Promise(go=>setTimeout(go,3000)).then(()=>get(now)))}while(before!=clicks); // a factory that reloads is away for a moment
-      if(D&&d.version!=D.version)return location.reload();
-      take(d);lost=false}catch{lost=true}
+      lost=false;if(d.stuck)silent=d.stuck;else if(d.version!=VERSION)return location.reload();else take(d)}catch{lost=true}
     asking=false;button.classList.remove("asking");away();try{if(now||!reading()){draw();kept=0}}finally{count()}}
   refresh=()=>update(true);
   button.hidden=document.getElementById("switch").hidden=false;button.style.setProperty("--every",EVERY+"s");button.setAttribute("aria-label",`Update now. It also happens by itself every ${EVERY} seconds`);
   button.onpointerenter=()=>button.title=asking?"Updating":`Updates in ${Math.max(0,Math.ceil((due-Date.now())/1000))} s. Click to update now`;
   button.onclick=()=>update(true);away();
   document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()>=due)update()});
-  if(loading)fetch("/api?local").then(r=>r.ok?r.json():null).then(d=>{if(d&&loading){D=d;draw()}}).catch(()=>{}); // without it, the page fills when GitHub has answered
+  if(loading)fetch("/api?local").then(r=>r.ok?r.json():null).then(d=>{if(d&&loading&&d.version==VERSION){D=d;draw()}}).catch(()=>{}); // without it, the page fills when GitHub has answered
   update()}
 </script></body></html>
