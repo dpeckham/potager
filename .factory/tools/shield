@@ -15,6 +15,8 @@ import re
 import shutil
 import sys
 
+from _mise import own_mise
+
 cut = sys.argv.index("--")
 flags, command = sys.argv[1:cut], sys.argv[cut + 1:]
 reach = json.loads(os.environ.pop("FACTORY_REACH", "{}"))
@@ -28,6 +30,8 @@ home, mac = real("~"), platform.system() == "Darwin"
 # Programs a person installed for themselves: mise's, and the one being started.
 read.append(real(os.environ.get("MISE_DATA_DIR", "~/.local/share/mise")))
 read += [real(p) for p in os.environ.get("PATH", "").split(":") if p and real(p).startswith(home + "/")]
+if write:
+    os.environ.update(own_mise(write[0]))  # the first is the checkout
 program = shutil.which(command[0])
 if program:
     read.append(os.path.dirname(real(program)))

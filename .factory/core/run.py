@@ -9,6 +9,7 @@
 """
 import hashlib
 import json
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -17,11 +18,11 @@ import sys
 import time
 
 from . import flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, Stuck, agents, app, as_app, base, dumps, gh, hidden, last, mirror, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, off, out, refresh, settings, sha, tell
+from .github import SERVER
 from .work import Work, with_pictures
 
-
-FACTORY = r"\.factory/|\.agents/|\.claude/|\.github/|AGENTS\.md|CLAUDE\.md"  # what a request about the factory may change
+PICTURES, PICTURE = 8, 10_000_000  # how many a run can show, and how many bytes each can have. They are kept in git
 
 
 class Refused(Exception):
@@ -32,21 +33,20 @@ def shared(name):
     return (HERE / "agents/_shared" / f"{name}.md").read_text().strip()
 
 
-def folder(name):
-    """Where an agent's prompt and scripts are. Two agents can share one, such as the same job on two kinds of machine."""
-    return HERE / "agents" / agents()[name].get("folder", name)
-
-
 class Run(Work):
     """`again` is the record of a finished build to do once more with a trial's setup. Its work is compared, and never lands."""
 
     def __init__(self, name, number=None, trial=None, again=None):
         if name not in agents():
-            raise Stuck(f"there is no agent called {name}. There are: {', '.join(agents())}")
+            if name in off():
+                raise Stuck(f"{name} is off. [agents.{name}] in .factory/factory.toml turns it on")
+            raise Stuck(f"there is no agent called {name}. " + (f"These are on: {', '.join(agents())}" if agents() else "None is on"))
         super().__init__(name)
         self.folder = folder(name)
+        self.by_itself, self.asks, self.cant = False, f"{name} asks: ", f"{name} couldn't do its job"  # the titles of its issues
         self.name, self.number, self.trial, self.again, self.item, self.pull = name, number, trial, again, None, None
         self.setup, self.prompt, mark = self.told(name, trial)
+        self.shown = None  # its pictures, once somebody is told something
         self.record = {"run": self.id, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "agent": name, "machine": MACHINE, "folder": f"days/{records.today()}/{self.id}",
                        "tool": self.setup.get("tool", ""), "model": self.setup.get("model", ""),
                        "setup": mark,
@@ -95,9 +95,10 @@ class Run(Work):
         return with_pictures(text, self.dir / "pictures")
 
     def issue(self, number):
-        """An issue, open or closed, or nothing if there is none."""
+        """An issue of the owner's or the factory's, open or closed, or nothing if there is none."""
         done = gh("issue", "view", str(number), "--json", flow.FIELDS + ",state", check=False)
-        return flow.Item(json.loads(done.stdout)) if done.returncode == 0 else None
+        data = json.loads(done.stdout) if done.returncode == 0 else None
+        return flow.Item(data) if data and flow.trusted(data) else None
 
     def about(self, item):
         """What the record says this run was for."""
@@ -112,6 +113,9 @@ class Run(Work):
         if not self.number:
             raise SystemExit(f"which pull request? `factory run {self.name} NUMBER`")
         self.pull = flow.one(self.number)
+        if not self.pull:
+            self.say(f"#{self.number} isn't from the repository's owner or the factory, so it is left alone")
+            raise SystemExit(NOTHING)
         if not sha(self.pull.sha):
             refresh()
         asked = self.issue(self.pull.issue) if self.pull.issue else None
@@ -136,12 +140,9 @@ class Run(Work):
         return self.conversation(self.pull)
 
     def scope(self):
-        """A pattern for the only files that this work may change. Nothing means: everything but the factory."""
+        """A pattern for the only files that this work may change. Nothing means: the product or the factory, and not both."""
         by = self.pull.agent if self.pull else self.name
-        if by in agents() and agents()[by].get("changes"):
-            return agents()[by]["changes"]
-        title = self.pull.title if self.pull else self.item.title if self.item else ""
-        return FACTORY if title.lower().startswith("factory:") else ""
+        return agents()[by].get("changes", "") if by in agents() else ""
 
     def errand(self):
         """What an agent that looks after something is told: where it is, and what is new since it last looked."""
@@ -154,7 +155,9 @@ class Run(Work):
             where += f" You last looked at {since[:12]}. `git diff {since[:12]} HEAD` shows what changed since: {len(new)} pieces of work by others."
         else:
             where += " This is the first time you look at it."
-        return "\n\n".join(p for p in (where, extra) if p)
+        asked = "\n".join(f"- {i['title'].removeprefix(self.asks)}{'' if i['state'] == 'OPEN' else ' (closed: a person dealt with it, or doesn\'t want it)'}" for i in flow.titled(self.asks)[:20])
+        asked = asked and f"You asked a person about these before. Don't ask about the same thing again, also not in other words:\n\n{asked}"
+        return "\n\n".join(p for p in (where, extra, asked) if p)
 
     # --- the work
 
@@ -194,7 +197,7 @@ class Run(Work):
                 break
             self.say("not right yet: " + wrong.splitlines()[0])
             before = self.git("rev-parse", "HEAD")
-            self.agent(self.setup, f"{shared('sent-back')}\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
+            self.agent(self.setup, f"{self.prompt}\n\nYou did this, but it isn't ready to land. Fix what is wrong with it:\n\n{wrong}\n\n{rules}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
             if self.git("rev-parse", "HEAD") == before:  # it has nothing more to try, so going round again won't help
                 raise Stuck(f"{hidden(self.answer)}\n\nWhat is still wrong: {wrong}")
         self.record["first_try"] = len(self.turns) <= 1
@@ -214,7 +217,7 @@ class Run(Work):
     def build(self):
         item = self.issue(self.number)
         if not item or "/pull/" in item.url:
-            raise SystemExit(f"#{self.number} isn't an issue. A pull request goes through the gates by itself")
+            raise SystemExit(f"#{self.number} isn't an issue by the repository's owner or the factory. A pull request goes through the gates by itself")
         if item.data["state"] != "OPEN":
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
         self.about(item)
@@ -225,7 +228,8 @@ class Run(Work):
         self.open(item.title, f"{hidden(self.answer)}\n\nCloses #{item.number}.")
 
     def look_after(self):
-        """An agent that starts by itself."""
+        """An agent that starts by itself. Nobody waits for it, so when it can't do its job, an issue says so until it can again."""
+        self.by_itself = True
         if (self.folder / "run").is_file():  # a job for a script alone
             self.answer = self.script("run") or ""
             return self.done("done")
@@ -233,10 +237,10 @@ class Run(Work):
         self.record["looked"] = sha(BASE)
         self.checkout(BASE)
         command = self.settings["project"].get("full_check")
-        if self.folder.name == "tests" and command:  # no agent is paid to watch tests pass
+        if self.folder.name in TESTS and command:  # no agent is paid to watch tests pass
             wrong = self.full_check()
             if not wrong:
-                records.note_pass(self.start, command)
+                records.note_pass(self.start, command, self.name)
                 self.record.update(looked=self.start, tool="", model="")
                 return self.done("passed")
             asked += f"\n\n{wrong}"
@@ -252,9 +256,10 @@ class Run(Work):
         self.claimed = (branch, commit)  # so that it goes away again if there is no pull request for it
         self.vouch(commit)
         if self.item:  # before there is a pull request, or this issue would seem to have something new to say about it
-            self.tell_issue(f"{hidden(self.answer)}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number, self.pictures())
-        self.record["pull"] = flow.propose(branch, title, f"{text}\n\n{self.small_print()}")
+            self.tell_issue(f"{hidden(self.answer)}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number)
+        self.record["pull"] = flow.propose(branch, title, f"{text}{self.pictures()}\n\n{self.small_print()}")
         self.claimed = None
+        self.record["changed_factory"] = self.changed_factory
         self.done("proposed")
 
     def vouch(self, commit):
@@ -316,7 +321,7 @@ class Run(Work):
             raise Stuck(f"It comes from another repository, where the factory can't change it.\n\n{wrong}")
         asked, rules = self.whole_story(), shared("every-agent")
         if spoke:
-            beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in json.loads(gh("api", f"repos/{app().repository}/pulls/{pull.number}/comments?per_page=100"))]
+            beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
             wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + "\n".join(beside) if beside else "")) if w)
         self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
         self.checkout(pull.sha)
@@ -330,7 +335,7 @@ class Run(Work):
         self.finish(asked, rules)
         commit = self.deliver(pull.branch, pull.sha)
         self.vouch(commit)
-        self.reply(f"{hidden(self.answer)}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
+        self.reply(f"{hidden(self.answer)}{self.pictures()}\n\n{self.small_print()}\n\n{flow.FIXED}", spoke)
         self.done("fixed")
 
     def reply(self, text, spoke):
@@ -442,7 +447,7 @@ class Run(Work):
                 f"That was for #{story.number}, {hidden(story.title)}:\n\n{quoted(hidden(plain(story.body)))}\n\n<!-- factory: found {depth} -->")
         if asks:
             text += "\n\nThis is the third time in a row that a repair needed a repair, so the factory stops here. Answer in a comment, and it goes on."
-        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([flow.URGENT] if problem.get("serious") else [])))
+        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])))
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url
@@ -468,6 +473,8 @@ class Run(Work):
             self.git("merge", "--abort", check=False)
         start = self.git("rev-parse", "HEAD")
         where = f"This is about to be merged. `git diff {BASE}...HEAD` shows it."
+        if any(t.startswith(".factory/") for t in pull.touched()):
+            where += " It changes the factory that builds the product, in `.factory`. A change there that wasn't asked for is a serious problem."
         if clash:
             where += f" It conflicts with `{BASE}`." + (" If what both sides meant is clear, merge that, settle it and commit. Otherwise it is a problem, and you say so." if may else " That is a problem.")
         where += (f" If all that is wrong is small, at most {most} lines in files it already changes and no tests, repair it and commit, and leave it out of the problems."
@@ -520,17 +527,13 @@ class Run(Work):
         need = re.search(r"^\W*Needs a person:[\s*_]*(.+)", self.answer, re.M | re.S)  # not \W after the colon: it would eat the dashes a key starts with
         if need and not self.item:
             text = hidden(need[1].strip())
-            url = flow.ask(f"{self.name} asks: {text.splitlines()[0][:120]}", f"{text}\n\nAnswer in a comment, and the factory goes on.")
-            tell(f"*The {self.name} agent needs you:* {text}\n{url}")
+            title = f"{self.asks}{text.splitlines()[0][:120]}"
+            if title not in [i["title"] for i in flow.titled(title)]:
+                url = flow.ask(title, f"{text}{self.pictures()}\n\nAnswer in a comment, and the factory goes on.")
+                tell(f"*The {self.name} agent needs you:* {text}\n{url}")
 
-    def tell_issue(self, text, number, pictures=()):
-        text = f"{text.strip()}\n\n{self.small_print()}"
-        shown = [a for p in pictures for a in ("--attach", str(p))]
-        if not shown or flow.comment("issue", number, text, *shown, check=False).returncode:
-            if shown:  # GitHub lets only some apps upload
-                self.say(f"the pictures couldn't be added to #{number}. They are in {self.dir}")
-                text = text.replace("\n\n<sub>", f"\n\n(It made pictures, but GitHub didn't take them from this app. They are on {MACHINE}, in `{self.dir}`.)\n\n<sub>", 1)
-            flow.comment("issue", number, text)
+    def tell_issue(self, text, number):
+        flow.comment("issue", number, f"{text.strip()}{self.pictures()}\n\n{self.small_print()}")
 
     def stuck(self, why):
         """Says so where it is seen: to the person who asked, or for what is nobody's fault, only in the result."""
@@ -539,25 +542,57 @@ class Run(Work):
             self.tell_issue(f"**This didn't land.**\n\n{why}", self.item.number)
             tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {why[:1500]}\n{self.item.url}")
         elif self.pull and kind == "failed":
-            flow.comment("pr", self.pull.number, f"**This is waiting for you.**\n\n{why}\n\nAnswer in a comment, and the factory goes on.\n\n{self.small_print()}\n\n{flow.WAITING}")
+            flow.comment("pr", self.pull.number, f"**This is waiting for you.**\n\n{why}{self.pictures()}\n\nAnswer in a comment, and the factory goes on.\n\n{self.small_print()}\n\n{flow.WAITING}")
             tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {why[:1500]}\n{self.pull.url}")
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"
             flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", why)
+        elif self.by_itself and not flow.titled(self.cant, "open"):
+            url = flow.ask(self.cant, f"{why}\n\nIt tries again when it is due, and this is closed when that works. If the factory should change something, say so in a comment.")
+            tell(f"*{self.cant}:* {why[:1500]}\n{url}")
+
+    def works_again(self):
+        """Closes the issue that said it couldn't do its job."""
+        before = [r for r in records.runs() if r["agent"] == self.name and not r.get("trial") and r["run"] != self.id]
+        if self.by_itself and before and before[-1]["outcome"] == "stuck":
+            for issue in flow.titled(self.cant, "open"):
+                flow.comment("issue", issue["number"], "It works again.")
+                gh("issue", "close", str(issue["number"]))
 
     def pictures(self):
-        """The ones the agent made of its work. It keeps them out of the commits."""
-        shown = getattr(self, "place", self.dir) / ".git/show"
-        if shown.resolve() != shown:  # an agent led it somewhere else
-            return []
-        found = [p for p in sorted(shown.glob("*")) if p.suffix in (".png", ".jpg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]
-        return [shutil.copy(p, self.dir) for p in found if p.stat().st_mtime > self.started]
+        """What the agent made to look at, ready to go under what it says. GitHub takes uploads from a person, and answers 404 to an
+        app, so they are kept with the records and shown from there. Not being able to show them is no reason to stop."""
+        if self.shown is None:
+            self.shown, folder = "", getattr(self, "place", self.dir) / ".git/show"
+            if folder.resolve() != folder:  # an agent led it somewhere else
+                return ""
+            found = [p for p in sorted(folder.glob("*")) if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4") and p.is_file() and not p.is_symlink()]
+            found = [p for p in found if p.stat().st_mtime > self.started and p.stat().st_size <= PICTURE][:PICTURES]
+            kept, shown = {}, []
+            for n, path in enumerate(found, 1):
+                file, name = f"shown-{n}{path.suffix.lower()}", hidden(re.sub(r"[\W_]+", " ", path.stem).strip())
+                kept[f"{self.record['folder']}/{file}"] = Path(shutil.copy(path, self.dir / file))
+                shown.append(f"{'' if path.suffix.lower() == '.mp4' else '!'}[{name}]({SERVER}/{app().repository}/raw/{records.BRANCH}/{self.record['folder']}/{file})")
+            if kept:
+                try:
+                    records.add({}, kept)
+                    self.shown = "\n\n" + "\n\n".join(shown)
+                except Stuck as error:
+                    self.say(f"the pictures couldn't be kept: {error}")
+                    self.shown = f"\n\n(It made pictures, but they couldn't be put here. They are on {MACHINE}, in `{self.dir}`.)"
+        return self.shown
 
     def execute(self):
         for number in (signal.SIGTERM, signal.SIGINT):
             signal.signal(number, lambda *_: sys.exit("stopped"))
         try:
-            self.work()
+            try:
+                self.work()
+            except SystemExit as done:
+                if done.code == NOTHING:
+                    self.works_again()
+                raise
+            self.works_again()
             return 0
         except Stuck as stuck:
             print(hidden(str(stuck)), file=sys.stderr)

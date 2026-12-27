@@ -1,0 +1,3 @@
+Look for security problems in this product, and fix the real ones. Show that each is real before you change anything.
+Also check what this product depends on for known vulnerabilities. A script has gone through the lock files already, and what it found is below. Look at each of those, and check the rest with the usual tool for each language it uses: `cargo audit` for Rust, `npm audit` for Node, `pip-audit` for Python, `govulncheck` for Go, or `osv-scanner` for anything else.
+If the tool isn't there and the project uses `mise`, add it to the project with `mise use --pin`. Otherwise run it with `mise exec`, as in `mise exec cargo-audit -- cargo-audit audit`. If `mise` doesn't have it, use `osv-scanner`.

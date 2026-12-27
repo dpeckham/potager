@@ -1,17 +1,21 @@
 """The commands people type."""
 import re
 import subprocess
+import sys
 
 from . import dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, mirror, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, off, out, refresh, settings, sha
 from .loop import Loop
-from .run import Run, folder, summary
+from .run import Run, summary
 from .work import Work
 
 
 def main(args, usage):
     command, rest = (args[0], args[1:]) if args else ("", [])
     if not command:
+        if not agents():
+            print(NOTHING_ON, file=sys.stderr)
+            return 1
         LOCAL.mkdir(exist_ok=True)
         return Loop().serve()
     if command == "run" and rest:
@@ -23,7 +27,11 @@ def main(args, usage):
     return 0 if command in ("help", "--help", "-h") else 2
 
 
-OPTIONAL = {"style"}  # agents that come with the factory switched off, until a project adds them to factory.toml
+NOTHING_ON = """The factory has nothing enabled, so there is nothing for it to do.
+
+Every agent is off until you turn it on. They are in .factory/factory.toml, each with a line that says what it does:
+take the "# " away from each line of the ones you want, commit and push that, and start the factory again.
+`.factory/factory agents` lists what is on and what is off."""
 
 
 def show_agents(names=""):
@@ -33,21 +41,25 @@ def show_agents(names=""):
     told = {p.name for p in (HERE / "agents").iterdir() if p.is_dir() and not p.name.startswith("_")}
     alone = {name for name, setup in agents().items() if setup.get("when") in ("pull", "ready") and not setup.get("tool") and not folder(name).is_dir()}  # nothing to be told, and no script
     used = {folder(name).name for name in set(agents()) - alone}
-    wrong = told - used - OPTIONAL | used - told
-    if wrong:
-        raise Stuck(f"every agent needs [agents.NAME] in factory.toml and a folder agents/NAME. One is missing for: {', '.join(sorted(wrong))}")
+    if used - told:
+        raise Stuck(f"every agent in factory.toml needs a folder agents/NAME. It is missing for: {', '.join(sorted(used - told))}")
+    wide = max(map(len, agents()), default=0)
     for name, setup in agents().items():
         for key in ("about", "when"):
             if key not in setup:
                 raise Stuck(f"[agents.{name}] in factory.toml has no `{key}`")
         if not re.fullmatch(r"issue|pull|failed|ready|merged|main|\d+(\.\d+)?[mhdw]", setup["when"]):
             raise Stuck(f"[agents.{name}] in factory.toml: `when` is issue, pull, failed, ready, merged, main, or a time such as 1d")
+        if "label" in setup and (setup["when"] != "issue" or not isinstance(setup["label"], str)):
+            raise Stuck(f"[agents.{name}] in factory.toml: `label` is the name of one label, for an agent that starts when = \"issue\"")
         if setup.get("may_fix", "never") not in ("never", "trivial"):
             raise Stuck(f"[agents.{name}] in factory.toml: `may_fix` is never or trivial")
         if re.fullmatch(r"issue(-\d+)?", name) or name.endswith(flow.FIRST):
             raise Stuck(f"[agents.{name}] in factory.toml: an agent can't be called `issue` or `issue-1`, which is how claims on issues are named, or end in {flow.FIRST}")
         last = next((r for r in reversed(runs) if r["agent"] == name), None)
-        print(f"{name:<12} {setup['when']:<6} {setup.get('tool') or 'script':<7} {setup['about']}" + (f"\n{'':<12} last: {last['at']} {last['outcome']}" if last else ""))
+        print(f"{name:<{wide}} {setup['when']:<6} {setup.get('tool') or 'script':<7} {setup['about']}" + (f"\n{'':<{wide}} last: {last['at']} {last['outcome']}" if last else ""))
+    if off():
+        print(f"Off, until .factory/factory.toml turns them on: {', '.join(off())}")
 
 
 def status():
@@ -110,11 +122,15 @@ def release(version=""):
             print(f"  {c['commit'][:9]} {c['title']}{'' if c['measured'] else '   (not measured yet)'}{'   (not reviewed yet)' if c['reviewed'] is False else ''}")
         print(f"\n`factory release VERSION` releases {ready[:9] or 'nothing: no version has been measured yet'}.")
         full = settings()["project"].get("full_check")
-        if full and ready and not records.passed(ready, full):
+        missing = records.untested(ready, full) if full and ready else []
+        here, elsewhere = split_testers(missing)
+        if here:
             print(f"`full_check` hasn't passed on {ready[:9]}, so it is run first, and nothing is released if it fails.")
+        if elsewhere:
+            print(f"`full_check` hasn't passed on {ready[:9]} {elsewhere_needed(elsewhere)}")
         return 0
     if not ready:
-        raise Stuck("no version has been measured yet; `factory run measure` does that")
+        raise Stuck("no version has been measured yet; `factory run measure-it` does that")
     tag = "v" + version.lstrip("v")
     test_first(ready)
     command = settings()["project"].get("release")
@@ -133,19 +149,35 @@ def release(version=""):
 
 
 def test_first(commit):
-    """Nothing is released that `full_check` hasn't passed on."""
+    """Nothing is released that `full_check` hasn't passed on, on every kind of machine that a tests agent is for."""
     command = settings()["project"].get("full_check")
-    if not command or records.passed(commit, command):
+    if not command:
         return
-    work = Work("release")
-    try:
-        work.checkout(commit)
-        wrong = work.full_check()
-    finally:
-        work.close()
-    if wrong:
-        raise Stuck(f"{wrong}\n\nSo nothing was released")
-    records.note_pass(commit, command)
+    here, elsewhere = split_testers(records.untested(commit, command))
+    if here:
+        work = Work("release")
+        try:
+            work.checkout(commit)
+            wrong = work.full_check()
+        finally:
+            work.close()
+        if wrong:
+            raise Stuck(f"{wrong}\n\nSo nothing was released")
+        records.note_pass(commit, command)
+    if elsewhere:
+        raise Stuck(f"nothing was released: `full_check` hasn't passed on {commit[:9]} {elsewhere_needed(elsewhere)}")
+
+
+def split_testers(names):
+    """(those whose tests this machine can run, those for another kind of machine)."""
+    am = {*machine().get("is", [])}
+    here = [name for name in names if flow.runs_on(agents().get(name, {}), am)]
+    return here, [name for name in names if name not in here]
+
+
+def elsewhere_needed(names):
+    kinds = " and ".join(f"one that is `{kind}`" for kind in sorted({agents()[name]["on"] for name in names}))
+    return f"on {kinds}. Run `factory release VERSION` on such a machine: it runs the tests there first."
 
 
 def show_trials():

@@ -4,7 +4,7 @@
 [project]
 base       = "main"   # the branch work lands in
 check      = "python3 -m unittest discover tests/fast"  # the fast check, before anything lands
-full_check = "python3 -m unittest discover tests"  # every test, fast and slow. The `tests` agent runs it, and nothing is released that it hasn't passed on
+full_check = "python3 -m unittest discover tests"  # every test, fast and slow. The `run-all-tests` agent runs it, and nothing is released that it hasn't passed on
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
@@ -37,7 +37,7 @@ claude = "latest"
 codex  = "latest"
 pi     = "latest"
 
-# What no agent may do, whichever tool runs it. An agent can have more of these, as [[agents.NAME.deny]], but not fewer.
+# What no agent may do, whichever tool runs it. An agent can have more of these, as `deny` in its block, but not fewer.
 #   run  = "git push *"   a command. `*` stands for anything, also nothing
 #   edit = "docs/*"       files, from the top of the checkout. `*` goes into folders too
 #   why  = "..."          what the agent is told, so it does something else instead
@@ -47,7 +47,9 @@ pi     = "latest"
 run = "git push *"
 why = "Don't push. Commit your work, and a script checks it and lands it after you."
 
-# The agents. What each is told is in agents/NAME/prompt.md, after which comes agents/_shared. A script beside it called `before` says whether there is
+# The agents. All of them are off, and the factory does nothing until you turn one on: take the "# " away from each line of its block, from
+# `[agents.NAME]` down to the empty line. Put them back to turn it off again. `.factory/factory agents` lists what is on and what is off.
+# What each is told is in agents/NAME/prompt.md, after which comes agents/_shared. A script beside it called `before` says whether there is
 # anything to do, `after` acts on the answer and prints what to commit it with, and `run` does the job without an agent.
 #   when    = "issue"   somebody asks for something
 #             "pull"    a pull request is there, or changed. These are the gates to the base branch: every one of them has to say yes
@@ -58,122 +60,144 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 #   tool    = one of the launchers in tools/: claude, codex or pi
 #   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
 #   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
-#   folder  = "tests": uses the prompt and scripts of another agent, so that there can be a `tests-intel` and a `tests-arm`
+#   label   = "bug": for when = "issue". It takes the issues with this label, and the agents without one take the rest. If none is on for an issue, any other takes it
+#   folder  = "run-all-tests": uses the prompt and scripts of another agent, so that there can be a `run-all-tests-intel` and a `run-all-tests-arm`
 #   alone   = true: nothing else runs on the machine meanwhile
-#   changes = a pattern for the only files it may change
+#   deny    = what else it may not do, on top of [[deny]] above. It is told at once, but a shell command can get around `edit`
+#   changes = a pattern for the only files it may change. '(?!docs/)' is all but docs/. A script holds its work to this before it goes any further
 
-[agents.build]
+# --- Workers: they pick up issues and pull requests. They work together: `build-feature` and `fix-bug` open pull
+# requests, and without the others the rest is up to you. With only one of the two on, it takes every issue.
+# `merge-pr` merges whatever no check refused, so turn on `check-pr` with it, and `review-changes` if a change to .factory is ever to be merged without you.
+
+[agents.build-feature]
 about = "Builds what an issue asks for, and opens a pull request"
 when  = "issue"
 tool  = "claude"
 
-[agents.gate]         # for another kind of machine as well, add [agents.gate-intel] with on = "intel". `check` here would be another command than the project's
+[agents.fix-bug]
+about = "Makes the bug in an issue happen, fixes what causes it, and opens a pull request"
+when  = "issue"
+label = "bug"
+tool  = "claude"
+
+[agents.check-pr]     # for another kind of machine as well, add [agents.check-pr-intel] with on = "intel". `check` here would be another command than the project's
 about = "Runs the fast check on a pull request. A script, with no agent"
 when  = "pull"
 
-[agents.fix]
+[agents.revise-pr]
 about = "Repairs a pull request that was sent back, or changes it when a person asks"
 when  = "failed"
 tool  = "claude"
 tries = 2             # after so many repairs that weren't enough, it asks a person
 
-[agents.merge]
+[agents.merge-pr]
 about = "Merges what every gate said yes to. A script, with no agent"
 when  = "ready"
 
-[agents.review]
+[agents.review-changes]
 about        = "Reads what was merged, and files an issue for what is wrong. Another tool than the builder's, so that none judges its own work"
 when         = "merged"
 tool         = "codex"
 recheck      = { tool = "claude" }  # who looks at what this reviewer repaired itself
-before_merge = ["factory/tools/shield", "factory/tools/_policy.*", "factory/core/work.py", "factory/core/github.py"]
+before_merge = ["factory/tools/shield", "factory/tools/_policy.*", "factory/core/work.py", "factory/core/github.py"]  # always reviewed first, like a change to .factory
 may_fix      = "trivial"  # then it can make a small repair itself. "never" sends everything back. The dashboard shows how that works out
 fix_lines    = 20         # how much is small. It also can't touch tests, the check, or files that the pull request leaves alone
 
-[agents.guard]
+# --- Caretakers: each looks after one thing in the product, on its own. Turn on the ones you want. None may touch
+# the factory: `deny` tells them so, and `changes` holds them to it. `measure-it` is what a release is judged by, and nothing
+# can be released without it. `speed-it-up` needs it to see what got worse.
+
+[agents.revert-broken-main]
 about = "Takes out what broke the base branch, and asks for it to be built again. A script, with no agent"
 when  = "main"
 
-[agents.lookback]
-about = "Asks a person, once, whether letting the reviewer make small repairs is worth it. A script, with no agent"
-when  = "1d"
+[agents.run-all-tests]
+about   = "Runs the whole test suite, which is too slow for the path to main. An agent is only woken to repair what broke"
+when    = "1h"
+tool    = "claude"
+deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+changes = '(?!\.factory/)'
 
-[agents.docs]
-about = "Keeps the documentation true"
-when  = "1d"
-tool  = "claude"
+[agents.find-security-holes]
+about   = "Finds and repairs security problems"
+when    = "1d"
+tool    = "codex"
+deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+changes = '(?!\.factory/)'
 
-[[agents.docs.deny]]
-edit = ".factory/*"
-why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+# [agents.update-dependencies]
+# about   = "Brings what the product depends on up to date. One that breaks the product becomes an issue, assigned to the repository's owner"
+# when    = "1w"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+# changes = '(?!\.factory/)'
 
-[agents.security]
-about = "Finds and repairs security problems"
-when  = "1d"
-tool  = "codex"
+[agents.update-docs]
+about   = "Keeps the documentation true"
+when    = "1d"
+tool    = "claude"
+deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+changes = '(?!\.factory/)'
 
-[[agents.security.deny]]
-edit = ".factory/*"
-why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+[agents.tidy-up]
+about   = "Clears up after fast work"
+when    = "1w"
+tool    = "claude"
+deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+changes = '(?!\.factory/)'
 
-[agents.tests]
-about = "Runs the whole test suite, which is too slow for the path to main. An agent is only woken to repair what broke"
-when  = "1h"
-tool  = "claude"
+[agents.keep-it-on-brand]  # finds the project's style guide or writes one first, and holds the product to it afterwards
+about   = "Finds or writes the brand and style guide, and files an issue for where the product left it"
+when    = "1w"        # or "pull", to check every pull request against the guide
+tool    = "claude"
+deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+changes = '(?!\.factory/)'
+# guide_dir   = "docs/style-guide"
+# sources     = ["https://example.com"]  # outside places that show the brand
 
-[[agents.tests.deny]]
-edit = ".factory/*"
-why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
-
-[agents.tidy]
-about = "Clears up after fast work"
-when  = "1w"
-tool  = "claude"
-
-[[agents.tidy.deny]]
-edit = ".factory/*"
-why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
-
-[agents.style]
-about = "Writes the brand and style guide, and finds where the product left it"
-when  = "1w"
-tool  = "claude"
-
-[[agents.style.deny]]
-edit = ".factory/*"
-why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
-
-[agents.measure]
+[agents.measure-it]
 about = "Runs every probe on what just landed. A script, with no agent"
 when  = "main"
 alone = true          # beside a build, everything seems slow
 
-[agents.performance]
-about = "Wins back what got slower, bigger or hungrier. Runs only when a number got worse"
-when  = "main"
-tool  = "claude"
+[agents.speed-it-up]
+about   = "Wins back what got slower, bigger or hungrier when it lands. Once a week, it looks for the next thing to make faster"
+when    = "main"
+tool    = "claude"
+deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+changes = '(?!\.factory/)'
 
-[[agents.performance.deny]]
-edit = ".factory/*"
-why  = "The product is factory/, not .factory/. Edit files in factory/ instead."
+# [agents.optimize-external-api-use]
+# about   = "Finds calls to external APIs that are repeated or get more than is needed, before they become a surprise bill"
+# when    = "1w"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
+# changes = '(?!\.factory/)'
 
-[agents.improver]
+# --- Factory improvers: they work on the factory itself. The three about trials belong together. The retrospective is about `may_fix` of `review-changes`.
+
+[agents.propose-factory-trial]
 about   = "Looks for ways to make the factory better, and proposes a trial"
 when    = "1w"
 tool    = "claude"
 changes = '\.factory/trials/'
 
-[agents.trial]
+[agents.run-factory-trial]
 about = "Does a finished job again with a trial's setup, to compare. A script that starts the builder"
 when  = "main"
 
-[agents.judge]
+[agents.judge-factory-trial]
 about   = "Decides which trials become the factory"
 when    = "1d"
 tool    = "codex"
 changes = '\.factory/'
 
+[agents.conduct-factory-retrospective]
+about = "Asks a person, once, whether letting the reviewer make small repairs is worth it. A script, with no agent"
+when  = "1d"
+
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "eba06b710986f7526330fe0bd364345caf8e30f3"
+commit  = "e1ffa4ca8a264d97c8961a4b8ae7f09ced8089d5"  # the commit it was copied from
