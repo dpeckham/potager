@@ -42,4 +42,5 @@ A pull request that changes `.factory` can only change the factory's own files, 
 - **A direction,** such as "use Codex for builds": pause first, once. It will affect everything built from now on. Tell them what else it
   changes, and what the project's history shows: is this a pattern or did it happen once, and has it been tried before? If there isn't enough
   history to tell, say that. Then ask: run it alongside the factory as it is and switch when it proves better, or switch now? Suggest the first
-  unless the history says otherwise. Their answer is final. Put it in the issue.
+  unless the history says otherwise. Only another tool, model, effort or prompt for an agent that builds can run alongside, and every job is then paid for
+  twice. `HOW` in `.factory/core/trials.py` says what such a trial looks like. Their answer is final. Put it in the issue.
