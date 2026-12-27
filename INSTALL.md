@@ -138,13 +138,16 @@ protected, add `factory/check-pr-intel` to the checks it requires.
    | `fix` | `revise-pr` | `style` | `keep-it-on-brand` |
    | `merge` | `merge-pr` | `measure` | `measure-it` |
    | `review` | `review-changes` | `performance` | `speed-it-up` |
-   | `guard` | `revert-broken-main` | `improver` | `propose-factory-trial` |
+   | `guard` | `revert-broken-main` | `improver` | `conduct-factory-retrospective` |
    | `tests` | `run-all-tests` | `trial` | `run-factory-trial` |
-   | `security` | `find-security-holes` | `judge` | `judge-factory-trial` |
+   | `security` | `find-security-holes` | `judge` | gone: see below |
    | `docs` | `update-docs` | `lookback` | `conduct-factory-retrospective` |
 
    `fix-bug` is new. Without it, the builder goes on taking bugs too. `packaging` is no longer part of the factory: put the command that packages the product in
    `full_check`, where a script runs it, and take the agent out if the person agrees.
+
+   `improver`, `judge` and `lookback` are now one agent, which changes nothing: it files an issue with what it suggests, and the person decides. A trial is judged by its
+   numbers, in `run-factory-trial`. Take `improver` and `judge` out, and give `lookback` the new settings and folder. A trial that is running goes on.
 
    If there is a `docs/style-guide/AGENTS.md`, it is now called `STYLE_RULES.md`, which is where the builder looks. Rename it, and what links to it, in a pull request of
    its own: a change can't be to both the factory and the product.

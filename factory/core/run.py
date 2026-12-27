@@ -183,7 +183,7 @@ class Run(Work):
         if self.unchanged(self.start):
             return False
         self.finish(asked, rules)
-        return True
+        return bool(mirror("diff", "--name-only", f"{self.base}...{self.head}"))  # what was sent back can have been taken out altogether
 
     def unchanged(self, since):
         return self.git("rev-parse", "HEAD") == since and not self.git("status", "--porcelain")

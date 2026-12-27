@@ -362,21 +362,15 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.assertEqual(self.go_on()[0], ["review-changes", "merge-pr", "review-changes"])
         self.assertEqual(self.main("app"), "one\nboth")
 
-    def test_a_person_is_reminded_once_to_look_back(self):
-        script = """
+    def test_small_repairs_by_the_reviewer_are_looked_back_at(self):
+        self.python("""
 from core import basics, records
 basics.refresh()
 at = f'{records.today()}T00:00:00Z'
-rows = [{'run': f'r{n}', 'agent': 'review-changes', 'at': at, 'landed': at, 'seconds': 60, 'outcome': 'passed', 'folder': f'days/x/{n}', 'pull': n, 'tidied': 'kept' if n % 3 else 'refused'} for n in range(COUNT)]
-records.add({'runs': rows})"""
-        self.python(script.replace("COUNT", "9"))
-        self.run_("run", "conduct-factory-retrospective", code=10)
-        self.python(script.replace("COUNT", "1"))
+rows = [{'run': f'r{n}', 'agent': 'review-changes', 'at': at, 'landed': at, 'seconds': 60, 'outcome': 'passed', 'folder': f'days/x/{n}', 'pull': n, 'tidied': 'kept' if n % 3 else 'refused'} for n in range(10)]
+records.add({'runs': rows})""")
+        self.agent('grep -q "scripts took 6 of them, and refused 4" "$FACTORY_RUN_DIR/prompt.md"; say "Nothing worth your time"')
         self.run_("run", "conduct-factory-retrospective")
-        issue = self.github()["issue"]["8"]
-        self.assertIn("tried 10 small repairs", issue["body"])
-        self.assertIn(8, self.board()["you"])
-        self.run_("run", "conduct-factory-retrospective", code=10)
 
     # --- the base branch stays good
 

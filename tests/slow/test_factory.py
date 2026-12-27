@@ -515,12 +515,15 @@ say $'Updated serde.\\n\\n## Couldn\\'t update tokio from 1.0 to 2.0\\n\\nIt doe
             self.assertNotIn("first-part", report)
         self.assertIn("(hidden)\nthen rotate it", issue["body"])
 
-    def test_a_better_builder_is_proven_and_promoted(self):
+    def try_out(self, cost):
+        """Eight jobs, and a trial of a model that costs this much. The builder's costs 2. An issue about the trial has the builder put it away."""
         issues = {str(n): {"title": f"Add {n}"} for n in range(11, 19)}
         self.github(issue=issues)
-        self.agent('''case "$FACTORY_MODEL" in cheap) COST=1;; *) COST=2;; esac
-if grep -q "each trial" "$FACTORY_RUN_DIR/prompt.md"; then say 'I decide: [{"trial": "cheap", "decision": "promote", "why": "Half the cost."}]'; exit 0; fi
-date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usage.json"''')
+        self.agent(f'''if grep -q "The trial cheap is over" "$FACTORY_RUN_DIR/prompt.md"; then
+  if grep -q "Yes, please" "$FACTORY_RUN_DIR/prompt.md"; then sed -i 's/^\\[agents.build-feature\\]/&\\nmodel = "cheap"/' .factory/factory.toml; fi
+  mkdir -p .factory/trials/done; git mv .factory/trials/cheap .factory/trials/done/cheap; echo "Decided." > .factory/trials/done/cheap/decision.md; keep decided; exit 0; fi
+case "$FACTORY_MODEL" in cheap) COST={cost};; *) COST=2;; esac
+date +%N >> new; keep x; echo "{{\\"cost_usd\\": $COST}}" > "$FACTORY_RUN_DIR/usage.json"''')
         for n in issues:
             self.land(n)
         self.sh("git", "pull", "-q", "origin", "main")
@@ -528,19 +531,51 @@ date +%N >> new; keep x; echo "{\\"cost_usd\\": $COST}" > "$FACTORY_RUN_DIR/usag
         trial.mkdir()
         (trial / "trial.toml").write_text('hunch = "A cheap model is good enough"\nagent = "build-feature"\nbetter = "cost_usd"\nchange = { model = "cheap" }\n')
         self.commit("a trial")
-        self.run_("run", "run-factory-trial")
-        self.assertIn("not yet", self.run_("trials"))
-        self.run_("run", "judge-factory-trial")  # it says promote, but that isn't proven
-        before = self.main(".factory/factory.toml")
-        self.assertNotIn("cheap", before)
+        before = max(map(int, self.github()["issue"]))
         for _ in range(7):
             self.run_("run", "run-factory-trial")
+        self.assertIn("not yet", self.run_("trials"))
+        self.assertEqual(max(map(int, self.github()["issue"])), before)  # nobody hears of it before it is over
+        self.run_("run", "run-factory-trial")
         self.run_("run", "run-factory-trial", code=10)
-        self.assertIn("PROVEN", self.run_("trials"))
-        self.run_("run", "judge-factory-trial")
+        found = [(n, i) for n, i in self.github()["issue"].items() if i["title"] == "The trial cheap is over"]
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def test_a_better_builder_is_proven_and_a_person_decides(self):
+        number, issue = self.try_out(1)
+        self.assertIn("PROVEN", issue["body"])
+        self.assertEqual((issue["labels"], issue["assignees"]), ([], ["dana"]))
+        self.assertEqual(self.go_on(but=("review-changes",))[0], [])  # it waits for the person
+        before = self.main(".factory/factory.toml")
+        self.person_says("Yes, please", number)
         self.go_on()  # it changes the factory, so it is reviewed before it is merged
         self.assertEqual(set(self.main(".factory/factory.toml").splitlines()) - set(before.splitlines()), {'model = "cheap"'})
-        self.assertIn("Half the cost", self.main(".factory/trials/done/cheap/decision.md"))
+        self.assertIn("Decided", self.main(".factory/trials/done/cheap/decision.md"))
+
+    def test_a_worse_builder_is_put_away_without_asking(self):
+        number, issue = self.try_out(3)
+        self.assertIn("It proved worse", issue["body"])
+        before = self.main(".factory/factory.toml")
+        self.go_on()
+        self.assertEqual(self.main(".factory/factory.toml"), before)
+        self.assertIn("Decided", self.main(".factory/trials/done/cheap/decision.md"))
+
+    def test_the_factory_looks_back_and_suggests_one_thing_at_a_time(self):
+        self.agent("echo two >> app; keep two")
+        self.land()
+        self.agent("""if [ $TURN = 1 ]; then grep -q "| build-feature | 1 | 1 | 0 |" "$FACTORY_RUN_DIR/prompt.md"; echo x >> .factory/note; keep x; else git rm -q .factory/note; keep y; fi
+say $'Looked back.\\nNeeds a person: Use a cheaper model\\n\\nIt would save half.'""")
+        self.run_("run", "conduct-factory-retrospective")
+        self.assertEqual((self.records()[-1]["outcome"], len(self.records()[-1]["turns"])), ("nothing", 2))  # it may change nothing at all
+        found = [(n, i) for n, i in self.github()["issue"].items() if i["title"] == "conduct-factory-retrospective asks: Use a cheaper model"]
+        self.assertEqual([(i["labels"], i["assignees"]) for _, i in found], [([], ["dana"])])
+        self.assertIn("It would save half", found[0][1]["body"])
+        self.sh("git", "pull", "-q", "origin", "main")
+        self.grow("three\n")
+        self.assertIn("still waiting for an answer", self.run_("run", "conduct-factory-retrospective", code=10))
+        self.person_says("Do it", found[0][0])
+        self.assertIn(["build-feature", found[0][0]], self.jobs())
 
     def test_the_loop_builds_what_is_asked_and_waits_when_it_asked(self):
         self.github(issue={"7": {"title": "Add two"}, "8": {"title": "Unclear"}})
@@ -843,7 +878,7 @@ if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
             graph = next(g for g in data["graphs"] if (g["of"], g["name"]) == ("request", name))
             self.assertEqual([len(graph[size]) for size in ("month", "day", "week")], [1, 1, 1])
             self.assertGreater(graph["day"][0]["value"], 0)
-        self.assertRegex(self.sh("env", "PYTHONPATH=.factory", "FACTORY_AGENT=propose-factory-trial", ".factory/agents/propose-factory-trial/before"), r"Time: AI [\d.]+m \(\d+%\), programs .*testing")
+        self.assertRegex(self.sh("env", "PYTHONPATH=.factory", "FACTORY_AGENT=conduct-factory-retrospective", ".factory/agents/conduct-factory-retrospective/before"), r"Time: AI [\d.]+m \(\d+%\), programs .*testing")
 
     def test_a_setting_for_phases_that_means_nothing_is_found_early(self):
         config = self.project / ".factory/factory.toml"
