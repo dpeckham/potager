@@ -15,8 +15,8 @@ import time
 import urllib.parse
 import webbrowser
 
-from .basics import APPS, HERE, LOCAL, Stuck, key_of, needs, repository, settings, with_setting
-from .github import SERVER, App, Refused, ask
+from .basics import APPS, HERE, LOCAL, Stuck, key_of, lock, needs, repository, settings, with_setting
+from .github import SERVER, App, Missing, Refused, ask
 
 LONGEST = 34  # GitHub takes no longer name for an app
 PATIENCE = 3600  # seconds. A code from GitHub is good for as long
@@ -28,13 +28,16 @@ class Making:
 
     def __init__(self, who, extra):
         self.who, self.key, self.needs = who, key_of(who), {**needs(who), **extra}
-        self.state, self.slug, self.wrong, self.done = secrets.token_urlsafe(24), "", "", False
+        self.given = LOCAL / f"new-{who}.json"  # what GitHub said about the new app, until all of it is where it belongs
+        self.state, self.slug, self.wrong, self.installed, self.done = secrets.token_urlsafe(24), "", "", False, False
         self.busy = threading.Lock()
-        if self.client_id() and not self.key.is_file():
+        if self.given.is_file():
+            self.settle()
+        elif self.client_id() and not self.key.is_file():
             raise Stuck(f"factory.toml names the {who} already, but its private key isn't at {self.key}. Generate one on the app's page on GitHub, and put it there")
-        if not self.client_id() and self.key.exists():
+        elif not self.client_id() and self.key.exists():
             raise Stuck(f"{self.key} is there already, and factory.toml doesn't name the {who} it belongs to. Fill in `{APPS[who]}` under [github], or move the key away")
-        if self.client_id():
+        elif self.client_id():
             try:
                 self.slug = self.app().ask("/app", self.app().proof())["slug"]
             except Refused as refused:
@@ -51,42 +54,76 @@ class Making:
         return {"name": called, "url": f"{SERVER}/{repository()}", "redirect_url": back, "public": False, "default_events": [], "default_permissions": self.needs}
 
     def make(self, code):
-        """Trades the code for the app and its key, and saves both."""
+        """Trades the code for the app and its key. GitHub gives them once, so they are saved together before anything else can go wrong."""
         with self.busy:
             if self.slug:  # the page was loaded again
                 return
-            if not re.fullmatch(r"[\w-]+", code):
-                raise Refused("GitHub sent no code that can be used")
-            made = ask(f"/app-manifests/{code}/conversions", body={}, why={404: "GitHub doesn't know this code any more. Press the button again"})
-            owner = repository().split("/")[0]
-            if made["owner"]["login"].lower() != owner.lower():
-                raise Refused(f"the app belongs to {made['owner']['login']}, so it can't be installed on {repository()}. Delete it, sign in to GitHub as {owner}, and press the button again")
-            path = HERE / "factory.toml"
-            named = with_setting(path.read_text(), "github", APPS[self.who], made["client_id"])
-            self.key.parent.mkdir(parents=True, exist_ok=True)
-            with open(os.open(self.key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
-                file.write(made["pem"])
-            path.write_text(named)
-            self.slug, self.wrong = made["slug"], ""
+            if not self.given.is_file():
+                if not re.fullmatch(r"[\w-]+", code):
+                    raise Refused("GitHub sent no code that can be used")
+                made = ask(f"/app-manifests/{code}/conversions", body={}, why={404: "GitHub doesn't know this code any more. Press the button again"})
+                owner = repository().split("/")[0]
+                if made["owner"]["login"].lower() != owner.lower():
+                    raise Refused(f"the app belongs to {made['owner']['login']}, so it can't be installed on {repository()}. Delete it, sign in to GitHub as {owner}, and press the button again")
+                private(self.given, json.dumps({part: made[part] for part in ("client_id", "slug", "pem")}))
+            self.settle()
+
+    def settle(self):
+        """Puts the key and the client ID where they belong. It can be done again after it was cut short."""
+        made = json.loads(self.given.read_text())
+        try:
+            if not self.key.exists():
+                self.key.parent.mkdir(parents=True, exist_ok=True)
+                private(self.key, made["pem"])
+            elif self.key.read_text() != made["pem"]:
+                raise Stuck(f"another key is at {self.key}. Move it away")
+            with lock("apps"):  # the other app's name goes in the same file
+                path = HERE / "factory.toml"
+                path.write_text(with_setting(path.read_text(), "github", APPS[self.who], made["client_id"]))
+        except (Stuck, OSError) as error:
+            raise Stuck(f"the {self.who} is made, but not all of it could be put in place: {error}. Nothing is lost: it is in {self.given}. Repair this, and run `.factory/factory apps` again")
+        self.given.unlink()
+        self.slug, self.wrong = made["slug"], ""
 
     def look(self):
-        """Is it installed by now? Until it is, GitHub says that it doesn't know it here."""
+        """Is it installed by now, with what it needs?"""
         if self.slug and not self.done:
-            with contextlib.suppress(Refused):
-                self.app().ask(f"/repos/{repository()}/installation", self.app().proof())
-                self.done = True
+            try:
+                missing = self.app().lacks(self.needs)
+                self.installed, self.done = True, not missing
+                self.wrong = f"It lacks permissions: {', '.join(missing)}. Add them, and then accept them where it is installed." if missing else ""
+            except Missing:
+                self.wrong = ""  # not installed yet
+            except Refused as refused:
+                self.wrong = str(refused)
         return self.done
 
     def shown(self, back):
         say = f"<h2>The {self.who}</h2><p>{ABOUT[self.who]}</p>" + (f"<p class=wrong>{html.escape(self.wrong)}</p>" if self.wrong else "")
         if self.done:
             return say + "<p>✓ Made and installed.</p>"
+        if self.installed:
+            return say + f'<a class=button target=_blank href="{html.escape(f"{SERVER}/settings/apps/{urllib.parse.quote(self.slug)}/permissions")}">Change its permissions</a>'
+        if self.given.is_file():
+            return say
         if self.slug:
             there = f"{SERVER}/apps/{urllib.parse.quote(self.slug)}/installations/new"
             return say + f'<p>✓ Made.</p><a class=button target=_blank href="{html.escape(there)}">Install it</a><p>Choose <b>Only select repositories</b>, and then <b>{html.escape(repository())}</b>.</p>'
         manifest = html.escape(json.dumps(self.described(back)))
         return say + (f'<form method=post action="{html.escape(SERVER)}/settings/apps/new?state={self.state}"><input type=hidden name=manifest value="{manifest}">'
                       "<button class=button>Make it on GitHub</button></form><p>GitHub shows its name, which you can change, and asks you to confirm.</p>")
+
+
+def private(path, text):
+    """Writes a file that only this person can read. It is there whole, or not at all."""
+    part = path.with_name(path.name + ".part")
+    part.unlink(missing_ok=True)
+    try:
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+            file.write(text)
+        part.rename(path)
+    finally:
+        part.unlink(missing_ok=True)  # no half of a key stays behind
 
 
 ABOUT = {"builder": "It writes: branches, pull requests and comments.",
@@ -111,7 +148,7 @@ def make_apps(*args):
 
     def far():
         """How far each is. The page asks, and shows itself again when this changes."""
-        return [[bool(m.slug), m.done] for m in makings]
+        return [[bool(m.slug), m.done, m.wrong] for m in makings]
 
     def ready():
         return all([m.look() for m in makings])
@@ -128,7 +165,7 @@ def make_apps(*args):
             now = far()
             if path == "/far":
                 return self.give("application/json", json.dumps(now))
-            over = all(done for _, done in now)
+            over = all(done for _, done, _ in now)
             end = "<p><b>Both are ready.</b> You can close this page.</p>" if over else ""
             self.give("text/html", PAGE % ("".join(m.shown(f"http://localhost:{port}/made") for m in makings) + end, json.dumps(now)))
             if over:
@@ -165,7 +202,7 @@ def make_apps(*args):
         address = f"http://localhost:{port}/"
         print(f"make the factory's apps at {address}", flush=True)
         if "--quiet" not in args:
-            webbrowser.open(address)
+            threading.Thread(target=webbrowser.open, args=(address,), daemon=True).start()  # one in the terminal returns only when it is closed
         with contextlib.suppress(KeyboardInterrupt):
             until = time.time() + PATIENCE
             while not ready() and time.time() < until:
@@ -174,7 +211,8 @@ def make_apps(*args):
                 seen.wait(3 * LOOK)
         server.shutdown()
     if not all(m.done for m in makings):
-        raise Stuck("the apps aren't ready yet. What was made is saved: run `.factory/factory apps` again to go on")
+        why = "".join(f"\nThe {m.who}: {m.wrong}" for m in makings if m.wrong)
+        raise Stuck(f"the apps aren't ready yet. What was made is saved: run `.factory/factory apps` again to go on{why}")
     print("Both apps are made and installed. Commit .factory/factory.toml, which names them. Their keys stay on this machine.\n"
           "`.factory/factory check` says whether they can do what they need to.")
     return 0

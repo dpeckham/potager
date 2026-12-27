@@ -22,6 +22,10 @@ class Refused(Exception):
     """The app can't be used. The message says what a person has to do."""
 
 
+class Missing(Refused):
+    """GitHub doesn't know it, or not yet."""
+
+
 def ask(path, bearer="", body=None, why=None):
     """One question to GitHub. `why` says what an error means here: {code: message}."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "factory", "Content-Type": "application/json"}
@@ -32,7 +36,7 @@ def ask(path, bearer="", body=None, why=None):
         with urllib.request.urlopen(request, timeout=30) as answer:
             return json.load(answer)
     except urllib.error.HTTPError as error:
-        raise Refused((why or {}).get(error.code, f"GitHub answered {error.code} to {path}")) from None
+        raise (Missing if error.code == 404 else Refused)((why or {}).get(error.code, f"GitHub answered {error.code} to {path}")) from None
     except (OSError, ValueError) as error:
         raise Refused(f"couldn't reach GitHub: {error}") from None
 

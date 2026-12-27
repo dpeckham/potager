@@ -1,4 +1,5 @@
 """Making the factory's GitHub Apps, with a fake GitHub and the test as the person's browser."""
+from concurrent.futures import ThreadPoolExecutor
 import html
 import json
 from pathlib import Path
@@ -77,6 +78,7 @@ class Apps(Case):
         self.assertEqual(len(self.config.read_text().splitlines()), len(before.splitlines()))
         for key in self.keys.values():
             self.assertEqual((key.stat().st_mode & 0o777, key.read_text()), (0o600, github_app.KEY.read_text()))
+        self.assertEqual({p.name for p in self.local.iterdir() if "PRIVATE KEY" in (p.read_text() if p.is_file() else "")}, {k.name for k in self.keys.values()})  # and no other copy
         self.run_("check")
         self.assertIn("Both apps are made and installed", self.run_("apps", "--quiet"))
 
@@ -90,7 +92,7 @@ class Apps(Case):
             self.assertIn("/apps/demo-factory/installations/new", self.get())
             self.assertEqual([*self.forms()], ["approver"])
             self.press("approver")
-            self.assertEqual(json.loads(self.get("far")), [[True, False], [True, False]])
+            self.assertEqual(json.loads(self.get("far")), [[True, False, ""], [True, False, ""]])
         self.ends()
 
     def test_what_did_not_come_from_its_page_is_refused(self):
@@ -118,6 +120,48 @@ class Apps(Case):
     def test_an_app_without_its_key_is_not_made_again(self):
         self.config.write_text(self.config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"'))
         self.assertIn("Generate one", self.run_("apps", "--quiet", code=1))
+
+    def test_a_new_app_is_not_lost_when_it_cannot_be_put_in_place(self):
+        machine = self.local / "machine.toml"
+        machine.write_text('[github]\nprivate_key = "/dev/null/key.pem"\n')
+        self.start()
+        page = self.press("builder")
+        self.assertIn("Nothing is lost", page)
+        self.assertEqual([*self.forms()], ["approver"])  # no button that would make a second one
+        self.assertEqual((self.local / "new-builder.json").stat().st_mode & 0o777, 0o600)
+        self.running.kill()
+        self.running.wait()
+        machine.unlink()
+        self.start()
+        self.assertEqual(self.named(), (github_app.CLIENT, ""))
+        self.assertEqual(self.keys["builder"].read_text(), github_app.KEY.read_text())
+        self.assertFalse((self.local / "new-builder.json").exists())
+
+    def test_what_was_cut_short_between_the_key_and_the_name_is_finished(self):
+        (self.local / "new-builder.json").write_text(json.dumps({"client_id": github_app.CLIENT, "slug": "demo-factory", "pem": github_app.KEY.read_text()}))
+        self.keys["builder"].write_text(github_app.KEY.read_text())
+        self.start()
+        self.assertEqual(self.named(), (github_app.CLIENT, ""))
+
+    def test_both_at_the_same_moment_are_both_kept(self):
+        with mock.patch.object(github_app, "INSTALLED", ()):
+            self.start()
+            states = {who: state for who, (state, _) in self.forms().items()}
+            github_app.CODES.update({f"code-{who}": MADE[who] for who in MADE})
+            with ThreadPoolExecutor() as pool:
+                list(pool.map(lambda who: self.get(f"made?code=code-{who}&state={states[who]}"), MADE))
+        self.assertEqual(self.named(), (github_app.CLIENT, github_app.APPROVER))
+
+    def test_it_says_what_an_app_lacks(self):
+        for key in self.keys.values():
+            key.write_text(github_app.KEY.read_text())
+        self.config.write_text(self.config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
+        self.start("--workflows")
+        page = self.get()
+        self.assertIn("It lacks permissions: workflows (write)", page)
+        self.assertIn("/settings/apps/demo-factory/permissions", page)
+        with mock.patch.dict(github_app.MAY, workflows="write"):
+            self.assertIn("Both apps are made and installed", self.ends())
 
     def test_agents_may_change_workflows_only_when_asked(self):
         self.start("--workflows")
