@@ -1,5 +1,6 @@
 """The way from a request to the base branch: gates, repairs, merging and reviews, on one machine and on several."""
 import json
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -275,9 +276,9 @@ class Flow(case.Case):
         self.github(protected=True, issue={"7": {"title": "Add two"}})
         self.agent("echo two >> app; keep two", reviewer=f"echo not-kept >> app; keep x; say 'I looked. {PROBLEM % 'true'}'")
         self.land()
-        self.assertEqual(self.go_on(but=("build-feature",))[0], ["review-changes"])
+        self.assertEqual(self.go_on(but=("fix-bug",))[0], ["review-changes"])
         issue = self.github()["issue"]["9"]
-        self.assertEqual({x["name"] for x in issue["labels"]}, {"factory:work", "factory:urgent"})
+        self.assertEqual({x["name"] for x in issue["labels"]}, {"factory:work", "factory:urgent", "bug"})
         for needed in ("twice", "cat app", "#8", "Add two"):
             self.assertIn(needed, issue["body"])
         self.assertNotIn("not-kept", self.main("app"))
@@ -285,11 +286,11 @@ class Flow(case.Case):
         data = self.github()
         data["issue"]["4"] = {"title": "Older, and not urgent"}
         self.github(**data)
-        self.assertEqual(self.jobs(), [["build-feature", "9"], ["build-feature", "4"]])
+        self.assertEqual(self.jobs(), [["fix-bug", "9"], ["build-feature", "4"]])
 
     def test_repairs_of_repairs_end_with_a_person(self):
         self.agent("date +%N >> app; keep x", reviewer=f"say '{PROBLEM % 'false'}'")
-        self.assertEqual(self.go_on()[0], ["build-feature", "merge-pr", "review-changes"] * 3)
+        self.assertEqual(self.go_on()[0], ["build-feature", "merge-pr", "review-changes"] + ["fix-bug", "merge-pr", "review-changes"] * 2)
         last = self.github()["issue"][max(self.github()["issue"], key=int)]
         self.assertEqual(last["labels"], [])
         self.assertIn("third time in a row", last["body"])
@@ -381,7 +382,7 @@ records.add({'runs': rows})"""
 
     def test_what_breaks_the_base_comes_out_and_is_asked_for_again(self):
         self.agent("exit 1")
-        self.run_("run", "undo-breakage", code=10)
+        self.run_("run", "revert-broken-main", code=10)
         (self.project / "app").write_text("one\nbad\n")
         self.sh("git", "commit", "-qm", "Somebody was in a hurry", "app")
         self.sh("git", "push", "-q", "origin", "HEAD:main")
@@ -389,8 +390,8 @@ records.add({'runs': rows})"""
         self.sh("git", "add", "later")
         self.sh("git", "commit", "-qm", "Later")
         self.sh("git", "push", "-q", "origin", "HEAD:main")
-        self.run_("run", "undo-breakage")
-        self.run_("run", "undo-breakage", code=10)  # it is on its way out already
+        self.run_("run", "revert-broken-main")
+        self.run_("run", "revert-broken-main", code=10)  # it is on its way out already
         self.assertEqual(self.jobs(), [["check-pr", "8"], ["build-feature", "7"]])
         self.assertEqual(self.go_on(but=("review-changes", "build-feature"))[0], ["check-pr", "merge-pr"])
         self.assertEqual((self.main("app"), self.main("later")), ("one", "fine"))
@@ -455,7 +456,7 @@ records.add({'runs': rows})"""
         intel = self.another_machine("old-mac", "intel")
         self.github(issue={"7": {"title": "Any"}, "8": {"title": "Intel", "labels": [{"name": "on:intel"}]}})
         self.assertEqual((self.jobs(), self.jobs(intel)), ([["build-feature", "7"]], [["build-feature", "7"], ["build-feature", "8"]]))
-        self.setting(('when  = "issue"', 'when  = "issue"\non    = "arm"'))
+        self.setting(('when  = "issue"\ntool', 'when  = "issue"\non    = "arm"\ntool'))
         self.sh("git", "checkout", "-q", "--", ".", cwd=intel)
         self.sh("git", "pull", "-q", "origin", "main", cwd=intel)
         self.assertEqual((self.jobs(), self.jobs(intel)), ([["build-feature", "7"]], []))
@@ -499,6 +500,24 @@ for code in (TAKEN, 0):
         self.assertEqual(self.looks(), [["check-pr", "9"], ["build-feature", "11"]])
         script = "from core.loop import Loop; l = Loop(); did = []\nl.running = {('build-feature', '1'): None, ('build-feature', '2'): None}\ndef start(*w): did.append(w); l.running[w] = None\nl.start = start; l.look(); print(did)"
         self.assertEqual(self.python(script), "[('check-pr', '9')]")
+
+    def test_a_bug_goes_to_the_agent_for_bugs(self):
+        bug = {"title": "It crashes", "labels": [{"name": "bug"}]}
+        self.github(issue={"7": {"title": "Add two"}, "8": bug}, protected=True)
+        self.assertEqual(self.jobs(), [["build-feature", "7"], ["fix-bug", "8"]])
+        self.agent("echo two >> app; keep two")
+        self.run_("run", "fix-bug", "8")
+        data = self.github()
+        data["issue"]["8"]["labels"] = []  # who built it is known all the same
+        self.github(**data)
+        self.go_on(but=("review-changes", "build-feature"))
+        self.assertEqual(self.records()[-1]["by"], "fix-bug")
+        self.github(issue={"7": {"title": "Add two"}, "8": bug})
+        config = self.project / ".factory/factory.toml"
+        both = config.read_text()
+        for one, other in (("build-feature", "fix-bug"), ("fix-bug", "build-feature")):  # one that is on alone takes everything
+            config.write_text(re.sub(rf"^\[agents\.{other}\].*?\n\n", "", both, flags=re.S | re.M))
+            self.assertEqual(self.jobs(), [[one, "7"], [one, "8"]])
 
     def test_two_agents_can_share_a_folder(self):
         self.setting(("[agents.update-docs]", '[agents.update-docs-arm]\nabout = "x"\nwhen = "1d"\ntool = "fake"\nfolder = "update-docs"\n\n[agents.update-docs]'))

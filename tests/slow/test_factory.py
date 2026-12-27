@@ -45,6 +45,15 @@ class Path_(Case):
         self.assertNotIn("# x", self.main(".factory/factory.toml"))
         self.assertEqual(self.main("app"), "one\ntwo")
 
+    def test_a_caretaker_cannot_change_the_factory_even_from_a_shell(self):
+        self.agent('if [ $TURN = 1 ]; then echo two > .factory/note; else grep -q "may only change some files" "$FACTORY_RUN_DIR/prompt.md"; '
+                   'git rm -q .factory/note; echo two >> app; fi; keep x')
+        self.run_("run", "tidy-up")
+        self.assertEqual(self.records()[-1]["outcome"], "proposed")
+        self.go_on(but=("review-changes",))
+        self.assertEqual(self.main("app"), "one\ntwo")
+        self.assertNotIn("note", self.sh("git", "--git-dir", self.remote, "ls-tree", "--name-only", "main:.factory"))
+
     def test_a_run_that_changed_the_factory_is_not_tried_again(self):
         self.agent("echo two > .factory/note; keep x")
         self.build()

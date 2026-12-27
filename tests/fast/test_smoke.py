@@ -47,6 +47,18 @@ class Smoke(Case):
             self.assertEqual(list(tomllib.loads(config.read_text())["agents"]), [name])
             self.assertRegex(self.run_("agents", "--names"), rf"^{name} ")
 
+    def test_no_caretaker_may_change_the_factory(self):
+        shipped = (ROOT / "factory/factory.toml").read_text()
+        caretakers = shipped[shipped.index("# --- Caretakers"):shipped.index("# --- Factory improvers")]
+        agents = tomllib.loads(re.sub("^# (?!---)(?=\\[agents|[a-z_]+ +=)", "", caretakers, flags=re.M))["agents"]
+        self.assertEqual(len(agents), 10)
+        for name, agent in agents.items():
+            if "tool" in agent:
+                with self.subTest(name):
+                    self.assertEqual([rule["edit"] for rule in agent["deny"]], [".factory/*"])
+                    self.assertFalse(re.match(agent["changes"], ".factory/factory.toml"))
+                    self.assertTrue(all(re.match(agent["changes"], path) for path in ("app", "docs/x.md", ".github/workflows/x.yml")))
+
     def test_a_project_with_the_old_names_still_works(self):
         old = {"build-feature": "build", "check-pr": "gate", "merge-pr": "merge", "run-all-tests": "tests"}
         self.only(*old)

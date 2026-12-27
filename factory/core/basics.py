@@ -66,8 +66,9 @@ TESTS = {"run-all-tests", "tests"}  # the folder of the agent that runs all the 
 
 
 def builder():
-    """The agent that builds what issues ask for."""
-    return next((name for name, setup in agents().items() if setup.get("when") == "issue"), "build-feature")
+    """The agent that builds what issues ask for. With several, it is the first that isn't only for a label."""
+    found = [(bool(setup.get("label")), name) for name, setup in agents().items() if setup.get("when") == "issue"]
+    return min(found, key=lambda f: f[0])[1] if found else "build-feature"
 
 
 def folder(name):

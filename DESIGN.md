@@ -12,7 +12,7 @@ flowchart LR
     gates -->|yes| main[("<b>main</b>")]
     gates -->|no| fix["<b>Fix</b>"] --> pr
     main --> review["<b>Review</b><br/>afterwards"] -->|"a real problem"| issue
-    main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, packaging, ..."]
+    main <--> care["<b>Agents on a schedule</b><br/>security, performance,<br/>docs, dependencies, ..."]
     main --> release(["<b>Release</b><br/>a person decides"])
 
     classDef person fill:#dbe7ff,stroke:#2563eb,color:#111
@@ -147,7 +147,7 @@ Sending is one line in the config that names a script, so Slack can be swapped f
 
 ## Agents on a schedule
 
-These do the engineering a product manager shouldn't have to think about: security, performance, long tests, packaging,
+These do the engineering a product manager shouldn't have to think about: security, performance, long tests, dependencies,
 documentation, tidying up.
 
 They are **many independent agents, each on its own schedule**. They don't know about each other, and nothing waits for them. Each has
@@ -292,23 +292,25 @@ about = "Finds and repairs security problems"
 when  = "1d"       # a time, or what it waits for: see below
 tool  = "codex"
 on    = "intel"    # only on a machine that says it is this; most agents leave it out
-
-[[agents.find-security-holes.deny]]   # on top of the [[deny]] for everybody
-edit  = "docs/*"           # or `run`, for a command
-why   = "Another agent looks after the documentation."
+deny  = [{ edit = ".factory/*", why = "That is the factory, not the product." }]   # on top of the [[deny]] for everybody. Or `run`, for a command
+changes = '(?!\.factory/)'   # the only files it may change: here, all but the factory's
 ```
+
+**A caretaker can't change the factory.** Nobody asked for what it does, so nobody would expect that. `deny` says so when it tries, which saves it the
+work, but a shell command gets around it. `changes` is what holds: a script compares it with the finished work, and sends back what doesn't fit. Those who
+build what a person asked for can change the factory, because a person can ask for that.
 
 `when` is what joins the agents together. Each starts by itself when it sees something on GitHub that is for it, and what it leaves there is what the next one
 sees:
 
 | `when` | The agent starts | The ones that come with it |
 |---|---|---|
-| `issue` | when somebody asks for something, or answers | **build-feature** |
+| `issue` | when somebody asks for something, or answers. An issue with the label `bug` goes to fix-bug | **build-feature**, **fix-bug** |
 | `pull` | on every new version of a pull request. It is a gate | **check-pr**, a script |
 | `failed` | when a gate said no, or a person said something about a pull request | **revise-pr** |
 | `ready` | when every gate said yes | **merge-pr**, a script |
 | `merged` | afterwards | **review-changes** |
-| `main` | when something landed | **undo-breakage**, **measure-it**, **speed-it-up**, **run-factory-trial** |
+| `main` | when something landed | **revert-broken-main**, **measure-it**, **speed-it-up**, **run-factory-trial** |
 | a time | that long after it last did | the rest |
 
 Another gate is a few more lines. One that only has a check of its own needs no folder:

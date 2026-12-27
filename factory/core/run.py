@@ -442,7 +442,7 @@ class Run(Work):
                 f"That was for #{story.number}, {hidden(story.title)}:\n\n{quoted(hidden(plain(story.body)))}\n\n<!-- factory: found {depth} -->")
         if asks:
             text += "\n\nThis is the third time in a row that a repair needed a repair, so the factory stops here. Answer in a comment, and it goes on."
-        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([flow.URGENT] if problem.get("serious") else [])))
+        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])))
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url

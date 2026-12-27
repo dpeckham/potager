@@ -19,7 +19,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      person to say: only compiling or linting is fine to start with. It runs in a checkout of its own, from a clean
      environment, so go through the project's tool manager if it has one, as in `mise exec -- ...`.
    - `try` runs the product for a person.
-   - `full_check` is the whole test suite, `release` gives the product to customers. Leave empty what doesn't exist. Nothing is released that
+   - `full_check` is the whole test suite, and packaging the product if it is packaged, as in `make test && make package`. `release` gives the product to customers. Leave empty what doesn't exist. Nothing is released that
      `full_check` hasn't passed on.
    - `[phases]` names the project's own build and test scripts, if it has any, so that the dashboard can say where the time went.
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
@@ -133,15 +133,18 @@ protected, add `factory/check-pr-intel` to the checks it requires.
 
    | Old | New | Old | New |
    |---|---|---|---|
-   | `build` | `build-feature` | `packaging` | `keep-it-installable` |
+   | `build` | `build-feature` | `packaging` | gone: see below |
    | `gate` | `check-pr` | `tidy` | `tidy-up` |
    | `fix` | `revise-pr` | `style` | `keep-it-on-brand` |
    | `merge` | `merge-pr` | `measure` | `measure-it` |
    | `review` | `review-changes` | `performance` | `speed-it-up` |
-   | `guard` | `undo-breakage` | `improver` | `propose-factory-trial` |
+   | `guard` | `revert-broken-main` | `improver` | `propose-factory-trial` |
    | `tests` | `run-all-tests` | `trial` | `run-factory-trial` |
    | `security` | `find-security-holes` | `judge` | `judge-factory-trial` |
    | `docs` | `update-docs` | `lookback` | `conduct-factory-retrospective` |
+
+   `fix-bug` is new. Without it, the builder goes on taking bugs too. `packaging` is no longer part of the factory: put the command that packages the product in
+   `full_check`, where a script runs it, and take the agent out if the person agrees.
 
    If there is a `docs/style-guide/AGENTS.md`, it is now called `STYLE_RULES.md`, which is where the builder looks. Rename it, and what links to it, in a pull request of
    its own: a change can't be to both the factory and the product.

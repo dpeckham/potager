@@ -50,6 +50,8 @@ def show_agents(names=""):
                 raise Stuck(f"[agents.{name}] in factory.toml has no `{key}`")
         if not re.fullmatch(r"issue|pull|failed|ready|merged|main|\d+(\.\d+)?[mhdw]", setup["when"]):
             raise Stuck(f"[agents.{name}] in factory.toml: `when` is issue, pull, failed, ready, merged, main, or a time such as 1d")
+        if "label" in setup and (setup["when"] != "issue" or not isinstance(setup["label"], str)):
+            raise Stuck(f"[agents.{name}] in factory.toml: `label` is the name of one label, for an agent that starts when = \"issue\"")
         if setup.get("may_fix", "never") not in ("never", "trivial"):
             raise Stuck(f"[agents.{name}] in factory.toml: `may_fix` is never or trivial")
         if re.fullmatch(r"issue(-\d+)?", name) or name.endswith(flow.FIRST):

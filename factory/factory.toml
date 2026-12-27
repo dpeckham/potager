@@ -4,7 +4,7 @@
 [project]
 base       = "main"   # the branch work lands in
 check      = ""       # the fast check, before anything lands. As light or as heavy as this project needs: does it compile, start, pass the quick tests?
-full_check = ""       # every test, however long it takes. The `run-all-tests` agent runs it, and nothing is released that it hasn't passed on
+full_check = ""       # every test, however long it takes, and packaging the product, as in "make test && make package". The `run-all-tests` agent runs it, and nothing is released that it hasn't passed on
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
@@ -33,7 +33,7 @@ claude = "latest"
 codex  = "latest"
 pi     = "latest"
 
-# What no agent may do, whichever tool runs it. An agent can have more of these, as [[agents.NAME.deny]], but not fewer.
+# What no agent may do, whichever tool runs it. An agent can have more of these, as `deny` in its block, but not fewer.
 #   run  = "git push *"   a command. `*` stands for anything, also nothing
 #   edit = "docs/*"       files, from the top of the checkout. `*` goes into folders too
 #   why  = "..."          what the agent is told, so it does something else instead
@@ -56,16 +56,25 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 #   tool    = one of the launchers in tools/: claude, codex or pi
 #   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
 #   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
+#   label   = "bug": for when = "issue". It takes the issues with this label, and the agents without one take the rest. If none is on for an issue, any other takes it
 #   folder  = "run-all-tests": uses the prompt and scripts of another agent, so that there can be a `run-all-tests-intel` and a `run-all-tests-arm`
 #   alone   = true: nothing else runs on the machine meanwhile
-#   changes = a pattern for the only files it may change
+#   deny    = what else it may not do, on top of [[deny]] above. It is told at once, but a shell command can get around `edit`
+#   changes = a pattern for the only files it may change. '(?!docs/)' is all but docs/. A script holds its work to this before it goes any further
 
-# --- Workers: they pick up issues and pull requests. They work together: `build-feature` alone opens pull requests and leaves the rest to you.
+# --- Workers: they pick up issues and pull requests. They work together: `build-feature` and `fix-bug` open pull
+# requests, and without the others the rest is up to you. With only one of the two on, it takes every issue.
 # `merge-pr` merges whatever no check refused, so turn on `check-pr` with it, and `review-changes` if a change to .factory is ever to be merged without you.
 
 # [agents.build-feature]
-# about = "Builds what an issue asks for, a new feature or a repair, and opens a pull request"
+# about = "Builds what an issue asks for, and opens a pull request"
 # when  = "issue"
+# tool  = "claude"
+
+# [agents.fix-bug]
+# about = "Makes the bug in an issue happen, fixes what causes it, and opens a pull request"
+# when  = "issue"
+# label = "bug"
 # tool  = "claude"
 
 # [agents.check-pr]     # for another kind of machine as well, add [agents.check-pr-intel] with on = "intel". `check` here would be another command than the project's
@@ -91,47 +100,55 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 # may_fix      = "trivial"  # then it can make a small repair itself. "never" sends everything back. The dashboard shows how that works out
 # fix_lines    = 20         # how much is small. It also can't touch tests, the check, or files that the pull request leaves alone
 
-# --- Caretakers: each looks after one thing in the product, on its own. Turn on the ones you want. `measure-it` is what a release is judged by, and nothing
+# --- Caretakers: each looks after one thing in the product, on its own. Turn on the ones you want. None may touch
+# the factory: `deny` tells them so, and `changes` holds them to it. `measure-it` is what a release is judged by, and nothing
 # can be released without it. `speed-it-up` needs it to see what got worse.
 
-# [agents.undo-breakage]
+# [agents.revert-broken-main]
 # about = "Takes out what broke the base branch, and asks for it to be built again. A script, with no agent"
 # when  = "main"
 
 # [agents.run-all-tests]
-# about = "Runs the whole test suite, which is too slow for the path to main. An agent is only woken to repair what broke"
-# when  = "1d"
-# tool  = "claude"
+# about   = "Runs the whole test suite, which is too slow for the path to main. An agent is only woken to repair what broke"
+# when    = "1d"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 
 # [agents.find-security-holes]
-# about = "Finds and repairs security problems"
-# when  = "1d"
-# tool  = "codex"
+# about   = "Finds and repairs security problems"
+# when    = "1d"
+# tool    = "codex"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 
 # [agents.update-dependencies]
-# about = "Brings what the product depends on up to date. One that breaks the product becomes an issue, assigned to the repository's owner"
-# when  = "1w"
-# tool  = "claude"
+# about   = "Brings what the product depends on up to date. One that breaks the product becomes an issue, assigned to the repository's owner"
+# when    = "1w"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 
 # [agents.update-docs]
-# about = "Keeps the documentation true"
-# when  = "1d"
-# tool  = "claude"
-
-# [agents.keep-it-installable]
-# about = "Keeps the product installable on everything it supports"
-# when  = "1d"
-# tool  = "claude"
+# about   = "Keeps the documentation true"
+# when    = "1d"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 
 # [agents.tidy-up]
-# about = "Clears up after fast work"
-# when  = "1w"
-# tool  = "claude"
+# about   = "Clears up after fast work"
+# when    = "1w"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 
 # [agents.keep-it-on-brand]  # finds the project's style guide or writes one first, and holds the product to it afterwards
-# about = "Finds or writes the brand and style guide, and files an issue for where the product left it"
-# when  = "1w"        # or "pull", to check every pull request against the guide
-# tool  = "claude"
+# about   = "Finds or writes the brand and style guide, and files an issue for where the product left it"
+# when    = "1w"        # or "pull", to check every pull request against the guide
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 # # guide_dir   = "docs/style-guide"
 # # sources     = ["https://example.com"]  # outside places that show the brand
 
@@ -141,14 +158,18 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 # alone = true          # beside a build, everything seems slow
 
 # [agents.speed-it-up]
-# about = "Wins back what got slower, bigger or hungrier when it lands. Once a week, it looks for the next thing to make faster"
-# when  = "main"
-# tool  = "claude"
+# about   = "Wins back what got slower, bigger or hungrier when it lands. Once a week, it looks for the next thing to make faster"
+# when    = "main"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 
 # [agents.optimize-external-api-use]
-# about = "Finds calls to external APIs that are repeated or get more than is needed, before they become a surprise bill"
-# when  = "1w"
-# tool  = "claude"
+# about   = "Finds calls to external APIs that are repeated or get more than is needed, before they become a surprise bill"
+# when    = "1w"
+# tool    = "claude"
+# deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]
+# changes = '(?!\.factory/)'
 
 # --- Factory improvers: they work on the factory itself. The three about trials belong together. The retrospective is about `may_fix` of `review-changes`.
 

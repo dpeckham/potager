@@ -140,7 +140,7 @@ def board(now):
         elif not flow.of_kind("issue"):
             add("waiting", item, "No agent that builds is turned on.")
         else:
-            absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.of_kind("issue") if need(b))})) if a]
+            absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.builders(item) if need(b))})) if a]
             add("waiting" if absent else "moving", item, f"Building it needs {', and '.join(absent)}." if absent else "Next to be built.")
     names = {"you": "Needs you", "moving": "Moving", "waiting": "Waiting"}
     return [{"key": key, "name": names[key], "items": items} for key, items in groups.items()]

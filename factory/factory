@@ -3,7 +3,7 @@
 """factory: people say what they want and what ships. Agents do the rest.
 
   factory                 start every agent that is turned on when it is due, and keep going. They are all off at first: factory.toml turns them on
-  factory run NAME [N]    run one agent now. For build-feature, N is the issue. For the other workers, it is the pull request
+  factory run NAME [N]    run one agent now. For build-feature and fix-bug, N is the issue. For the other workers, it is the pull request
   factory dashboard       the numbers as graphs, what is in the next release, and what the agents are doing. `factory` shows it too, while it runs.
                           Its data is at /api, for other dashboards and agents. --file PATH writes the page to a file
   factory release V       release the newest measured version as V. Without V, say what would be in it

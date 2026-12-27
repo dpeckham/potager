@@ -14,6 +14,8 @@ with the code, against the branch that the factory's work lands in. Don't merge 
 Say what they want, why, and what they hope it will do for them or their customers. Include the pictures, what they turned down and why, and
 anything about how it felt to use that they cared about. Keep their own words where they matter. Describe what it should do, not how to code it.
 
+If something doesn't work as it should, add the label `bug`. If it is something new, or should work in another way than it was meant to, don't.
+
 If it can't wait, because people can't work or something is doing harm, add the label `factory:urgent`. If it is only about one kind of machine that the factory
 runs on, add `on:` and that kind, as in `on:intel`. Make a label that isn't there yet.
 
