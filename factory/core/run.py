@@ -97,6 +97,8 @@ class Run(Work):
 
     def conversation(self, item):
         """An issue or a pull request in words, with its pictures."""
+        if item.altered:
+            raise Stuck(item.altered)
         text = f"# {item.title} (#{item.number})\n\n{plain(item.body)}"
         for _, who, said in item.said:
             text += f"\n\n## {'The factory' if OURS in said else who} said\n\n{plain(said)}"
@@ -230,6 +232,8 @@ class Run(Work):
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
         if item.held:  # also when the label came after this was started
             raise SystemExit(f"#{self.number} is on hold. Take the label {flow.HOLD} off to have it built")
+        if item.altered:
+            raise SystemExit(item.altered)
         self.about(item)
         asked = self.conversation(item)
         self.checkout(BASE)

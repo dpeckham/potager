@@ -35,7 +35,7 @@ def option(name, default=""):
 
 def full(kind, n, i):
     whole = {"number": int(n), "url": f"https://github.com/me/remote/{'pull' if kind == 'pr' else 'issues'}/{n}", "comments": [], "state": "OPEN", "body": "", "labels": [],
-             "createdAt": "2026-12-24T00:00:00Z", **i}
+             "createdAt": "2026-12-24T00:00:00Z", **({"id": f"I_{n}"} if kind == "issue" else {}), **i}
     if kind == "pr":
         whole = {"headRefName": f"branch-{n}", "baseRefName": "main", "isDraft": False, "isCrossRepository": False, "reviews": [], **whole}
         head = i.get("headRefOid") or git("rev-parse", "-q", "--verify", f"refs/heads/{whole['headRefName']}", check=False)
@@ -61,6 +61,12 @@ def association(said):
 kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
 if kind == "api":
     given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-f")
+    if args[1] == "graphql":  # who changed something last
+        edit = db.get("edits", {}).get(given["id"], {})
+        who_ = lambda name: {"__typename": "Bot" if name in WHO.values() else "User", "login": name}
+        print(json.dumps({"data": {"node": {"lastEditedAt": stamp() if "editor" in edit else None, "editor": who_(edit["editor"]) if "editor" in edit else None,
+                                            "timelineItems": {"nodes": [{"actor": who_(edit["renamed"])}] if "renamed" in edit else []}}}}))
+        sys.exit()
     address, _, query = next(a for a in args[1:] if a.startswith(("repos/", "users/")) or a == "markdown").partition("?")
     parts, asked = address.split("/"), dict(a.split("=", 1) for a in query.split("&") if a)
     if parts[0] == "users":

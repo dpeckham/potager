@@ -380,7 +380,9 @@ check = "mise exec -- make test"   # without this, the project's own
   so what people did and what the factory did are never confused. Without an app it stops.
 - **It listens to whoever can write to the repository and to its own apps, and to nobody else.** GitHub knows who can, so the factory has no list of its own, and
   who loses that access loses the factory too. They can have code built and merged, on the project's machines and at its cost. If two people answer a question
-  differently, the last answer counts. So a repository can be public. Issues, pull requests, comments and reviews
+  differently, the last answer counts. An organization's moderators can change what others wrote without being able to write to the repository, so words that
+  were changed last by somebody like that don't count either. Labels say nothing by themselves, but whoever can triage can set them, and so say when
+  something is built that was asked for. So a repository can be public. Issues, pull requests, comments and reviews
   by anybody else are as if they weren't there: they start nothing, no agent is told of them, and no pull request of a stranger's is checked, fixed,
   merged or reviewed. The factory knows its own words by who GitHub says wrote them, never by a mark in the text, which anybody can paste.
 - **One app builds and another approves,** because GitHub lets nobody approve their own work. The builder pushes and opens pull requests. The approver says what

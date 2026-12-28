@@ -25,13 +25,17 @@ FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer 
 BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug"  # labels. The first is on what the factory asks of itself. The others are for people too
+FOR = re.compile(r"<!-- factory: for ([\w-]+) -->")  # on work that the factory asks of itself: who asked for what led to it
+EDITS = """query($id: ID!) {node(id: $id) {
+  ... on Comment {lastEditedAt editor {__typename login}}
+  ... on Issue {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}}}"""
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
 CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
 AWAY = 900  # seconds without a word from a machine before it counts as off
 MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
 PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
-FIELDS = "number,title,body,url,author,createdAt,comments,labels"
+FIELDS = "id,number,title,body,url,author,createdAt,comments,labels"
 PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeCommit"
 
 
@@ -67,7 +71,7 @@ def people():
 
 @functools.lru_cache(maxsize=1)
 def writers(minute):
-    return {one["login"].lower() for one in every("collaborators") if one.get("type") == "User" and (one.get("permissions") or {}).get("push") is True}
+    return {one["login"].lower() for one in every("collaborators?permission=push") if one.get("type") == "User" and (one.get("permissions") or {}).get("push") is True}
 
 
 def person(login):
@@ -77,16 +81,35 @@ def person(login):
 
 @functools.cache
 def app_called(login):
-    """Is there, or can there be, an app with the name of this person?"""
+    """Is there an app with the name of this person?"""
     done = gh("api", f"users/{login}[bot]", check=False)
-    return done.returncode == 0 or "HTTP 404" not in done.stderr
+    if done.returncode and "HTTP 404" not in done.stderr:  # not an answer, so it isn't remembered as one
+        raise Stuck(f"GitHub didn't say whether there is an app called {login}: {last(done.stderr, 300)}")
+    return not done.returncode
+
+
+@functools.cache
+def editors(id, *text):
+    """Who changed something on GitHub last: [(kind, name)], or nothing if nobody did. `text` is what it says now, so that a new version is looked up again."""
+    found = json.loads(gh("api", "graphql", "-f", f"query={EDITS}", "-f", f"id={id}"))["data"]["node"]
+    who = [found.get("editor")] if found.get("lastEditedAt") else []
+    who += [renamed.get("actor") for renamed in (found.get("timelineItems") or {}).get("nodes", [])]
+    return [(one["__typename"], one["login"]) if one else ("", "") for one in who]
+
+
+def altered(id, *text):
+    """Was this changed last by somebody the factory doesn't listen to? In an organization, a moderator can change what others wrote without being able to
+    write to the repository."""
+    return any(not (person(name) if kind == "User" else kind == "Bot" and f"{name}[bot]" in bots()) for kind, name in editors(id, *text))
 
 
 def said_by_person(said):
     """Is this comment or review by somebody the factory listens to? gh gives only the bare name of an app here. GitHub says of people who belong to the
     repository that they do, but not of a member who keeps that private, so then it counts only if no app has that name."""
     login = (said.get("author") or {}).get("login")
-    return person(login) and (said.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR") or not app_called(login))
+    if not person(login) or said.get("authorAssociation") not in ("OWNER", "MEMBER", "COLLABORATOR") and app_called(login):
+        return False
+    return not (said.get("includesCreatedEdit") and altered(said["id"], said["body"]))
 
 
 def trusted(data):
@@ -114,7 +137,8 @@ class Item:
         for c in data["comments"]:
             # Only the builder comments, and GitHub says which comments are its own. A name or a mark in the text could be anybody's.
             if c.get("viewerDidAuthor"):
-                text = c["body"] if OURS in c["body"] else f"{c['body']}\n\n{OURS}"
+                text = "Somebody else changed what was here." if c.get("includesCreatedEdit") and altered(c["id"], c["body"]) else c["body"]
+                text = text if OURS in text else f"{text}\n\n{OURS}"
             elif said_by_person(c):
                 text = persons(c["body"])
             else:
@@ -124,9 +148,17 @@ class Item:
 
     @property
     def asker(self):
-        """The person who asked for it, if one did who still can."""
-        login = (self.data.get("author") or {}).get("login")
-        return login if person(login) else ""
+        """The person who asked for it, or for what led to it, if one did who still can."""
+        author = self.data.get("author") or {}
+        led = FOR.findall(self.body) if author.get("is_bot") else []
+        return reachable(led[-1] if led else author.get("login"))
+
+    @property
+    def altered(self):
+        """Why it can't be taken for the words of who opened it, or nothing."""
+        if not self.data.get("id") or not altered(self.data["id"], self.data["title"], self.data["body"]):
+            return ""
+        return f"#{self.number} was changed last by somebody who can't write to the repository. If what it says now is right, change something in it yourself and save it"
 
     @property
     def last(self):
@@ -328,7 +360,7 @@ def stage(pull, issues):
     if pull.draft:
         return Stage("you", "It is a draft, or meant for another branch. The factory leaves it alone")
     if pull.issue and not issue:
-        return Stage("you", f"Issue #{pull.issue}, which asked for it, was closed. Close this too, or open that again")
+        return Stage("you", f"Issue #{pull.issue}, which asked for it, was closed, or whoever asked can't write to the repository any more. Close this too, or open that again, or ask for it yourself")
     if not sha(pull.sha):
         return Stage("moving", "It just changed")
     spoke = bool(pull.said and OURS not in pull.last or issue and issue.said and OURS not in issue.last)
@@ -374,7 +406,7 @@ def jobs(state, am):
         why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
         found += [(order[setups[name]["when"]], pull.number, (name, str(pull.number)), why) for name in stage(pull, state.issues).jobs]
     for issue in state.issues.values():
-        if issue.wanted and not issue.held and issue.needs <= am:
+        if issue.wanted and not issue.held and issue.needs <= am and not issue.altered:
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
     return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and lock(what) not in state.claims]
 
@@ -406,6 +438,14 @@ def propose(branch, title, text):
     return number_in(gh("pr", "create", "--head", branch, "--base", base(), "--title", hidden(title), "--body", f"{hidden(text)}\n\n{OURS}").splitlines()[-1])
 
 
+def reachable(login):
+    """The name of somebody who can be given a question, or nothing. Not being able to find out is no reason to lose the question."""
+    try:
+        return login if person(login) else ""
+    except Stuck:
+        return ""
+
+
 def assign(number, login):
     """Gives a question to a person. It is there also when GitHub can't assign it."""
     if login:
@@ -413,16 +453,15 @@ def assign(number, login):
 
 
 def ask(title, text, labels=(), who=""):
-    """Files an issue. With WORK among the labels the factory does it. Without it a person is being asked: `who`, or else the repository's owner. An
-    organization is nobody who can answer, so there it is assigned to nobody."""
+    """Files an issue. With WORK among the labels the factory does it, and remembers that it is for `who`. Without it a person is being asked: `who`, or else
+    the repository's owner. An organization is nobody who can answer, so there it is assigned to nobody."""
     about = {WORK: "Filed by the factory, for the factory to do", URGENT: "Goes before everything else"}
     for name in labels:
         own = ["--force", "--description", about.get(name, "Used by the factory")] if name != BUG else []  # that one is the project's
         gh("label", "create", name, *own, check=False)
-    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{f'<!-- factory: for {who} -->' if who and WORK in labels else ''}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
     if WORK not in labels:
-        owner = app().repository.split("/")[0]
-        assign(number_in(url), who or (owner if person(owner) else ""))
+        assign(number_in(url), who or reachable(app().repository.split("/")[0]))
     return url
 
 

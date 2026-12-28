@@ -284,6 +284,48 @@ class Flow(case.Case):
                 said(association)
                 self.assertEqual(self.jobs(), [["build-feature", "7"]] if heard else [])
 
+    def test_what_a_moderator_changed_is_not_what_a_person_said(self):
+        self.agent("exit 1")
+        now = lambda **edits: self.github(**{**self.github(), "edits": edits})
+        self.github(organization=True, people={"erin": "write", "mo": "triage"}, issue={"7": {"title": "Add two", "author": "erin"}})
+        for how in ("editor", "renamed"):
+            with self.subTest(how):
+                now(I_7={how: "mo"})
+                self.assertEqual(self.jobs(), [])
+                self.assertIn("changed last by somebody who can't write", self.board()["you"][7])
+                self.assertIn("changed last by somebody who can't write", self.build(code=1))
+                now(I_7={how: "erin"})  # who looked at it, and saved it again
+                self.assertEqual(self.jobs(), [["build-feature", "7"]])
+        said = lambda who, text, second: {"id": f"C_{who}", "author": {"login": who}, "body": text, "createdAt": f"2026-12-25T00:00:0{second}Z", "includesCreatedEdit": True}
+        self.change("issue", "7", comments=[said("demo-factory", "Which? <!-- by the factory -->", 0), said("erin", "That one", 1)])
+        now(C_erin={"editor": "mo"})
+        self.assertEqual(self.jobs(), [])
+        now(C_erin={"editor": "erin"})
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+        self.change("issue", "7", comments=[said("demo-factory", "Do it", 0)])
+        now(**{"C_demo-factory": {"editor": "mo"}})
+        self.assertEqual(self.jobs(), [])  # it is still the factory's question
+        self.assertIn("Somebody else changed", self.board()["you"][7])
+
+    def test_not_being_told_whether_there_is_an_app_is_no_answer(self):
+        script = """from types import SimpleNamespace as Said
+from core import basics, flow
+answers = [Said(returncode=1, stderr='gh: Bad Gateway (HTTP 502)'), Said(returncode=1, stderr='gh: Not Found (HTTP 404)')]
+flow.gh = lambda *a, **k: answers.pop(0)
+try:
+    flow.app_called('erin')
+except basics.Stuck:
+    print(flow.app_called('erin'), flow.app_called('erin'))"""
+        self.assertEqual(self.python(script), "False False")
+
+    def test_the_work_of_who_cannot_write_any_more_stops_and_says_why(self):
+        self.agent("echo two >> app; keep two")
+        self.github(people={"dana": "admin", "erin": "write"}, protected=True, issue={"7": {"title": "Add two", "author": "erin"}})
+        self.build()
+        self.github(**{**self.github(), "people": {"dana": "admin"}})
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("can't write to the repository any more", self.board()["you"][8])
+
     def test_what_the_factory_apps_open_is_taken_on(self):
         self.github(issue={"7": {"title": "The builder's", "author": "demo-factory", "labels": [{"name": "factory:work"}]},
                            "8": {"title": "The approver's", "author": "demo-approver", "labels": [{"name": "factory:work"}]}})
@@ -469,6 +511,20 @@ class Flow(case.Case):
         self.assertTrue(last["body"].startswith("## Needs a human\n"))
         self.assertIn("See it with cat app", last["body"])
         self.assertEqual(len(self.board()["you"]), 1)
+
+    def test_a_question_goes_to_who_asked_for_what_led_to_it(self):
+        self.agent("date +%N >> app; keep x", reviewer=f"say '{PROBLEM % 'false'}'")
+        self.github(people={"dana": "admin", "erin": "write"}, protected=True, issue={"7": {"title": "Add two", "author": "erin"}})
+        self.go_on()
+        issues = self.github()["issue"]
+        last = issues[max(issues, key=int)]
+        self.assertIn("third time in a row", last["body"])
+        self.assertEqual(last["assignees"], ["erin"])
+
+    def test_a_question_is_not_lost_when_github_does_not_say_who_can_write(self):
+        self.github(**self.github(), labels=[])
+        said = self.python("from core import basics, flow\ndef away(login): raise basics.Stuck('away')\nflow.person = away\nprint(flow.ask('Which?', 'This or that'))")
+        self.assertTrue(said.endswith("/8"), said)
 
     def test_a_review_that_does_not_work_is_not_taken_for_a_good_one(self):
         self.agent("echo two >> app; keep two", reviewer='say "Looks good to me"')

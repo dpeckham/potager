@@ -16,6 +16,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - The factory listens to everybody who can write to the repository, and to its own apps. Issues, pull requests and comments by anybody else are left alone, also
      by people who can only read or triage. Show the person who that is, because each of them can have code built and merged:
      `gh api --paginate repos/OWNER/NAME/collaborators --jq '.[] | select(.permissions.push) | .login'`.
+     An account that a program uses counts as a person, so one that comments by itself should be a GitHub App, or not be able to write.
    - `merge` is how work lands: `"merge"`, or `"squash"` where the repository allows only that. `gh api repos/OWNER/NAME --jq '.allow_merge_commit, .allow_squash_merge'`
      says what it allows. The base branch can allow less: one that requires a linear history takes no merge commits, and
      `gh api repos/OWNER/NAME/rules/branches/BASE` shows the rules that a ruleset has for it.
