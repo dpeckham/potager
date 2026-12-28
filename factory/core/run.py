@@ -343,7 +343,7 @@ class Run(Work):
         asked, rules = self.whole_story(), shared("every-agent", "needs-human")
         if spoke:
             beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
-            wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + "\n".join(beside) if beside else "")) if w)
+            wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + with_pictures("\n".join(beside), self.dir / "pictures") if beside else "")) if w)
         self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
         self.checkout(pull.sha)
         self.record["start"] = self.start
