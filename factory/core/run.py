@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import asking, flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
 
@@ -220,7 +220,10 @@ class Run(Work):
         self.claim(f"trial-{self.trial}-{self.again['number']}")
         self.say(f"#{self.item.number}: {self.item.title}")
         self.checkout(self.again["start"], alone=True)
-        if not self.make(self.again["asked_text"], shared("every-agent", "needs-human")):
+        seen, pictures = LOCAL / "runs" / self.again["run"] / "pictures", self.dir / "pictures"  # an agent can open only its own run's
+        if seen.is_dir():
+            shutil.copytree(seen, pictures, dirs_exist_ok=True)
+        if not self.make(self.again["asked_text"].replace(str(seen), str(pictures)), shared("every-agent", "needs-human")):
             raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
         self.done("compared")
 

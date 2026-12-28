@@ -1019,6 +1019,21 @@ if [ $TURN = 1 ]; then echo bad >> app; else echo good > app; fi; keep x""")
         self.assertEqual((ROOT / "LICENSE").read_text(), (ROOT / "factory/LICENSE").read_text())
 
     @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
+    def test_a_trial_sees_the_pictures_that_the_build_saw(self):
+        self.github(issue={"7": {"title": "Add two", "body": "![a sketch](https://github.com/user-attachments/assets/1-2)"}}, protected=True, picture="data:image/png;base64,dHdv")
+        self.agent("""picture=$(grep -o '/[^ ()]*/pictures/1-2.png' "$FACTORY_RUN_DIR/prompt.md")
+python3 "$FACTORY_SHIELD" --write "$PWD" -- cat "$picture" >> app
+keep two""")
+        self.land()
+        self.sh("git", "pull", "-q", "origin", "main")
+        trial = self.project / ".factory/trials/cheap"
+        trial.mkdir(parents=True)
+        (trial / "trial.toml").write_text('hunch = "Cheaper"\nagent = "build-feature"\nbetter = "cost_usd"\nchange = { model = "cheap" }\n')
+        self.commit("a trial")
+        self.run_("run", "run-factory-trial")
+        self.assertEqual([r["outcome"] for r in self.records() if r.get("trial")], ["compared"])
+
+    @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_an_agent_can_open_the_pictures_on_its_issue_and_only_read_them(self):
         address = "https://github.com/user-attachments/assets/1-2"
         self.github(issue={"7": {"title": "Add two", "body": f"![a sketch]({address})"}}, protected=True, picture="data:image/png;base64,dHdv")  # "two"
