@@ -18,6 +18,6 @@ project = settings()["project"]
 checks = [f"`{project[key]}`" for key in ("check", "full_check") if project.get(key)]
 print(f"The checks: {' and then '.join(checks)}." if checks else "The project names no checks, so find out how it is built and tested, and do that.")
 print("\nWhat it depends on is in:\n\n" + "\n".join(f"- {path}" for path in lists[:50]))
-waiting = [issue["title"] for issue in flow.listed("issue", "open", "title,author", "--limit", "1000") if flow.CANT_UPDATE.fullmatch(issue["title"])]
+waiting = [issue["title"] for issue in flow.listed("issue", "open", "id,title,author,updatedAt", "--limit", "1000") if flow.CANT_UPDATE.fullmatch(issue["title"]) and not flow.renamed(issue)]
 if waiting:
     print("\nA person was asked about these already, so leave them as they are:\n\n" + "\n".join(f"- {title}" for title in waiting))

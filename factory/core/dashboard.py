@@ -215,6 +215,8 @@ def board(now):
                 if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else flow.builders(item)[:1])
         elif item.held:
             add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
+        elif item.altered:
+            add("you", item, f"{item.altered}.")
         elif not item.wanted:
             add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
         elif not flow.of_kind("issue"):
