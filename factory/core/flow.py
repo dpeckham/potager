@@ -306,7 +306,7 @@ def stage(pull, issues):
     todo = [name for name in need if not results[name]]
     if todo:
         return Stage("moving", f"Waiting for {names(todo)}", [need[name] for name in todo])
-    troubled = [name for name, state in results.items() if state == "error"]
+    troubled = [name for name, state in results.items() if state == "error" or state == "pending" and name in need]  # a gate has to say yes
     if troubled:
         return Stage("waiting", f"{names(troubled)} couldn't go on, and will be tried again")
     slow = [name for name, state in pull.others.items() if state == "pending"]
@@ -337,8 +337,11 @@ def jobs(state, am):
     setups, found = agents(), []
     order = {"ready": 0, "pull": 1, "merged": 1, "failed": 2}
     for pull in state.pulls:
-        why = (pull.sha, tuple(sorted(pull.results.items())), tuple(sorted(pull.others.items())), pull.blocked, len(pull.said))
-        found += [(order[setups[name]["when"]], pull.number, (name, str(pull.number)), why) for name in stage(pull, state.issues).jobs]
+        why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
+        on_github = (tuple(sorted(pull.others.items())), pull.blocked)  # only merging depends on it
+        for name in stage(pull, state.issues).jobs:
+            when = setups[name]["when"]
+            found.append((order[when], pull.number, (name, str(pull.number)), why + on_github if when == "ready" else why))
     for issue in state.issues.values():
         if issue.wanted and not issue.held and issue.needs <= am:
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]

@@ -42,7 +42,7 @@ def full(kind, n, i):
         last = {s["context"]: s for s in db.get("statuses", {}).get(head, [])}
         whole.update(headRefOid=head, statusCheckRollup=[*last.values(), *i.get("checks", [])])
         whole["reviews"] = [{"authorAssociation": association(r), **r} for r in whole["reviews"]]
-        whole["mergeStateStatus"] = "BLOCKED" if blocked(whole) else "CLEAN"
+        whole.setdefault("mergeStateStatus", "BLOCKED" if blocked(whole) else "CLEAN")
     # As the real one writes them: an app is `app/name` where it opened something, and only `name` where it said something.
     by = i.get("author", OWNER)
     whole["author"] = {"login": f"app/{by}", "is_bot": True} if by in WHO.values() else {"login": by, "is_bot": False}

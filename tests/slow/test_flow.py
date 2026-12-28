@@ -433,31 +433,53 @@ class Flow(case.Case):
         self.assertEqual((self.results()["merge-pr"], self.jobs()), ("ERROR", []))
         self.assertIn("couldn't go on", self.board()["waiting"][8])
 
-    def test_a_job_that_had_nothing_to_do_starts_again_when_a_check_finishes(self):
-        """The check started after the loop looked and before the job did, so the job did nothing and left no word of it."""
+    def test_a_refused_merge_waits_while_github_works_out_whether_it_blocks_it(self):
+        self.refused_for_ci()
+        self.ci("SUCCESS")
+        self.change("pr", "8", mergeStateStatus="UNKNOWN")
+        self.assertEqual(self.jobs(), [])
+        self.change("pr", "8", mergeStateStatus="CLEAN")
+        self.assertEqual(self.jobs(), [["merge-pr", "8"]])
+
+    def test_a_gate_that_is_not_done_holds_back_the_merge(self):
         self.agent("echo two >> app; keep two")
         self.build()
-        self.go_on(but=("review-changes", "merge-pr"))
-        look = """
+        self.assertEqual(self.jobs(), [["merge-pr", "8"]])
+        data = self.github()
+        data["statuses"][self.head()].append({"context": "factory/check-pr", "state": "PENDING", "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "description": "", "by": "approver"})
+        self.github(**data)
+        self.assertEqual((self.jobs(), self.board()["waiting"][8]), ([], "check-pr couldn't go on, and will be tried again."))
+
+    def starts(self, agent, *changes):
+        """How often one loop starts an agent for a pull request at each look: twice as it is, and once after each change to what GitHub says of it.
+        What it starts does nothing and leaves no word, as when something changed between the look and the job."""
+        script = f"""
+import json, pathlib
 from core.loop import Loop
 l, did = Loop(), []
 l.start = lambda *what: did.append(what[0])
 def look():
     did.clear()
     l.look()
-    print(did.count("merge-pr"))
+    print(did.count({agent!r}))
 look()
 look()
-"""
-        passed = {"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}
-        finish = f"""
-import json, pathlib
 path = pathlib.Path({str(self.at / "gh.json")!r})
-data = json.loads(path.read_text())
-data["pr"]["8"]["checks"] = [{passed!r}]
-path.write_text(json.dumps(data))
-look()"""
-        self.assertEqual(self.python(look + finish).splitlines()[-3:], ["1", "0", "1"])
+for change in {changes!r}:
+    data = json.loads(path.read_text())
+    data["pr"]["8"].update(change)
+    path.write_text(json.dumps(data))
+    look()"""
+        return [int(n) for n in self.python(script).splitlines()[-2 - len(changes):]]
+
+    def test_only_a_merge_that_had_nothing_to_do_starts_again_when_github_says_something_new(self):
+        passed = {"checks": [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.assertEqual(self.starts("merge-pr", passed, {"mergeStateStatus": "CLEAN"}), [1, 0, 1, 1])
+        self.change("pr", "8", checks=[], mergeStateStatus="BLOCKED")
+        self.person_says("Make it three", "8", "pr")
+        self.assertEqual(self.starts("revise-pr", passed, {"mergeStateStatus": "CLEAN"}), [1, 0, 0, 0])
 
     # --- reviews
 
