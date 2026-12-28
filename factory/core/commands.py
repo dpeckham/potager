@@ -98,6 +98,9 @@ def check():
         if wrong:
             work.say(wrong)
             return 1
+        if not flow.people():
+            work.say("GitHub names nobody who can write to the repository, so nobody can ask for work. INSTALL.md says who counts")
+            return 1
         refresh()
         work.checkout(BASE)
         wrong = work.fast_check()

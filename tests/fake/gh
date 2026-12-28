@@ -2,7 +2,8 @@
 """GitHub, as far as the factory uses it. Everything is in one JSON file, and the branches in the repository beside it.
 
 It keeps the rules that matter here: nobody approves their own pull request, and what is merged is what was looked at. With `protected` in the file, the
-base branch takes only what the approver approved. With `required`, it takes only what these checks passed on."""
+base branch takes only what the approver approved. `people` says what each may do, and with `organization` the owner is one, which is nobody. With
+`required`, the base branch takes only what these checks passed on."""
 import fcntl, json, os, subprocess, sys, time
 WHO = {"app-token": "demo-factory", "approver-token": "demo-approver"}
 OWNER = "dana"  # the person whose repository it is, and who opened whatever doesn't say otherwise
@@ -35,7 +36,7 @@ def option(name, default=""):
 
 def full(kind, n, i):
     whole = {"number": int(n), "url": f"https://github.com/me/remote/{'pull' if kind == 'pr' else 'issues'}/{n}", "comments": [], "state": "OPEN", "body": "", "labels": [],
-             "createdAt": "2026-12-24T00:00:00Z", **i}
+             "createdAt": "2026-12-24T00:00:00Z", "id": f"{'P' if kind == 'pr' else 'I'}_{n}", "updatedAt": "2026-12-24T00:00:00Z", **i}
     if kind == "pr":
         whole = {"headRefName": f"branch-{n}", "baseRefName": "main", "isDraft": False, "isCrossRepository": False, "reviews": [], **whole}
         head = i.get("headRefOid") or git("rev-parse", "-q", "--verify", f"refs/heads/{whole['headRefName']}", check=False)
@@ -50,6 +51,10 @@ def full(kind, n, i):
     return whole
 
 
+def people():
+    return db.get("people", {} if db.get("organization") else {OWNER: "admin"})
+
+
 def blocked(pull):
     """Why the rules for the base branch don't let this in, or nothing."""
     if db.get("protected") and not any(r.get("commit_id") == pull["headRefOid"] for r in pull["reviews"]):
@@ -60,15 +65,35 @@ def blocked(pull):
 
 
 def association(said):
-    return "OWNER" if said["author"]["login"] == OWNER else "NONE"
+    who = said["author"]["login"]
+    return "NONE" if who not in people() else "OWNER" if who == OWNER else "MEMBER" if db.get("organization") else "COLLABORATOR"
 
 
 kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
 if kind == "api":
     given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-f")
-    address, _, query = next(a for a in args[1:] if a.startswith("repos/") or a == "markdown").partition("?")
+    if args[1] == "graphql":  # who changed something last
+        edit = db.get("edits", {}).get(given["id"], {})
+        who_ = lambda name: {"__typename": "Bot" if name in WHO.values() else "User", "login": name}
+        print(json.dumps({"data": {"node": {"lastEditedAt": stamp() if "editor" in edit else None, "editor": who_(edit["editor"]) if "editor" in edit else None,
+                                            "timelineItems": {"nodes": [{"actor": who_(edit["renamed"])}] if "renamed" in edit else []}}}}))
+        sys.exit()
+    address, _, query = next(a for a in args[1:] if a.startswith(("repos/", "users/")) or a == "markdown").partition("?")
     parts, asked = address.split("/"), dict(a.split("=", 1) for a in query.split("&") if a)
-    if parts[3:4] == ["statuses"]:
+    if parts[0] == "users":
+        if parts[1].removesuffix("[bot]") not in (*WHO.values(), *db.get("apps", [])):
+            sys.exit("gh: Not Found (HTTP 404)")
+        print(json.dumps({"login": parts[1], "type": "Bot"}))
+    elif parts[3:4] == ["collaborators"]:
+        found, size, page = [*people().items()], int(asked["per_page"]), int(asked["page"])
+        print(json.dumps([{"login": who, "type": "User", "role_name": role, "permissions": {"pull": True, "triage": role != "read", "push": role in ("write", "admin"), "admin": role == "admin"}}
+                          for who, role in found[(page - 1) * size:page * size]]))
+    elif parts[3:4] == ["issues"] and parts[5:] == ["assignees"]:
+        if given["assignees[]"] in people():  # the real one leaves out who can't be, and says nothing
+            one = db["issue" if parts[4] in db.get("issue", {}) else "pr"][parts[4]]
+            one["assignees"] = [*dict.fromkeys([*one.get("assignees", []), given["assignees[]"]])]
+            save()
+    elif parts[3:4] == ["statuses"]:
         db.setdefault("statuses", {}).setdefault(parts[4], []).append({"context": given["context"], "state": given["state"].upper(), "startedAt": stamp(), "description": given["description"], "by": who})
         save()
     elif parts[3:4] == ["pulls"]:
@@ -133,8 +158,6 @@ if verb == "view":
     print(json.dumps(full(kind, number, item)))
 elif verb == "comment":
     item.setdefault("comments", []).append({"author": {"login": who}, "body": option("--body"), "createdAt": stamp()})
-elif verb == "edit":
-    item.setdefault("assignees", []).append(option("--add-assignee"))
 elif verb == "close":
     item["state"] = "CLOSED"
 save()

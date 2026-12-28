@@ -1,6 +1,6 @@
 ---
 name: submit
-description: Use when a person has decided they want something built, changed, fixed or taken out, in the product or in the factory that builds it, and says so ("I want this one", "send it", "fix this", "builds take forever"). Hands their decision to the factory as a GitHub issue or a pull request.
+description: Use when a person has decided they want something built, changed, fixed or taken out, in the product or in the factory that builds it, and says so ("I want this one", "send it", "fix this", "builds take forever"), or wants an idea kept for later ("save this for later"). Hands their decision to the factory as a GitHub issue or a pull request.
 ---
 
 # Submit
@@ -17,7 +17,13 @@ anything about how it felt to use that they cared about. Keep their own words wh
 If something doesn't work as it should, add the label `bug`. If it is something new, or should work in another way than it was meant to, don't.
 
 If it can't wait, because people can't work or something is doing harm, add the label `factory:urgent`. If it is only about one kind of machine that the factory
-runs on, add `on:` and that kind, as in `on:intel`. Make a label that isn't there yet.
+runs on, add `on:` and that kind, as in `on:intel`.
+
+If they want it kept for later, file an issue, also when it was built here: a pull request would be merged. Tell them that the code isn't kept then, only
+what you write and show. Add the label `factory:hold` as you file it, not afterwards, because a build can start within a minute. The factory leaves the issue
+alone until the label is off, so take it off when they say they want it now.
+
+Make a label that isn't there yet.
 
 If it is about something people see and there is no picture yet, think of making one: how it is now, how they want it, or both. It is a suggestion. Leave it
 out if the words are clear, and don't hold up something urgent for it.

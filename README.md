@@ -5,7 +5,7 @@ People decide what they want and what ships. Agents do the rest.
 - [`GOAL.md`](GOAL.md) says what we want and why, and [`DESIGN.md`](DESIGN.md) how.
 - **To install it,** open your project in any agent and say: *Install the factory from <this repository's address>.* [`INSTALL.md`](INSTALL.md) tells it how.
 
-**Who it listens to:** the repository's owner and the factory's own GitHub Apps. What anybody else opens or writes is left alone, so the repository can be public.
+**Who it listens to:** everybody who can write to the repository, and the factory's own GitHub Apps. What anybody else opens or writes is left alone, so the repository can be public.
 
 **It does nothing until you say so.** Every agent comes switched off. Turn on the ones you want in `.factory/factory.toml`, where a line says what each does. With none on, `.factory/factory` says so and stops.
 
@@ -19,7 +19,7 @@ People decide what they want and what ships. Agents do the rest.
 
 **When it needs you,** it says so on the issue or pull request, under the heading "Needs a human", with the choices and the one it recommends. Answer in a comment, such as `1A, 2B`.
 
-**It needs** macOS or Linux, Python 3.11 or newer, `mise`, and a repository on GitHub that belongs to you rather than to an organization. [`INSTALL.md`](INSTALL.md) has the rest.
+**It needs** macOS or Linux, Python 3.11 or newer, `mise`, and a repository on GitHub, yours or an organization's. [`INSTALL.md`](INSTALL.md) has the rest.
 
 **To run it:** `.factory/factory` starts what you turned on and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself.
 

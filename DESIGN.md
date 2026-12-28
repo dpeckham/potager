@@ -154,8 +154,9 @@ as a comment. With `notify` set, the person also gets a message, such as in Slac
 
 - Only the work that needs the answer waits.
 - Leaving things as they are can be an answer too. On an issue, that closes it.
-- An agent that nobody waits for files an issue too, assigned to the repository's owner: when it needs an answer, and when it couldn't do its job. It asks once,
-  and closes the second kind itself when it works again.
+- A question about work that somebody asked for is assigned to them.
+- An agent that nobody waits for files an issue too, when it needs an answer, and when it couldn't do its job. It is assigned to the repository's owner, or
+  to nobody if that is an organization: then `notify` tells the team. It asks once, and closes the second kind itself when it works again.
 - Passwords and keys never go in Slack or on an issue.
 
 Sending is one line in the config that names a script, so Slack can be swapped for something else.
@@ -377,7 +378,11 @@ check = "mise exec -- make test"   # without this, the project's own
   copy that no agent can reach.
 - **On GitHub the factory is itself.** It acts as its own GitHub Apps, `NAME[bot]`, with tokens for one repository that last an hour. It never acts as a person,
   so what people did and what the factory did are never confused. Without an app it stops.
-- **It listens to the repository's owner and its own apps, and to nobody else.** So a repository can be public. Issues, pull requests, comments and reviews
+- **It listens to whoever can write to the repository and to its own apps, and to nobody else.** GitHub knows who can, so the factory has no list of its own, and
+  who loses that access loses the factory too. They can have code built and merged, on the project's machines and at its cost. If two people answer a question
+  differently, the last answer counts. An organization's moderators can change what others wrote without being able to write to the repository, so an
+  issue that somebody like that changed last waits until a person has looked at it, and no agent is told what they wrote. Apps write into pull requests all the time,
+  so there it is only left out. Whoever can triage can set labels, and so start or hold what a person or the factory wrote, but not put words in it. So a repository can be public. Issues, pull requests, comments and reviews
   by anybody else are as if they weren't there: they start nothing, no agent is told of them, and no pull request of a stranger's is checked, fixed,
   merged or reviewed. The factory knows its own words by who GitHub says wrote them, never by a mark in the text, which anybody can paste.
 - **One app builds and another approves,** because GitHub lets nobody approve their own work. The builder pushes and opens pull requests. The approver says what
@@ -425,7 +430,7 @@ Nothing updates by itself.
 
 ## Out of scope
 
-- **Work from outside.** Only the owner's requests count, so a repository that an organization owns has nobody who can ask. There is no list of other
-  people to trust, and no label that lets an outsider's issue in. That is worth it when there is enough outside work to sort through.
+- **Work from outside.** Only requests by people who can write to the repository count, and no label lets an outsider's issue in. That is worth it
+  when there is enough outside work to sort through.
 - **Sharing numbers between projects.** Each project learns from its own.
 - **How a reply in Slack gets back to the issue.** Each project uses whatever connector suits it.

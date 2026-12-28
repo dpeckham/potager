@@ -111,6 +111,19 @@ class Apps(Case):
             refused.exception.close()
         self.assertEqual(self.named(), ("", ""))
 
+    def test_the_apps_for_an_organization_are_made_there(self):
+        actions = lambda: re.findall(r'<form method=post action="([^"?]+)', self.get())
+        self.start()
+        self.assertEqual(actions(), [f"file://{self.at}/settings/apps/new"] * 2)
+        self.running.kill()
+        self.running.wait()
+        with mock.patch.object(github_app, "ORGANIZATIONS", {"dana"}):
+            self.start()
+            self.assertEqual(actions(), [f"file://{self.at}/organizations/dana/settings/apps/new"] * 2)
+            self.press("builder")
+            self.press("approver")
+            self.ends()
+
     def test_an_app_of_somebody_else_is_not_kept(self):
         self.start()
         self.assertIn("the app belongs to other", self.press("builder", owner={"login": "other"}))

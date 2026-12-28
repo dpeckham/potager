@@ -15,10 +15,11 @@ project, head = settings()["project"], sha(BASE)
 if not project.get("check"):
     print("there is no fast check")
     sys.exit(NOTHING)
-known = {r["commit"] for r in records.runs() if r["outcome"] == "landed" and r.get("commit")}
-# A merge that has the same files as the pull request it came from was looked at by the gate already.
+known = {r["commit"]: r.get("pull") for r in records.runs() if r["outcome"] == "landed" and r.get("commit")}
+# What has the same files as the pull request it came from was looked at by the gate already.
 gated = any(s.get("when") == "pull" and not s.get("check") and flow.runs_on(s, machine().get("is", [])) for s in settings()["agents"].values())
-if gated and head in known and sha(f"{head}^2") and mirror("rev-parse", f"{head}^{{tree}}") == mirror("rev-parse", f"{head}^2^{{tree}}"):
+asked = sha(f"refs/pull/{known[head]}") if known.get(head) else ""
+if gated and asked and mirror("rev-parse", f"{head}^{{tree}}") == mirror("rev-parse", f"{asked}^{{tree}}"):
     print("a gate looked at exactly this")
     sys.exit(NOTHING)
 
