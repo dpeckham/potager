@@ -24,8 +24,8 @@ People decide what they want and what ships. Agents do the rest.
 **To run it:** `.factory/factory` starts what you turned on and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself.
 
 **The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. It says what needs you, with the choices, and shows what is pending, being worked on and done. Below that are
-the agents, their history, the next release and the numbers. It updates itself every 30 seconds, or when you click the circle at the top, and **Old view** goes to the page as it was before. **Run now** starts a scheduled agent as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all
-of it, and `/api/board`, `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. To reach it from
+the agents, their history, the next release and the numbers. It opens at once and fills in what is on its way when GitHub has answered. It updates itself every 30 seconds, or when you click the circle at the top, and **Old view** goes to the page as it was before. **Run now** starts a scheduled agent as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all
+of it, and `/api/board`, `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. They wait for GitHub, unless you add `?local`: then you get what this machine knows already, without the board. To reach it from
 other machines, say so in `.factory/local/machine.toml`. There is no password, and whoever can open the page can press **Run now**, so use an address on a private network, never a public one:
 
 ```toml

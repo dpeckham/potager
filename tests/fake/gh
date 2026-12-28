@@ -13,6 +13,10 @@ if not os.environ.get("GH_REPO", "").endswith("/remote"):
     sys.exit("which repository?")  # in a fork, the real one can choose the wrong one
 path, args = os.environ["FAKE_GH"], sys.argv[1:]
 remote = os.path.join(os.path.dirname(path), OWNER, "remote.git")
+if os.path.exists(path + ".slow"):  # GitHub takes its time, for as long as this file is there
+    until = time.time() + 60
+    while os.path.exists(path + ".slow") and time.time() < until:
+        time.sleep(.05)
 busy = open(path + ".lock", "w")
 fcntl.flock(busy, fcntl.LOCK_EX)  # the real one does one thing at a time too
 db = json.load(open(path))

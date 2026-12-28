@@ -129,6 +129,7 @@ The terminal uses the person's own font and colours. The factory adds none.
 | Disclosure | `details` and `summary`, for each run |
 | Chart | Name, current value, verdict; then the line. Pointer or arrow keys show a point in a tooltip |
 | Empty | A sentence that says so, and how to change it where that is possible |
+| Loading | The heading says that it is looking. The lanes are there with “…” for their number and still, blank cards, never a zero. Once there is something to show, an update never blanks it |
 | Error | A sentence with `role="alert"`, saying what couldn't be done and why |
 
 There are no text fields, dialogs, menus, toasts or custom scrollbars.
