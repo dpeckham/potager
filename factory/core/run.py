@@ -391,10 +391,8 @@ class Run(Work):
             return self.catch_up()
         flow.approve(pull)
         told = plain(pull.body.split("<sub>")[0])
-        for wait, last_next in ((3, False), (6, True), (0, False)):  # GitHub needs a moment after something changed, and says no until then
+        for wait in (3, 6, 0):  # GitHub needs a moment after something changed, and says no until then
             commit, why = flow.merge(pull, f"{pull.title} (#{pull.number})", f"{told}\n\nAgent: {pull.agent or 'a person'}\nRun: {self.id}")
-            if not commit and last_next:  # before the last try, which sees what finished until now. What finishes from here on is later than this
-                flow.mark(pull.sha, self.name, "pending", f"GitHub doesn't merge it yet: {why}")
             if commit or not wait:
                 break
             time.sleep(wait)
@@ -405,10 +403,11 @@ class Run(Work):
             failing = [name for name, state in pull.others.items() if state == "failure"]
             if failing:
                 self.send_back(self.name, f"{', '.join(failing)} failed on GitHub, and it doesn't merge this: {why}")
+            else:
+                # Pending is tried again once GitHub blocks it no more. Where it didn't block it and refuses all the same, only time can help.
+                flow.mark(pull.sha, self.name, "pending" if pull.blocked else "error", f"GitHub doesn't merge it yet: {why}")
             self.say(f"GitHub didn't merge it: {why}")
             raise SystemExit(NOTHING)
-        if not wait:  # the last try worked, after it was said that GitHub refused
-            flow.mark(pull.sha, self.name, "success", "Merged")
         refresh()
         self.landed(commit)
 

@@ -27,12 +27,11 @@ WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
 CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
-SOON = 60  # seconds between two tries of a merge, however often the checks on GitHub change
 AWAY = 900  # seconds without a word from a machine before it counts as off
 MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
 PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
 FIELDS = "number,title,body,url,author,createdAt,comments,labels"
-PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeCommit"
+PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeStateStatus,mergeCommit"
 
 
 def since(at):
@@ -114,11 +113,12 @@ class Pull(Item):
         self.sha, self.branch, self.state = data["headRefOid"], data["headRefName"], data.get("state", "OPEN")
         self.elsewhere, self.draft = data.get("isCrossRepository"), data.get("isDraft") or data["baseRefName"] != base()
         self.merged = (data.get("mergeCommit") or {}).get("oid", "")
+        self.blocked = data.get("mergeStateStatus") in ("BLOCKED", "UNKNOWN")  # by GitHub's rules for the base branch. Unknown is while GitHub works it out
         # The factory's own reviews are approvals, which ask for nothing.
         for word in (r for r in data.get("reviews") or [] if r.get("authorAssociation") == "OWNER" and (r["body"] or r["state"] == "CHANGES_REQUESTED")):
             self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), persons(word["body"]) or "See what is written beside the code."))
         self.said.sort(key=lambda s: s[0])
-        self.results, self.others, self.finished = {}, {}, ""  # finished: when the last of GitHub's own checks did
+        self.results, self.others = {}, {}
         for one in data.get("statusCheckRollup") or []:
             name = one.get("context") or one.get("name") or ""
             if name.startswith("factory/"):
@@ -126,7 +126,6 @@ class Pull(Item):
             else:
                 state = (one.get("state") or one.get("conclusion") or "pending").lower()
                 self.others[name] = "pending" if state in ("pending", "expected", "") else "success" if state in ("success", "neutral", "skipped") else "failure"
-                self.finished = max(self.finished, one.get("completedAt") or one.get("startedAt") or "")
 
     @property
     def issue(self):
@@ -146,9 +145,6 @@ class Pull(Item):
     def result(self, name):
         """What an agent made of this version, or nothing if it is to look (again)."""
         state, at = self.results.get(name, ("", ""))
-        # GitHub refused to merge it. A check that finished since can be what it waited for, and one that failed is a reason to send it back.
-        if state == "pending" and since(at) > SOON and (self.finished >= at or "failure" in self.others.values()):
-            return ""
         return "" if state in ("error", "pending") and since(at) > LATER else state
 
     def touched(self):
@@ -317,8 +313,8 @@ def stage(pull, issues):
     if slow:
         return Stage("waiting", f"Waiting for {', '.join(slow)} on GitHub")
     refused = [name for name, state in results.items() if state == "pending"]
-    if refused:
-        return Stage("waiting", f"GitHub doesn't merge it yet. {names(refused)} tries again soon after a check finishes there, or else within {LATER // 60} minutes")
+    if refused and pull.blocked and "failure" not in pull.others.values():  # the next try sends back what failed
+        return Stage("waiting", f"GitHub doesn't merge it yet. {names(refused)} tries again once nothing blocks it there, or else within {LATER // 60} minutes")
     if not reviewers() and any(t.startswith(".factory/") for t in pull.touched()):
         return Stage("you", "This changes the factory and needs review before merging. No review agent is configured")
     return Stage("moving", "Ready to be merged", of_kind("ready")) if of_kind("ready") else Stage("you", "Ready. No agent merges, so that is up to you")
@@ -341,7 +337,7 @@ def jobs(state, am):
     setups, found = agents(), []
     order = {"ready": 0, "pull": 1, "merged": 1, "failed": 2}
     for pull in state.pulls:
-        why = (pull.sha, tuple(sorted(pull.results.items())), pull.finished, len(pull.said))
+        why = (pull.sha, tuple(sorted(pull.results.items())), tuple(sorted(pull.others.items())), pull.blocked, len(pull.said))
         found += [(order[setups[name]["when"]], pull.number, (name, str(pull.number)), why) for name in stage(pull, state.issues).jobs]
     for issue in state.issues.values():
         if issue.wanted and not issue.held and issue.needs <= am:
