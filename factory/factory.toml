@@ -124,7 +124,7 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 # changes = '(?!\.factory/)'
 
 # [agents.update-dependencies]
-# about   = "Brings what the product depends on up to date. One that breaks the product becomes an issue, assigned to the repository's owner"
+# about   = "Brings what the product depends on up to date. One that breaks the product becomes an issue for a person"
 # when    = "1w"
 # tool    = "claude"
 # deny    = [{ edit = ".factory/*", why = "That is the factory, not the product. If something in it is wrong, say so instead." }]

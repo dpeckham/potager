@@ -13,8 +13,9 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - `base` is the branch work lands in. The project's remote `origin` must be on GitHub. In a fork, that is the fork: the factory never
      touches the project it was forked from. GitHub turns issues off in a new fork, and the factory takes its work from them, so have the person turn them on
      under *Settings, General, Features*, or with `gh repo edit OWNER/FORK --enable-issues`.
-   - The factory only listens to the repository's owner and its own apps. Issues, pull requests and comments by anybody else, collaborators too, are left
-     alone. So the repository has to belong to the person who asks for work: in one that an organization owns, nobody can. Tell the person if that is so.
+   - The factory listens to everybody who can write to the repository, and to its own apps. Issues, pull requests and comments by anybody else are left alone, also
+     by people who can only read or triage. Show the person who that is, because each of them can have code built and merged:
+     `gh api --paginate repos/OWNER/NAME/collaborators --jq '.[] | select(.permissions.push) | .login'`.
    - `merge` is how work lands: `"merge"`, or `"squash"` where the repository allows only that. `gh api repos/OWNER/NAME --jq '.allow_merge_commit, .allow_squash_merge'`
      says what it allows. The base branch can allow less: one that requires a linear history takes no merge commits, and
      `gh api repos/OWNER/NAME/rules/branches/BASE` shows the rules that a ruleset has for it.
@@ -32,7 +33,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    an **approver**, which says what the gates found, approves and merges. The person does this once; the same apps can serve several projects.
    - **To make them,** run `.factory/factory apps`, with `--workflows` only if agents may change what is in `.github/workflows`. It waits for up to an hour, so run
      it in the background. It opens a page in the person's browser, where they press two buttons for each app: one makes it, one installs it, and they choose this
-     repository only. The keys and client IDs then go where they belong by themselves. On a machine without a browser, forward the port it prints. Run it again
+     repository only. If an organization owns the repository, the apps are made there, so whoever presses the buttons has to be allowed to manage its
+     apps, as its owners are. The keys and client IDs then go where they belong by themselves. On a machine without a browser, forward the port it prints. Run it again
      if it was cut short. If that was while GitHub was making an app, that app has no key here, so they delete it on GitHub first. The keys go in the `.factory/local` of the folder you run it in, so if that is a worktree, move them to the clone the factory runs from.
    - **To use apps they have, or to make them by hand,** they need no webhook, and these repository permissions. By hand is under *Settings, Developer settings,
      GitHub Apps* on GitHub:

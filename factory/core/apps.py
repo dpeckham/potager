@@ -5,6 +5,7 @@ which is worth the new app's key, once. Everything is saved as soon as it is the
 """
 import contextlib
 import fcntl
+import functools
 import html
 from http.server import BaseHTTPRequestHandler
 import json
@@ -54,6 +55,13 @@ class Making:
 
     def app(self):
         return App(self.client_id(), self.key, repository())
+
+    @functools.cached_property
+    def place(self):
+        """Where the apps of the repository's owner are on GitHub. An organization has its own page for them, and what is made on a person's belongs to the person."""
+        owner = repository().split("/")[0]
+        kind = ask(f"/users/{urllib.parse.quote(owner)}", why={404: f"GitHub doesn't know {owner}, whose repository this is"})["type"]
+        return f"{SERVER}/organizations/{urllib.parse.quote(owner)}/settings/apps" if kind == "Organization" else f"{SERVER}/settings/apps"
 
     def described(self, back):
         called = f"factory-{self.who}-{repository().split('/')[0]}"[:LONGEST].rstrip("-")  # not the project's name: the same apps can serve several
@@ -132,14 +140,14 @@ class Making:
         if self.done:
             return say + "<p>✓ Made and installed.</p>"
         if self.installed:
-            return say + f'<a class=button target=_blank href="{html.escape(f"{SERVER}/settings/apps/{urllib.parse.quote(self.slug)}/permissions")}">Change its permissions</a>'
+            return say + f'<a class=button target=_blank href="{html.escape(f"{self.place}/{urllib.parse.quote(self.slug)}/permissions")}">Change its permissions</a>'
         if self.made() and not self.slug:
             return say + "<p>It is on GitHub. Its key is still to be put in place.</p>"
         if self.slug:
             there = f"{SERVER}/apps/{urllib.parse.quote(self.slug)}/installations/new"
             return say + f'<p>✓ Made.</p><a class=button target=_blank href="{html.escape(there)}">Install it</a><p>Choose <b>Only select repositories</b>, and then <b>{html.escape(repository())}</b>.</p>'
         manifest = html.escape(json.dumps(self.described(back)))
-        return say + (f'<form method=post action="{html.escape(SERVER)}/settings/apps/new?state={self.state}"><input type=hidden name=manifest value="{manifest}">'
+        return say + (f'<form method=post action="{html.escape(self.place)}/new?state={self.state}"><input type=hidden name=manifest value="{manifest}">'
                       "<button class=button>Make it on GitHub</button></form><p>GitHub shows its name, which you can change, and asks you to confirm.</p>")
 
 
@@ -231,6 +239,11 @@ def serve(args):
             pass
 
     if not ready():
+        try:
+            for making in makings:
+                making.place  # before a page is shown that needs it
+        except Refused as refused:
+            raise Stuck(str(refused))
         server = Server(("127.0.0.1", 0), Page)
         port = server.server_port
         threading.Thread(target=server.serve_forever, daemon=True).start()

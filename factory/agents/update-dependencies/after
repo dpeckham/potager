@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Files an issue, assigned to the repository's owner, for each dependency that breaks the product. Once for each: while one is open, or the same version was
+"""Files an issue for a person, for each dependency that breaks the product. Once for each: while one is open, or the same version was
 turned down, nobody is asked again."""
 import os
 from pathlib import Path

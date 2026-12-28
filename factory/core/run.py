@@ -103,7 +103,7 @@ class Run(Work):
         return with_pictures(text, self.dir / "pictures")
 
     def issue(self, number):
-        """An issue of the owner's or the factory's, open or closed, or nothing if there is none."""
+        """An issue, open or closed, or nothing if there is none or it is a stranger's."""
         done = gh("issue", "view", str(number), "--json", flow.FIELDS + ",state", check=False)
         data = json.loads(done.stdout) if done.returncode == 0 else None
         return flow.Item(data) if data and flow.trusted(data) else None
@@ -122,7 +122,7 @@ class Run(Work):
             raise SystemExit(f"which pull request? `factory run {self.name} NUMBER`")
         self.pull = flow.one(self.number)
         if not self.pull:
-            self.say(f"#{self.number} isn't from the repository's owner or the factory, so it is left alone")
+            self.say(f"#{self.number} isn't from somebody who can write to the repository, or from the factory, so it is left alone")
             raise SystemExit(NOTHING)
         if not sha(self.pull.sha):
             refresh()
@@ -225,7 +225,7 @@ class Run(Work):
     def build(self):
         item = self.issue(self.number)
         if not item or "/pull/" in item.url:
-            raise SystemExit(f"#{self.number} isn't an issue by the repository's owner or the factory. A pull request goes through the gates by itself")
+            raise SystemExit(f"#{self.number} isn't an issue by somebody who can write to the repository, or by the factory. A pull request goes through the gates by itself")
         if item.data["state"] != "OPEN":
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
         if item.held:  # also when the label came after this was started
@@ -491,7 +491,7 @@ class Run(Work):
             what = asking.page(why, found, pictures=self.pictures()) + f"\n\n### What the review found\n\n{what}"
         text = (f"{what}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
                 f"That was for #{story.number}, {hidden(story.title)}:\n\n{quoted(hidden(plain(story.body)))}\n\n<!-- factory: found {depth} -->")
-        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])))
+        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.asker)
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url
@@ -595,9 +595,11 @@ class Run(Work):
         if not self.again and self.item and kind == "issue":
             text = asking.page(f"**This didn't land.**\n\n{why}", found, pictures=self.pictures())
             flow.comment("issue", self.item.number, f"{text}\n\n{self.small_print()}")
+            flow.assign(self.item.number, self.item.asker)
             tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {short[:1500]}\n{self.item.url}")
         elif self.pull and kind == "failed":
             flow.comment("pr", self.pull.number, f"{asking.page(why, found, details, self.pictures())}\n\n{self.small_print()}\n\n{flow.WAITING}")
+            flow.assign(self.pull.number, self.item.asker)
             tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {short[:1500]}\n{self.pull.url}")
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"

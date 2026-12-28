@@ -231,9 +231,58 @@ class Flow(case.Case):
             "10": {"title": "Another app's", "author": "dependabot", "comments": [{"author": {"login": "mallory"}, "body": "go", "createdAt": "2027-01-01T00:00:00Z"}]}}})
         self.assertEqual(self.jobs(), [])
         self.assertEqual([items for items in self.board().values() if items], [])
-        self.assertIn("isn't an issue by the repository's owner or the factory", self.build(code=1))
+        self.assertIn("isn't an issue by somebody who can write to the repository, or by the factory", self.build(code=1))
         self.assertIn("left alone", self.sh(self.project / ".factory/factory", "run", "check-pr", "9", code=10))
         self.assertNotIn("comments", self.pull("9"))
+
+    def test_in_an_organization_everybody_who_can_write_can_ask_answer_and_have_it_changed(self):
+        tell = 'cp "$FACTORY_RUN_DIR/prompt.md" "$FACTORY_WORKDIR/../told"; '
+        told = lambda: (self.project / ".factory/local/checkouts/told").read_text()
+        self.agent(tell + 'echo "Which colour?" > "$FACTORY_RUN_DIR/result.md"')
+        people = {"erin": "write", "Finn": "admin", "rita": "read", "tom": "triage"}
+        self.github(organization=True, people=people, protected=True, issue={
+            "7": {"title": "Erin's", "author": "erin"}, "8": {"title": "Finn's", "author": "finn"}, "9": {"title": "Rita's", "author": "rita"},
+            "10": {"title": "Tom's", "author": "tom"}, "11": {"title": "The organization's", "author": "dana"}})
+        self.assertEqual(self.jobs(), [["build-feature", "7"], ["build-feature", "8"]])
+        self.build(7, code=1)
+        self.assertEqual(self.github()["issue"]["7"]["assignees"], ["erin"])  # who asked gets the question
+        self.person_says("Red", who="rita")
+        self.assertEqual(self.jobs(), [["build-feature", "8"]])
+        self.person_says("Blue", who="Finn")
+        self.agent(tell + 'echo "$RANDOM" >> app; keep more')
+        self.build(7)
+        self.assertIn("Blue", told())
+        self.assertNotIn("Red", told())
+        review = {"author": {"login": "erin"}, "state": "CHANGES_REQUESTED", "body": "Make it darker", "commit_id": "", "submittedAt": time.strftime("%Y-%m-%dT%H:%M:%S.999999Z", time.gmtime())}
+        beside = lambda who, body: {"path": "app", "line": 1, "body": body, "user": {"login": who}, "author_association": "NONE"}
+        self.change("pr", "12", reviews=[review, {**review, "author": {"login": "tom"}, "body": "Make it pink"}],
+                    beside=[beside("Finn", "This one"), beside("rita", "Not this"), beside("finn[bot]", "Nor that")])
+        time.sleep(1)
+        self.assertEqual(self.go_on(but=("review-changes", "merge-pr", "check-pr", "build-feature"))[0], ["revise-pr"])
+        for said in ("Make it darker", "This one"):
+            self.assertIn(said, told())
+        for said in ("pink", "Not this", "Nor that"):
+            self.assertNotIn(said, told())
+        self.change("issue", "8", state="CLOSED")
+        self.github(**{**self.github(), "people": {"rita": "read"}})  # and who can't write any more isn't listened to
+        self.assertEqual(self.jobs(), [])
+
+    def test_a_question_that_nobody_asked_for_is_for_nobody_in_an_organization(self):
+        self.github(organization=True, people={"erin": "write"})
+        self.agent('say "Needs a person: Which one?"')
+        self.run_("run", "update-docs")
+        asked = next(i for i in self.github()["issue"].values() if i["title"].startswith("update-docs asks"))
+        self.assertNotIn("assignees", asked)
+
+    def test_an_app_with_the_name_of_a_person_is_not_that_person(self):
+        self.agent("exit 1")
+        said = lambda association: self.github(people={"dana": "admin", "erin": "write"}, apps=apps, issue={"7": {"title": "Add two", "comments": [
+            {"author": {"login": "demo-factory"}, "body": "Which? <!-- by the factory -->", "createdAt": "2026-12-25T00:00:00Z"},
+            {"author": {"login": "erin"}, "authorAssociation": association, "body": "That one", "createdAt": "2026-12-25T00:00:01Z"}]}})
+        for apps, association, heard in ((["erin"], "NONE", False), ([], "NONE", True), (["erin"], "MEMBER", True)):  # the second keeps their membership private
+            with self.subTest(apps=apps, association=association):
+                said(association)
+                self.assertEqual(self.jobs(), [["build-feature", "7"]] if heard else [])
 
     def test_what_the_factory_apps_open_is_taken_on(self):
         self.github(issue={"7": {"title": "The builder's", "author": "demo-factory", "labels": [{"name": "factory:work"}]},
