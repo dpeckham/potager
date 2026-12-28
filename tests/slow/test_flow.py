@@ -391,7 +391,22 @@ class Flow(case.Case):
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
         self.assertEqual((self.results()["merge-pr"], self.jobs()), ("PENDING", []))
-        self.assertIn("GitHub doesn't merge it yet. merge-pr tries again within 30 minutes", self.board()["waiting"][8])
+        self.assertIn("GitHub doesn't merge it yet. merge-pr tries again when a check finishes there, or else within 30 minutes", self.board()["waiting"][8])
+
+    def test_a_refused_merge_is_tried_again_once_the_checks_on_github_finish(self):
+        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        self.agent("echo two >> app; keep two")
+        self.assertIn("approving review is required", self.land())
+        running = {"name": "ci", "status": "IN_PROGRESS", "conclusion": "", "completedAt": "0001-01-01T00:00:00Z"}
+        self.change("pr", "8", checks=[running])
+        self.assertEqual((self.jobs(), self.board()["waiting"][8]), ([], "Waiting for ci on GitHub."))
+        done = {"status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        self.change("pr", "8", checks=[{**running, **done}, {**running, "name": "slow"}])
+        self.assertEqual(self.jobs(), [])  # not while another still runs
+        self.change("pr", "8", checks=[{**running, **done}])
+        self.assertEqual(self.jobs(), [["merge-pr", "8"]])
+        self.assertIn("approving review is required", self.run_("run", "merge-pr", "8", code=10))
+        self.assertEqual(self.jobs(), [])  # refused again, and nothing finished since
 
     # --- reviews
 
