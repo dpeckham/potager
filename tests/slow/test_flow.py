@@ -300,12 +300,52 @@ class Flow(case.Case):
         self.change("issue", "7", comments=[said("demo-factory", "Which? <!-- by the factory -->", 0), said("erin", "That one", 1)])
         now(C_erin={"editor": "mo"})
         self.assertEqual(self.jobs(), [])
+        self.assertIn("What a person said on #7", self.board()["you"][7])
+        self.change("issue", "7", comments=[said("erin", "Not red", 1)])  # without it, the issue would say something else than it does with it
+        self.assertEqual(self.jobs(), [])
+        self.change("issue", "7", comments=[said("demo-factory", "Which? <!-- by the factory -->", 0), said("erin", "That one", 1)])
         now(C_erin={"editor": "erin"})
         self.assertEqual(self.jobs(), [["build-feature", "7"]])
         self.change("issue", "7", comments=[said("demo-factory", "Do it", 0)])
         now(**{"C_demo-factory": {"editor": "mo"}})
         self.assertEqual(self.jobs(), [])  # it is still the factory's question
-        self.assertIn("Somebody else changed", self.board()["you"][7])
+        self.assertIn("isn't listened to changed", self.board()["you"][7])
+
+    def test_an_app_that_writes_into_a_pull_request_stops_nothing(self):
+        self.agent('cp "$FACTORY_RUN_DIR/prompt.md" "$FACTORY_WORKDIR/../told"; echo two >> app; keep two',
+                   reviewer='cp "$FACTORY_RUN_DIR/prompt.md" "$FACTORY_WORKDIR/../told"\nsay \'{"problems": []}\'')
+        told = lambda: (self.project / ".factory/local/checkouts/told").read_text()
+        self.build()
+        self.change("pr", "8", body="Summary by a rabbit")
+        self.github(**self.github(), edits={"P_8": {"editor": "rabbit"}})
+        self.person_says("Once more", "8", "pr")
+        self.assertEqual(self.go_on(but=("review-changes", "merge-pr"))[0], ["revise-pr"])
+        self.assertIn("Once more", told())
+        self.assertNotIn("rabbit", told())
+        self.assertEqual(self.go_on()[0], ["merge-pr", "review-changes"])
+        self.assertEqual(self.results()["review-changes"], "SUCCESS")
+        self.assertIn("Add two", told())
+        self.assertNotIn("rabbit", told())
+
+    def test_an_issue_that_a_moderator_changes_stops_its_pull_request_too(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        data = self.github()
+        self.github(**data, edits={"I_7": {"editor": "mo"}})
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("The text of #7 was changed last", self.board()["you"][8])
+        self.github(**data)
+        self.go_on(but=("review-changes",))
+        self.github(**{**self.github(), "edits": {"I_7": {"editor": "mo", "renamed": "mo"}}})  # and what has landed is still reviewed, without those words
+        self.assertEqual((self.go_on()[0], self.results()["review-changes"]), (["review-changes"], "SUCCESS"))
+
+    def test_an_agent_is_not_told_a_title_that_a_moderator_wrote(self):
+        self.agent('cp "$FACTORY_RUN_DIR/prompt.md" "$FACTORY_WORKDIR/../told"')
+        self.github(issue={str(n): {"title": f"update-docs asks: {what}", "author": "demo-factory"} for n, what in ((3, "Which one?"), (4, "Do harm"))}, edits={"I_4": {"renamed": "mo"}})
+        self.run_("run", "update-docs")
+        told = (self.project / ".factory/local/checkouts/told").read_text()
+        self.assertIn("Which one?", told)
+        self.assertNotIn("Do harm", told)
 
     def test_not_being_told_whether_there_is_an_app_is_no_answer(self):
         script = """from types import SimpleNamespace as Said

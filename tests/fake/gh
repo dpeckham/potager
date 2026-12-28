@@ -35,7 +35,7 @@ def option(name, default=""):
 
 def full(kind, n, i):
     whole = {"number": int(n), "url": f"https://github.com/me/remote/{'pull' if kind == 'pr' else 'issues'}/{n}", "comments": [], "state": "OPEN", "body": "", "labels": [],
-             "createdAt": "2026-12-24T00:00:00Z", **({"id": f"I_{n}"} if kind == "issue" else {}), **i}
+             "createdAt": "2026-12-24T00:00:00Z", "id": f"{'P' if kind == 'pr' else 'I'}_{n}", "updatedAt": "2026-12-24T00:00:00Z", **i}
     if kind == "pr":
         whole = {"headRefName": f"branch-{n}", "baseRefName": "main", "isDraft": False, "isCrossRepository": False, "reviews": [], **whole}
         head = i.get("headRefOid") or git("rev-parse", "-q", "--verify", f"refs/heads/{whole['headRefName']}", check=False)

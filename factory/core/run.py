@@ -97,11 +97,11 @@ class Run(Work):
 
     def conversation(self, item):
         """An issue or a pull request in words, with its pictures."""
-        if item.altered:
-            raise Stuck(item.altered)
-        text = f"# {item.title} (#{item.number})\n\n{plain(item.body)}"
+        title, body = item.words
+        text = f"# {title} (#{item.number})\n\n{plain(body)}"
         for _, who, said in item.said:
             text += f"\n\n## {'The factory' if OURS in said else who} said\n\n{plain(said)}"
+        text += f"\n\n{flow.LEFT_OUT}" * len(item.lost)
         return with_pictures(text, self.dir / "pictures")
 
     def issue(self, number):
@@ -113,7 +113,7 @@ class Run(Work):
     def about(self, item):
         """What the record says this run was for."""
         self.item = item
-        self.record.update(number=item.number, title=item.title, url=item.url)
+        self.record.update(number=item.number, title=item.words[0], url=item.url)  # other agents are told what was done
         if not self.pull or not self.pull.agent or self.pull.issue:  # what an agent does by itself, nobody asked for
             self.record["asked"] = item.data["createdAt"]
         self.say(f"#{item.number}: {item.title}")
@@ -165,7 +165,7 @@ class Run(Work):
             where += f" You last looked at {since[:12]}. `git diff {since[:12]} HEAD` shows what changed since: {len(new)} pieces of work by others."
         else:
             where += " This is the first time you look at it."
-        asked = "\n".join(f"- {i['title'].removeprefix(self.asks)}{'' if i['state'] == 'OPEN' else ' (closed: a person dealt with it, or doesn\'t want it)'}" for i in flow.titled(self.asks)[:20])
+        asked = "\n".join(f"- {i['title'].removeprefix(self.asks)}{'' if i['state'] == 'OPEN' else ' (closed: a person dealt with it, or doesn\'t want it)'}" for i in flow.titled(self.asks)[:20] if not flow.renamed(i))
         asked = asked and f"You asked a person about these before. Don't ask about the same thing again, also not in other words:\n\n{asked}"
         return "\n\n".join(p for p in (where, extra, asked) if p)
 
@@ -456,8 +456,9 @@ class Run(Work):
             self.tell_issue(f"Landed on `{base()}` in {commit}.", self.asked_in.number)
             gh("issue", "close", str(self.asked_in.number))
         if pull.branch.startswith("factory/take-out-"):  # not before now, or it would be built on top of what is broken
-            flow.ask(f"Build again: {pull.title.split('out: ', 1)[-1]}", f"This broke `{base()}`, so it was taken out. Build it again, so that the check passes with it. `git show` still has the commit.\n\n"
-                     f"{pull.body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT))
+            title, body = pull.words
+            flow.ask(f"Build again: {title.split('out: ', 1)[-1]}", f"This broke `{base()}`, so it was taken out. Build it again, so that the check passes with it. `git show` still has the commit.\n\n"
+                     f"{body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT))
 
     # --- reviews
 
@@ -493,8 +494,9 @@ class Run(Work):
             why = "This is the third time in a row that a repair needed a repair, so the factory stops here."
             found = self.decisions(self.setup, f"{problem['title']}\n\n{problem['what']}")
             what = asking.page(why, found, pictures=self.pictures()) + f"\n\n### What the review found\n\n{what}"
+        title, body = story.words
         text = (f"{what}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
-                f"That was for #{story.number}, {hidden(story.title)}:\n\n{quoted(hidden(plain(story.body)))}\n\n<!-- factory: found {depth} -->")
+                f"That was for #{story.number}, {hidden(title)}:\n\n{quoted(hidden(plain(body)))}\n\n<!-- factory: found {depth} -->")
         url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.asker)
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")

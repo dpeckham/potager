@@ -28,14 +28,16 @@ WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug
 FOR = re.compile(r"<!-- factory: for ([\w-]+) -->")  # on work that the factory asks of itself: who asked for what led to it
 EDITS = """query($id: ID!) {node(id: $id) {
   ... on Comment {lastEditedAt editor {__typename login}}
-  ... on Issue {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}}}"""
+  ... on Issue {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}
+  ... on PullRequest {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}}}"""
+LEFT_OUT = "(Somebody who isn't listened to changed what was here, so it is left out.)"
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
 CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
 AWAY = 900  # seconds without a word from a machine before it counts as off
 MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
 PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
-FIELDS = "id,number,title,body,url,author,createdAt,comments,labels"
+FIELDS = "id,number,title,body,url,author,createdAt,updatedAt,comments,labels"
 PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeCommit"
 
 
@@ -89,27 +91,32 @@ def app_called(login):
 
 
 @functools.cache
-def editors(id, *text):
-    """Who changed something on GitHub last: [(kind, name)], or nothing if nobody did. `text` is what it says now, so that a new version is looked up again."""
+def editors(id, *version):
+    """Who changed the text of something on GitHub last, and who its title: (kind, name) for each, or nothing if nobody did. `version` is anything that is
+    different after a change, so that it is looked up again."""
     found = json.loads(gh("api", "graphql", "-f", f"query={EDITS}", "-f", f"id={id}"))["data"]["node"]
-    who = [found.get("editor")] if found.get("lastEditedAt") else []
-    who += [renamed.get("actor") for renamed in (found.get("timelineItems") or {}).get("nodes", [])]
-    return [(one["__typename"], one["login"]) if one else ("", "") for one in who]
+    name = lambda one: (one["__typename"], one["login"]) if one else ("", "")
+    renamed = (found.get("timelineItems") or {}).get("nodes")
+    return name(found.get("editor")) if found.get("lastEditedAt") else None, name(renamed[-1].get("actor")) if renamed else None
 
 
-def altered(id, *text):
-    """Was this changed last by somebody the factory doesn't listen to? In an organization, a moderator can change what others wrote without being able to
-    write to the repository."""
-    return any(not (person(name) if kind == "User" else kind == "Bot" and f"{name}[bot]" in bots()) for kind, name in editors(id, *text))
+def altered(id, *version):
+    """Which parts of this, "text" and "title", were changed last by somebody the factory doesn't listen to. In an organization, a moderator can change what
+    others wrote without being able to write to the repository."""
+    ours = lambda kind, name: person(name) if kind == "User" else kind == "Bot" and f"{name}[bot]" in bots()
+    return [part for part, who in zip(("text", "title"), editors(id, *version)) if who and not ours(*who)]
+
+
+def renamed(issue):
+    """Does the title of an issue from `titled` come from somebody the factory doesn't listen to? Then no agent is told of it."""
+    return "title" in altered(issue["id"], issue["updatedAt"])
 
 
 def said_by_person(said):
     """Is this comment or review by somebody the factory listens to? gh gives only the bare name of an app here. GitHub says of people who belong to the
     repository that they do, but not of a member who keeps that private, so then it counts only if no app has that name."""
     login = (said.get("author") or {}).get("login")
-    if not person(login) or said.get("authorAssociation") not in ("OWNER", "MEMBER", "COLLABORATOR") and app_called(login):
-        return False
-    return not (said.get("includesCreatedEdit") and altered(said["id"], said["body"]))
+    return person(login) and (said.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR") or not app_called(login))
 
 
 def trusted(data):
@@ -133,13 +140,17 @@ class Item:
         self.number, self.title, self.url = data["number"], data["title"], data["url"]
         self.body = data["body"] or "" if (data.get("author") or {}).get("is_bot") else persons(data["body"])
         self.labels = {label["name"] for label in data.get("labels") or []}
-        said = []
+        said, self.lost = [], []  # lost: where a person said something that somebody else changed
+        changed = lambda c: c.get("includesCreatedEdit") and altered(c["id"], data.get("updatedAt"), c["body"])
         for c in data["comments"]:
             # Only the builder comments, and GitHub says which comments are its own. A name or a mark in the text could be anybody's.
             if c.get("viewerDidAuthor"):
-                text = "Somebody else changed what was here." if c.get("includesCreatedEdit") and altered(c["id"], c["body"]) else c["body"]
+                text = LEFT_OUT if changed(c) else c["body"]
                 text = text if OURS in text else f"{text}\n\n{OURS}"
             elif said_by_person(c):
+                if changed(c):
+                    self.lost.append(c.get("url") or "")
+                    continue
                 text = persons(c["body"])
             else:
                 continue
@@ -153,12 +164,21 @@ class Item:
         led = FOR.findall(self.body) if author.get("is_bot") else []
         return reachable(led[-1] if led else author.get("login"))
 
+    def parts(self):
+        """Which of its text and title somebody changed who isn't listened to."""
+        return altered(self.data["id"], self.data.get("updatedAt"), self.title, self.body) if self.data.get("id") else []
+
     @property
     def altered(self):
-        """Why it can't be taken for the words of who opened it, or nothing."""
-        if not self.data.get("id") or not altered(self.data["id"], self.data["title"], self.data["body"]):
-            return ""
-        return f"#{self.number} was changed last by somebody who can't write to the repository. If what it says now is right, change something in it yourself and save it"
+        """Why an issue can't be built as it is now, or nothing: what a person asked for isn't what it says any more."""
+        parts = [f"The {part} of #{self.number}" for part in self.parts()] + [f"What a person said on #{self.number} ({url})" for url in self.lost]
+        return f"{' and '.join(parts)} was changed last by somebody who can't write to the repository. If it is right now, change something in just that yourself and save it" if parts else ""
+
+    @property
+    def words(self):
+        """Its title and its text, as an agent may be told. Many apps write something into a pull request, so that is no reason to stop."""
+        parts = self.parts()
+        return f"Number {self.number}" if "title" in parts else self.title, LEFT_OUT if "text" in parts else self.body
 
     @property
     def last(self):
@@ -361,6 +381,8 @@ def stage(pull, issues):
         return Stage("you", "It is a draft, or meant for another branch. The factory leaves it alone")
     if pull.issue and not issue:
         return Stage("you", f"Issue #{pull.issue}, which asked for it, was closed, or whoever asked can't write to the repository any more. Close this too, or open that again, or ask for it yourself")
+    if issue and issue.altered:
+        return Stage("you", issue.altered)
     if not sha(pull.sha):
         return Stage("moving", "It just changed")
     spoke = bool(pull.said and OURS not in pull.last or issue and issue.said and OURS not in issue.last)
@@ -467,7 +489,7 @@ def ask(title, text, labels=(), who=""):
 
 def titled(start, state="all"):
     """The issues whose title starts like this, newest first."""
-    found = listed("issue", state, "number,title,author,state", "--search", f'in:title "{start}"', "--limit", "100")
+    found = listed("issue", state, "id,number,title,author,state,updatedAt", "--search", f'in:title "{start}"', "--limit", "100")
     return sorted((i for i in found if i["title"].startswith(start)), key=lambda i: -i["number"])
 
 
