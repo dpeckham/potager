@@ -318,7 +318,7 @@ def stage(pull, issues):
         return Stage("waiting", f"Waiting for {', '.join(slow)} on GitHub")
     refused = [name for name, state in results.items() if state == "pending"]
     if refused:
-        return Stage("waiting", f"GitHub doesn't merge it yet. {names(refused)} tries again when a check finishes there, or else within {LATER // 60} minutes")
+        return Stage("waiting", f"GitHub doesn't merge it yet. {names(refused)} tries again soon after a check finishes there, or else within {LATER // 60} minutes")
     if not reviewers() and any(t.startswith(".factory/") for t in pull.touched()):
         return Stage("you", "This changes the factory and needs review before merging. No review agent is configured")
     return Stage("moving", "Ready to be merged", of_kind("ready")) if of_kind("ready") else Stage("you", "Ready. No agent merges, so that is up to you")

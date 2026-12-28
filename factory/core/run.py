@@ -391,9 +391,9 @@ class Run(Work):
             return self.catch_up()
         flow.approve(pull)
         told = plain(pull.body.split("<sub>")[0])
-        for turn, wait in enumerate((3, 6, 0)):  # GitHub needs a moment after something changed, and says no until then
+        for wait, last_next in ((3, False), (6, True), (0, False)):  # GitHub needs a moment after something changed, and says no until then
             commit, why = flow.merge(pull, f"{pull.title} (#{pull.number})", f"{told}\n\nAgent: {pull.agent or 'a person'}\nRun: {self.id}")
-            if not commit and not turn:  # not after the last try: a check that finishes between the tries has to be later than this
+            if not commit and last_next:  # before the last try, which sees what finished until now. What finishes from here on is later than this
                 flow.mark(pull.sha, self.name, "pending", f"GitHub doesn't merge it yet: {why}")
             if commit or not wait:
                 break
@@ -407,6 +407,8 @@ class Run(Work):
                 self.send_back(self.name, f"{', '.join(failing)} failed on GitHub, and it doesn't merge this: {why}")
             self.say(f"GitHub didn't merge it: {why}")
             raise SystemExit(NOTHING)
+        if not wait:  # the last try worked, after it was said that GitHub refused
+            flow.mark(pull.sha, self.name, "success", "Merged")
         refresh()
         self.landed(commit)
 

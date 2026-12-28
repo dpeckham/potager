@@ -344,6 +344,12 @@ class Flow(case.Case):
         self.assertNotIn("merge-pr", self.results("9"))
         self.assertEqual(self.main("app"), "one\nidea")
 
+    def test_a_merge_that_works_at_the_last_try_leaves_nothing_unfinished(self):
+        self.idea()
+        self.github(**self.github(), busy=2)
+        self.assertEqual(self.go_on(but=("review-changes",))[0], ["check-pr", "merge-pr"])
+        self.assertEqual((self.results("9")["merge-pr"], self.pull("9")["state"]), ("SUCCESS", "MERGED"))
+
     def test_what_was_checked_is_what_lands_also_when_the_base_moved(self):
         self.agent('echo x > "f$RANDOM"; keep x')
         self.github(protected=True, issue={"7": {"title": "A"}, "8": {"title": "B"}})
@@ -400,7 +406,7 @@ class Flow(case.Case):
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
         self.assertEqual((self.results()["merge-pr"], self.jobs()), ("PENDING", []))
-        self.assertIn("GitHub doesn't merge it yet. merge-pr tries again when a check finishes there, or else within 30 minutes", self.board()["waiting"][8])
+        self.assertIn("GitHub doesn't merge it yet. merge-pr tries again soon after a check finishes there, or else within 30 minutes", self.board()["waiting"][8])
 
     def test_a_refused_merge_is_tried_again_once_the_checks_on_github_finish(self):
         self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
