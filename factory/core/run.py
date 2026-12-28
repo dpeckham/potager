@@ -394,9 +394,10 @@ class Run(Work):
         if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
             return self.catch_up()
         flow.approve(pull)
-        told = plain(pull.body.split("<sub>")[0])
+        title, body = pull.words
+        told = "" if body == flow.LEFT_OUT else plain(body.split("<sub>")[0])
         for wait in (3, 6, 0):  # GitHub needs a moment after something changed, and says no until then
-            commit, why = flow.merge(pull, f"{pull.title} (#{pull.number})", f"{told}\n\nAgent: {pull.agent or 'a person'}\nRun: {self.id}")
+            commit, why = flow.merge(pull, f"{title} (#{pull.number})", f"{told}\n\nAgent: {pull.agent or 'a person'}\nRun: {self.id}")
             if commit or not wait:
                 break
             time.sleep(wait)

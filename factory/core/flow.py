@@ -108,8 +108,8 @@ def altered(id, *version):
 
 
 def renamed(issue):
-    """Does the title of an issue from `titled` come from somebody the factory doesn't listen to? Then no agent is told of it."""
-    return "title" in altered(issue["id"], issue["updatedAt"])
+    """Does the title of an issue, as GitHub lists it, come from somebody the factory doesn't listen to? Then no agent is told of it."""
+    return "title" in altered(issue["id"], issue["updatedAt"], issue["title"])
 
 
 def said_by_person(said):
@@ -170,9 +170,12 @@ class Item:
 
     @property
     def altered(self):
-        """Why an issue can't be built as it is now, or nothing: what a person asked for isn't what it says any more."""
-        parts = [f"The {part} of #{self.number}" for part in self.parts()] + [f"What a person said on #{self.number} ({url})" for url in self.lost]
-        return f"{' and '.join(parts)} was changed last by somebody who can't write to the repository. If it is right now, change something in just that yourself and save it" if parts else ""
+        """Why it can't go on as it is now, or nothing: what a person asked for isn't what it says any more."""
+        return self.waits([f"the {part} of #{self.number}" for part in self.parts()])
+
+    def waits(self, parts):
+        parts = [*parts, *(f"what a person said on #{self.number} ({url})" for url in self.lost)]
+        return f"Somebody who can't write to the repository was the last to change {' and '.join(parts)}. If it is right now, change something in just that yourself and save it" if parts else ""
 
     @property
     def words(self):
@@ -218,6 +221,11 @@ class Pull(Item):
             else:
                 state = (one.get("state") or one.get("conclusion") or "pending").lower()
                 self.others[name] = "pending" if state in ("pending", "expected", "") else "success" if state in ("success", "neutral", "skipped") else "failure"
+
+    @property
+    def altered(self):
+        """Only what people said on it counts here. Apps write into its text and title, and that is left out by itself."""
+        return self.waits([])
 
     @property
     def issue(self):
@@ -381,8 +389,9 @@ def stage(pull, issues):
         return Stage("you", "It is a draft, or meant for another branch. The factory leaves it alone")
     if pull.issue and not issue:
         return Stage("you", f"Issue #{pull.issue}, which asked for it, was closed, or whoever asked can't write to the repository any more. Close this too, or open that again, or ask for it yourself")
-    if issue and issue.altered:
-        return Stage("you", issue.altered)
+    changed = issue and issue.altered or pull.altered
+    if changed:
+        return Stage("you", changed)
     if not sha(pull.sha):
         return Stage("moving", "It just changed")
     spoke = bool(pull.said and OURS not in pull.last or issue and issue.said and OURS not in issue.last)
