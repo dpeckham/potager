@@ -128,7 +128,7 @@ deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/.
 changes = '(?!\.factory/)'
 
 # [agents.update-dependencies]
-# about   = "Brings what the product depends on up to date. One that breaks the product becomes an issue, assigned to the repository's owner"
+# about   = "Brings what the product depends on up to date. One that breaks the product becomes an issue for a person"
 # when    = "1w"
 # tool    = "claude"
 # deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
@@ -191,4 +191,4 @@ when  = "main"
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "8c31eab9e741fd45849bbd816aabb307d4b15435"  # the commit it was copied from
+commit  = "19bbebe5d1429a18600b1283cdb280b3947aa884"  # the commit it was copied from
