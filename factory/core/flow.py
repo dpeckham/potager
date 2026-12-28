@@ -305,9 +305,12 @@ def stage(pull, issues):
     todo = [name for name in need if not results[name]]
     if todo:
         return Stage("moving", f"Waiting for {names(todo)}", [need[name] for name in todo])
-    troubled = [name for name, state in results.items() if state in ("error", "pending")]
+    troubled = [name for name, state in results.items() if state == "error"]
     if troubled:
         return Stage("waiting", f"{names(troubled)} couldn't go on, and will be tried again")
+    refused = [name for name, state in results.items() if state == "pending"]
+    if refused:
+        return Stage("waiting", f"GitHub doesn't merge it yet. {names(refused)} tries again within {LATER // 60} minutes")
     slow = [name for name, state in pull.others.items() if state == "pending"]
     if slow:
         return Stage("waiting", f"Waiting for {', '.join(slow)} on GitHub")

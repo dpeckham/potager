@@ -391,7 +391,7 @@ class Flow(case.Case):
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
         self.assertEqual((self.results()["merge-pr"], self.jobs()), ("PENDING", []))
-        self.assertIn("will be tried again", self.board()["waiting"][8])
+        self.assertIn("GitHub doesn't merge it yet. merge-pr tries again within 30 minutes", self.board()["waiting"][8])
 
     # --- reviews
 
