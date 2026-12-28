@@ -1,4 +1,5 @@
 """The way from a request to the base branch: gates, repairs, merging and reviews, on one machine and on several."""
+import datetime
 import json
 import re
 from pathlib import Path
@@ -66,6 +67,14 @@ class Flow(case.Case):
     def change(self, kind, number, **what):
         data = self.github()
         data[kind][number].update(what)
+        self.github(**data)
+
+    def a_while_ago(self):
+        """Makes everything that GitHub says about the versions so far two minutes older."""
+        older = lambda at: (datetime.datetime.fromisoformat(at) - datetime.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        data = self.github()
+        for one in [s for all_ in data["statuses"].values() for s in all_] + [c for pull in data["pr"].values() for c in pull.get("checks", [])]:
+            one.update({key: older(one[key]) for key in ("startedAt", "completedAt") if one.get(key, "0001") > "0002"})
         self.github(**data)
 
     def results(self, number="8"):
@@ -400,29 +409,37 @@ class Flow(case.Case):
         running = {"name": "ci", "status": "IN_PROGRESS", "conclusion": "", "completedAt": "0001-01-01T00:00:00Z"}
         self.change("pr", "8", checks=[running])
         self.assertEqual((self.jobs(), self.board()["waiting"][8]), ([], "Waiting for ci on GitHub."))
-        done = {"status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        self.change("pr", "8", checks=[{**running, **done}, {**running, "name": "slow"}])
-        self.assertEqual(self.jobs(), [])  # not while another still runs
+        now = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        done = {"status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": now()}
         self.change("pr", "8", checks=[{**running, **done}])
+        self.assertEqual(self.jobs(), [])  # so soon after the last try
+        self.a_while_ago()
+        self.change("pr", "8", checks=[*self.pull()["checks"], {**running, "name": "slow"}])
+        self.assertEqual(self.jobs(), [])  # not while another still runs
+        self.change("pr", "8", checks=self.pull()["checks"][:1])
         self.assertEqual(self.jobs(), [["merge-pr", "8"]])
         self.assertIn("approving review is required", self.run_("run", "merge-pr", "8", code=10))
+        self.a_while_ago()
         self.assertEqual(self.jobs(), [])  # refused again, and nothing finished since
-        failed = {"context": "preview", "state": "FAILURE", "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}  # a commit status has no `completedAt`
-        self.change("pr", "8", checks=[failed])
-        self.assertIn("preview failed on GitHub", self.run_("run", "merge-pr", "8", code=10) + self.said("8", "pr"))
+        self.change("pr", "8", checks=[{"context": "preview", "state": "FAILURE", "startedAt": now()}])  # a commit status has no `completedAt`
+        self.run_("run", "merge-pr", "8", code=10)
         self.assertEqual(self.results()["merge-pr"], "FAILURE")
+        self.assertIn("preview failed on GitHub", self.said("8", "pr"))
 
     def test_a_check_that_finishes_while_a_merge_is_refused_is_not_missed(self):
         self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
         self.agent("echo two >> app; keep two")
-        for number, refusals, ends, tries, result in ((7, 1, "FAILURE", 1, "FAILURE"), (9, 3, "SUCCESS", 2, "PENDING")):
+        for number, refusals, ends, result in ((7, 1, "FAILURE", "FAILURE"), (9, 3, "SUCCESS", "PENDING")):
             with self.subTest(ends):
                 data = self.github()
                 data["issue"][str(number)] = {"title": "Add two"}
                 self.github(**{**data, "meanwhile": {"refusals": refusals, "ends": ends}})
                 self.build(number)
-                did, said = self.go_on(but=("review-changes", "revise-pr", "build-feature"))
-                self.assertEqual((did.count("merge-pr"), self.results(str(number + 1))["merge-pr"]), (tries, result), said)
+                but = ("review-changes", "revise-pr", "build-feature")
+                self.assertEqual(self.go_on(but=but)[0].count("merge-pr"), 1)
+                self.a_while_ago()
+                did, said = self.go_on(but=but)
+                self.assertEqual((did, self.results(str(number + 1))["merge-pr"]), (["merge-pr"], result), said)
 
     def test_a_job_that_had_nothing_to_do_starts_again_when_a_check_finishes(self):
         self.agent("echo two >> app; keep two")

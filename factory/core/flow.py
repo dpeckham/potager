@@ -27,6 +27,7 @@ WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
 CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
+SOON = 60  # seconds between two tries of a merge, however often the checks on GitHub change
 AWAY = 900  # seconds without a word from a machine before it counts as off
 MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
 PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
@@ -145,7 +146,8 @@ class Pull(Item):
     def result(self, name):
         """What an agent made of this version, or nothing if it is to look (again)."""
         state, at = self.results.get(name, ("", ""))
-        if state == "pending" and self.finished >= at:  # GitHub refused to merge it, and a check that finished since can be what it waited for
+        # GitHub refused to merge it. A check that finished since can be what it waited for, and one that failed is a reason to send it back.
+        if state == "pending" and since(at) > SOON and (self.finished >= at or "failure" in self.others.values()):
             return ""
         return "" if state in ("error", "pending") and since(at) > LATER else state
 
