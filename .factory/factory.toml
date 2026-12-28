@@ -191,4 +191,4 @@ when  = "main"
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "19bbebe5d1429a18600b1283cdb280b3947aa884"  # the commit it was copied from
+commit  = "f481c37496f36adcebe6547d1b94a9483dfcc06e"  # the commit it was copied from
