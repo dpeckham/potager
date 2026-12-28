@@ -17,13 +17,13 @@ import re
 import time
 
 from . import asking, records
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, settings, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
 BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
-WORK, URGENT, BUG = "factory:work", "factory:urgent", "bug"  # labels. The first is on what the factory asks of itself, and people can use the second as well
+WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug"  # labels. The first is on what the factory asks of itself. The others are for people too
 FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
 CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
@@ -100,6 +100,11 @@ class Item:
     def wanted(self):
         """Is it for the factory to do? What the factory said last is waiting for an answer, unless it is work that it filed for itself."""
         return OURS not in self.last or WORK in self.labels and not self.said
+
+    @property
+    def held(self):
+        """Is it for later? Nobody starts building it while the label is there."""
+        return HOLD in self.labels
 
 
 class Pull(Item):
@@ -331,7 +336,7 @@ def jobs(state, am):
         why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
         found += [(order[setups[name]["when"]], pull.number, (name, str(pull.number)), why) for name in stage(pull, state.issues).jobs]
     for issue in state.issues.values():
-        if issue.wanted and issue.needs <= am:
+        if issue.wanted and not issue.held and issue.needs <= am:
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
     return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and lock(what) not in state.claims]
 
@@ -393,8 +398,12 @@ def approve(pull):
 
 
 def merge(pull, title, text):
-    """One merge commit, so that `git revert -m 1` takes out exactly this. Returns it, or why GitHub didn't want to."""
-    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", "merge_method=merge",
+    """One commit on the base branch, so that one `git revert` takes out exactly this. Returns it, or why GitHub didn't want to."""
+    how = "squash" if settings()["project"].get("merge") == "squash" else "merge"
+    if how == "squash":  # the messages of its commits go, but what was taken out is counted by them
+        undone = re.findall(r"reverts commit [0-9a-f]{40}", mirror("log", "--format=%b", f"{BASE}..{pull.sha}"))
+        text = "\n\n".join([text, *(f"This {said}." for said in dict.fromkeys(undone) if said not in text)]).strip()
+    done = gh("api", "-X", "PUT", f"repos/{app().repository}/pulls/{pull.number}/merge", "-f", f"sha={pull.sha}", "-f", f"merge_method={how}",
               "-f", f"commit_title={title}", "-f", f"commit_message={text}", who="approver", check=False)
     if done.returncode:
         return "", last(done.stderr or done.stdout, 600)

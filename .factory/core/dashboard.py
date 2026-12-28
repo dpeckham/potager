@@ -1,38 +1,49 @@
-"""The page with the numbers. It keeps nothing: every number is worked out from git and the records each time it is opened.
+"""The page that says what needs a person, what is being worked on and what is done, with the numbers behind it. It keeps nothing: everything is worked out
+from GitHub, git and the records, again and again while somebody looks.
 
 The one thing a person can do on it is press Run now, which leaves a request for the factory that runs here."""
 import contextlib
 import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import re
+import threading
 import time
 import urllib.parse
 import webbrowser
 
-from . import flow, loop, phases, records, trials
-from .basics import BASE, HERE, PROJECT, Stuck, agents, machine, mirror, refresh, settings, sha, web
+from . import asking, flow, loop, phases, records, trials
+from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, off, refresh, settings, sha, web
+from .server import Server
 
-PAGE = HERE / "core/dashboard.html"
+# Read when the factory starts, so that they fit this code also after a newer one landed. The second is the page as it was before, for who prefers it.
+PAGES = {"/": (HERE / "core/dashboard.html").read_text(), "/old": (HERE / "core/dashboard-old.html").read_text()}
+VERSION = hashlib.sha256(PAGES["/"].encode()).hexdigest()[:12]  # a page that is open loads itself again when this changes
+DONE = 7  # days that finished work is listed
+KEPT, ASKED_FOR = 15, 2  # seconds that an answer is given again: every look costs some of GitHub's quota. The second is for a person who wants it now
+RECENT = 60  # seconds that the page still opens with the last answer. What needs a person may be settled since an older one, so then it opens with nothing and says that it is looking
 
 
 WHEN = {"issue": ("when asked", "On new issue"), "pull": ("every pull request", "On pull request"), "failed": ("when one is sent back", "On sent back"),
         "ready": ("when every check passed", "On checks passed"), "merged": ("after merge", "After merge"), "main": ("when something lands", "On land")}
 
 
-def gather():
-    """`month` in a graph is every value of the last 30 days as it was seen. `day` and `week` are averages."""
+def gather(github=True):
+    """`month` in a graph is every value of the last 30 days as it was seen. `day` and `week` are averages.
+
+    Without `github` it is only what this machine knows already, and nothing waits for the network. Then there is no board."""
     month = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(records.FULL)).strftime("%Y-%m-%dT%H:%M:%SZ")
     wanted = {p.name for p in loop.asked()}  # before what runs: one that starts in between is in the second
     state = loop.live()
     every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
-    try:
-        now = flow.now()
-    except Stuck:  # GitHub is away: the numbers are still worth showing
-        now = None
+    now = None
+    if github:
+        with contextlib.suppress(Stuck):  # GitHub is away: the numbers are still worth showing
+            now = flow.now()
     reviewed = {p.merged: all(p.result(name) == "success" for name in flow.reviewers()) for p in now.merged} if now else {}
     history = [line.split("\0") for line in mirror("log", "--first-parent", "--reverse", "--format=%H%x00%s", BASE).splitlines()]
     titles = dict(history)
@@ -62,15 +73,16 @@ def gather():
         for date, row in records.averages(size):
             graph(row)[size].append({"at": date, "title": f"{size.title()} of {date}: the average of {row['n']}", "value": round(row["sum"] / row["n"], 2)})
     for new, old, verdict in records.compared():
-        graphs[("number", new["machine"], "", new["name"])].update(verdict=verdict, was=old["value"])
+        graph({**new, "of": "number", "agent": ""}).update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
     untested = head[:9] if full and records.untested(head, full) else ""
-    return {"project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
-            "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="minutes"),
+    return {"version": VERSION, "project": PROJECT.name, "board": board(now) if now else None, "before": None, "repairs": repairs(runs, undone),
+            "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
-            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested),
-            "live": bool(state), "agents": [{**about(name, setup, runs, undone), **schedule(name, setup, every, state, wanted, now)} for name, setup in agents().items()],
+            "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
+            "live": bool(state), "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
+            "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), **schedule(name, setup, every, state, wanted, now)} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
             "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
@@ -78,9 +90,12 @@ def gather():
                      for r in runs[::-1]]}
 
 
-def advise(worse, changes, seen, untested=""):
-    """A suggestion with its reason. It never blocks a release. `untested` is the latest commit, if `full_check` hasn't passed on it."""
+def advise(worse, changes, seen, untested="", unheard=False):
+    """A suggestion with its reason. It never blocks a release. `untested` is the latest commit, if `full_check` hasn't passed on it.
+    `unheard` is when GitHub hasn't said what was reviewed."""
     advice = judged(worse, changes, seen)
+    if unheard and advice["say"] == "Thumbs up":
+        advice = {"say": "Can't tell yet", "why": "Nothing that counts got worse, but GitHub hasn't said which changes were reviewed."}
     if untested:
         if advice["say"] == "Thumbs up":
             advice["say"] = "Can't tell yet"
@@ -107,41 +122,106 @@ def judged(worse, changes, seen):
     return {"say": "Thumbs up", "why": "Nothing that counts got worse since the last release."}
 
 
+def done(runs, undone):
+    """What was merged lately, newest first, with all the work on it."""
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(DONE)).timestamp()
+    found = [{"number": r["number"], "title": r["title"], "url": r["url"], "at": r["landed"], "seconds": r["total"]["seconds"], "cost": r["total"].get("cost_usd", 0), "undone": r.get("commit") in undone}
+            for r in runs[::-1] if r["outcome"] == "landed" and "total" in r and not r.get("trial") and datetime.datetime.fromisoformat(r["landed"]).timestamp() >= since]
+    # What a person merged has no run of its own, so it is found in the history by its pull request. A number alone could be an issue's.
+    pulls = {int(n) for n in mirror("for-each-ref", "--format=%(refname:lstrip=2)", "refs/pull/").splitlines()}
+    landed, made = {r.get("pull") for r in runs if r["outcome"] == "landed"}, {r["pull"]: r for r in runs if r["outcome"] == "proposed" and r.get("pull") and not r.get("trial")}
+    for line in mirror("log", "--first-parent", f"--since={int(since)}", "--format=%x01%H%x00%ct%x00%s%x00%b", BASE).split("\1")[1:]:
+        commit, at, title, text = line.split("\0")
+        number = next((int(n) for pair in re.findall(r"^Merge pull request #(\d+)|\(#(\d+)\)$", title) for n in pair if n), None)
+        if number in pulls | {*made} and number not in landed:
+            title = next(iter(text.strip().splitlines()), title) if title.startswith("Merge pull request") else title.removesuffix(f" (#{number})")
+            one, work = made.get(number, {}), [r for r in runs if r.get("pull") == number and not r.get("trial")]
+            found.append({"number": one.get("number", number), "title": one.get("title") or title, "url": one.get("url") or f"{web()}/pull/{number}",
+                          "at": datetime.datetime.fromtimestamp(int(at), datetime.timezone.utc).isoformat(timespec="seconds"),
+                          "seconds": sum(r["seconds"] for r in work), "cost": sum(r.get("cost_usd", 0) for r in work), "undone": commit in undone})
+    return sorted(found, key=lambda d: datetime.datetime.fromisoformat(d["at"]), reverse=True)
+
+
+def steps(group, pull=None, stage=None, busy=()):
+    """The way to the base branch, as [{name, state}]. A state is done, now, next, bad, or what holds it up: you or stuck. `busy` are the agents at work on it."""
+    need = flow.gates(pull) if pull else {name: name for name in [*flow.of_kind("pull"), *(n for n, setup in flow.reviewers().items() if setup.get("before_merge"))]}
+    kinds = {"Check": [n for n, agent in need.items() if not agents()[agent].get("tool")], "Review": [n for n, agent in need.items() if agents()[agent].get("tool")]}
+
+    def state(names):
+        results = {pull.result(name) for name in names} if pull else {""}
+        return "bad" if "failure" in results else "done" if results == {"success"} else "now" if any(need[name] in busy for name in names) else "next"
+    gates = [{"name": kind, "state": state(names)} for kind, names in kinds.items() if names]
+    found = [{"name": "Build", "state": "done" if pull else "now" if busy else "next"}] if not pull or pull.issue else []
+    if stage and set(stage.jobs) & set(flow.of_kind("failed")):  # what it changes goes through every gate again
+        landing = [{"name": "Merge", "state": "bad"}] if any(pull.result(name) == "failure" for name in flow.of_kind("ready")) else []
+        wrong = landing or any(gate["state"] == "bad" for gate in gates)
+        found += [gate for gate in gates if gate["state"] in ("done", "bad")] + landing + [{"name": "Repair" if wrong else "Change", "state": "now" if busy else "next"}]
+        gates = [{**gate, "state": "next"} for gate in gates]
+    found += [*gates, {"name": "Merge", "state": "now" if set(busy) & set(flow.of_kind("ready")) else "next"}]
+    if group in ("you", "stuck"):
+        over = ("done", "bad") if group == "stuck" else ("done",)  # a gate that said no isn't what is stuck: the repair is
+        next(step for step in found if step["state"] not in over)["state"] = group
+    return found
+
+
+def opened_by(pull):
+    """Who made a pull request that no issue asked for."""
+    return "" if pull.issue else pull.agent or ("the factory" if pull.branch.startswith("factory/") else "a person")
+
+
 def board(now):
     """What a person wants to know about everything that is on its way, in the order they want to know it."""
     groups = {"you": [], "moving": [], "waiting": []}
-    machines, need = flow.hosts(), lambda name: agents()[name].get("on")
+    machines, need, claimed = flow.hosts(), lambda name: agents()[name].get("on"), flow.branches()
+    gone = lambda by: by != MACHINE and by in machines and machines[by]["old"] >= flow.AWAY  # a claim of this machine counts only while its run is alive
 
-    def add(group, item, say, by=""):
-        groups[group].append({"number": item.number, "title": item.title, "url": item.url, "say": say, "machine": by})
+    def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None):
+        pull = item if isinstance(item, flow.Pull) else None
+        since = [claimed[name][1] for name in (flow.lock((agent, str(item.number))) for agent in busy) if name in claimed]
+        groups[group].append({"number": item.number, "title": item.title, "url": item.url, "say": say, "machine": by,
+                              "issue": pull.issue if pull else item.number, "opened_by": opened_by(pull) if pull else "", "urgent": flow.URGENT in item.labels,
+                              "lane": "pending" if pending else "working", "stuck": stuck, "held": held, "agents": list(busy), "seconds": round(max(since)) if since else None,
+                              "steps": steps("stuck" if stuck else group, pull, stage, busy), "decisions": asking.choices(item.last) if group == "you" and OURS in item.last and (stage.say if stage else say) == flow.question(item.last) else []})
+
+    stages = {pull.number: flow.stage(pull, now.issues) for pull in now.pulls if not pull.draft}
+    ready = {*flow.of_kind("ready")}
+    several = sum(bool(ready & {*stage.jobs}) for stage in stages.values()) > 1  # one is merged at a time, and its claim doesn't say which
 
     for pull in now.pulls:
         if pull.draft:
             continue
-        stage = flow.stage(pull, now.issues)
+        stage = stages[pull.number]
         at = {name: now.claims.get(flow.lock((name, str(pull.number)))) for name in stage.jobs}
-        busy = ", ".join(sorted({by for by in at.values() if by}))
+        held = [name for name, by in at.items() if by]
+        working = [name for name in held if not (several and name in ready)]
+        silent = [name for name in held if gone(at[name])]
+        busy = ", ".join(sorted({at[name] for name in at if at[name]}))
         absent = [f"{name} needs {missing}" for name in stage.jobs if not at[name] and (missing := away(need(name), machines))]
-        if absent and not busy:
-            add("waiting", pull, f"{'; '.join(absent)}.")
+        if silent and silent == held:
+            by, branch = at[silent[0]], flow.lock((silent[0], str(pull.number)))
+            add("waiting", pull, f"{silent[0]} was at work on {'it' if silent[0] in working else 'one of these'} on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{branch} to let another machine start again.", by, stuck=True, stage=stage)
+        elif absent and not busy:
+            add("waiting", pull, f"{'; '.join(absent)}.", stuck=True, stage=stage)
         else:
-            add(stage.group, pull, f"{stage.say}{', on ' + busy if busy else ''}.", busy)
+            add(stage.group, pull, f"{stage.say}{', on ' + busy if busy else ''}.", busy, busy=working, stage=stage)
     proposed = {p.issue for p in now.pulls}
-    for item in now.issues.values():
+    for item in sorted(now.issues.values(), key=lambda i: (flow.URGENT not in i.labels, i.number)):  # as they are started
         by = now.claims.get(flow.for_issue(item.number))
         if item.number in proposed:
             continue
         if by:
-            silent = by in machines and machines[by]["old"] >= flow.AWAY
+            silent = gone(by)
             add("waiting" if silent else "moving", item, f"It was being built on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{flow.for_issue(item.number)} to let another machine start again."
-                if silent else f"Being built on {by}.", by)
+                if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else flow.builders(item)[:1])
+        elif item.held:
+            add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
         elif not item.wanted:
             add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
         elif not flow.of_kind("issue"):
-            add("waiting", item, "No agent that builds is turned on.")
+            add("waiting", item, "No agent that builds is turned on.", stuck=True, pending=True)
         else:
             absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.builders(item) if need(b))})) if a]
-            add("waiting" if absent else "moving", item, f"Building it needs {', and '.join(absent)}." if absent else "Next to be built.")
+            add("waiting" if absent else "moving", item, f"Building it needs {', and '.join(absent)}." if absent else "Next to be built.", stuck=bool(absent), pending=True)
     names = {"you": "Needs you", "moving": "Moving", "waiting": "Waiting"}
     return [{"key": key, "name": names[key], "items": items} for key, items in groups.items()]
 
@@ -186,7 +266,7 @@ def about(name, setup, runs, undone):
     own = {r["commit"] for r in runs if r["outcome"] == "landed" and records.maker(r) == name and r.get("commit")}
     behind = len(records.news(name)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
     timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
-    return {"name": name, "about": setup["about"], "when": setup["when"], "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
+    return {"name": name, "about": setup["about"], "when": setup["when"], "label": setup.get("label", ""), "early": setup.get("before_merge", []), "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
             "landed": len(own), "nothing": count("nothing"), "stuck": count("stuck"), "undone": len(own & undone),
             "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "behind": behind,
             "timed": len(timed), "phases": {kind: round(sum(p.get(kind, 0) for p in timed), 1) for kind in phases.PHASES} if timed else None}
@@ -233,16 +313,15 @@ def run_now(name):
     return 202, "queued"
 
 
-def page(data=None):
+def page(data, path="/"):
     # "<" is written another way, so that nothing in the records can end the script it sits in
-    return PAGE.read_text().replace("/*DATA*/null", json.dumps(data or gather()).replace("<", "\\u003c"))
+    return PAGES[path].replace("/*VERSION*/", VERSION).replace("/*DATA*/null", json.dumps(data).replace("<", "\\u003c"))
 
 
-def answer(path):
+def answer(path, data):
     """What an address gives: (kind, text), or nothing. /api is everything the page shows, and /api/<part> is one part of it."""
-    data = gather()
-    if path == "/":
-        return "text/html", page(data)
+    if path in PAGES:
+        return "text/html", page(data, path)
     parts = path.strip("/").split("/")
     if parts[0] != "api" or len(parts) > 2 or parts[1:] and parts[1] not in data:
         return None
@@ -259,7 +338,32 @@ def serve(*args):
     mine = machine().get("dashboard", {})  # `host` is the address others reach this machine at. Without it, only this machine can look
     host, port = mine.get("host", "127.0.0.1"), mine.get("port", 8700)
     names = {"localhost", "127.0.0.1", host, *mine.get("names", [])}
-    fresh = [0.0]
+    kept, one = {"at": 0.0, "data": None, "clicks": 0, "before": None}, threading.Lock()  # `before` is the last board there was, for when GitHub is away
+
+    def latest(oldest):
+        """What the page shows, worked out once for all who look at about the same time."""
+        with one:
+            if time.time() - kept["at"] > oldest:
+                try:
+                    refresh()
+                except Stuck:  # GitHub is away: what is known here is still worth showing
+                    if not sha(BASE):  # nothing is, and this says why
+                        raise
+                clicks, data = kept["clicks"], gather()
+                if data["board"] is None:
+                    data["before"] = kept["before"]
+                else:
+                    kept["before"] = {"board": data["board"], "at": data["at"]}
+                kept.update(data=data, at=time.time())
+                if clicks != kept["clicks"]:  # somebody asked for a run meanwhile, and this may not know
+                    kept["at"] = 0.0
+            return kept["data"]
+
+    def known_here():
+        """What can be shown before GitHub answers."""
+        if not MIRROR.is_dir():
+            raise Stuck("Nothing was fetched from GitHub yet")
+        return gather(github=False)
 
     class Page(BaseHTTPRequestHandler):
         def known(self):
@@ -277,6 +381,8 @@ def serve(*args):
             code, why = run_now(urllib.parse.unquote(parts[2])) if len(parts) == 3 and parts[:2] == ["api", "run"] else (404, "nothing is there")
             if code != 202:
                 return self.send_error(code, why)
+            kept["clicks"] += 1
+            kept["at"] = 0.0  # so that the next look has it
             self.send_response(code)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -284,16 +390,25 @@ def serve(*args):
         def do_GET(self):
             if not self.known():
                 return
-            if time.time() - fresh[0] > 15:
-                fresh[0] = time.time()
-                with contextlib.suppress(Stuck):  # GitHub is away: what is known here is still worth showing
-                    refresh()
-            found = answer(self.path.split("?")[0])
+            path, _, query = self.path.partition("?")
+            if path == "/":  # it never waits: it asks for the rest itself
+                data = kept["data"] if time.time() - kept["at"] < RECENT else None
+            else:
+                try:
+                    data = known_here() if query == "local" else latest(ASKED_FOR if query == "now" else KEPT)
+                except Stuck as stuck:
+                    if path in PAGES:
+                        return self.give(503, "text/plain", f"What needs you isn't known. Load this page again to try once more. {stuck}")
+                    return self.give(503, "application/json", json.dumps({"stuck": str(stuck)}))
+            found = answer(path, data)
             if not found:
                 return self.send_error(404)
-            body = found[1].encode()
-            self.send_response(200)
-            self.send_header("Content-Type", f"{found[0]}; charset=utf-8")
+            self.give(200, *found)
+
+        def give(self, code, kind, text):
+            body = text.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -303,7 +418,7 @@ def serve(*args):
 
     address = f"http://{'localhost' if host == '127.0.0.1' else host}:{port}/"
     try:
-        server = ThreadingHTTPServer((host, port), Page)
+        server = Server((host, port), Page)
     except OSError as error:
         raise Stuck(f"the dashboard can't use {address}: {error.strerror}. If the factory runs here, it is already showing it")
     print(f"the dashboard is at {address}, and its data at {address}api", flush=True)

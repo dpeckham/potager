@@ -3,13 +3,14 @@
 
 [project]
 base       = "main"   # the branch work lands in
+merge      = "merge"  # how: "merge" keeps the commits of a pull request below one merge commit. "squash" makes them one, for a repository that allows only that
 check      = "python3 -m unittest discover tests/fast"  # the fast check, before anything lands
 full_check = "python3 -m unittest discover tests"  # every test, fast and slow. The `run-all-tests` agent runs it, and nothing is released that it hasn't passed on
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
 
-[github]              # the factory's own GitHub Apps. All it does there is done by them, as their [bot], and never by a person
+[github]              # the factory's own GitHub Apps. All it does there is done by them, as their [bot], and never by a person. `.factory/factory apps` makes both and fills this in
 client_id = "Iv23liPMQmj4HQkEdzSm"  # the builder. Its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
 approver  = "Iv23li5EfvA6IRJBPnel"  # another app, which approves and merges, because GitHub lets nobody approve their own work. Its key is in
                       # local/github-approver.pem, or where `approver_key` says. Without one the builder merges, and nothing is approved
@@ -190,4 +191,4 @@ when  = "main"
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "4d949f9664ead3d8872f599cda284a5bc548864f"  # the commit it was copied from
+commit  = "8c31eab9e741fd45849bbd816aabb307d4b15435"  # the commit it was copied from

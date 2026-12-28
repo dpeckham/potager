@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import asking, flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
 
@@ -228,6 +228,8 @@ class Run(Work):
             raise SystemExit(f"#{self.number} isn't an issue by the repository's owner or the factory. A pull request goes through the gates by itself")
         if item.data["state"] != "OPEN":
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
+        if item.held:  # also when the label came after this was started
+            raise SystemExit(f"#{self.number} is on hold. Take the label {flow.HOLD} off to have it built")
         self.about(item)
         asked = self.conversation(item)
         self.checkout(BASE)
@@ -467,6 +469,7 @@ class Run(Work):
         where = f"This was merged as {pull.merged[:12]}. `git diff {pull.merged}^1 {pull.merged}` shows it. Change nothing: what you find is built by another agent."
         if own:
             repairs = [c for _, _, said in pull.said if flow.TIDIED in said for c in re.findall(r"\b[0-9a-f]{40}\b", said)]
+            self.git("fetch", "-q", str(MIRROR), pull.sha)  # what was squashed isn't on the base branch
             where += f" A reviewer made a small repair to it, and nobody has looked at that. Look at it first: `git show {' '.join(repairs)}`."
         problems = self.verdict(setup, where)
         story = self.asked_in or pull
