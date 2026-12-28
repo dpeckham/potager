@@ -2,7 +2,7 @@
 """GitHub, as far as the factory uses it. Everything is in one JSON file, and the branches in the repository beside it.
 
 It keeps the rules that matter here: nobody approves their own pull request, and what is merged is what was looked at. With `protected` in the file, the
-base branch takes only what the approver approved."""
+base branch takes only what the approver approved. With `meanwhile`, a check finishes right after so many refusals."""
 import fcntl, json, os, subprocess, sys, time
 WHO = {"app-token": "demo-factory", "approver-token": "demo-approver"}
 OWNER = "dana"  # the person whose repository it is, and who opened whatever doesn't say otherwise
@@ -85,6 +85,12 @@ if kind == "api":
                 save()
                 sys.exit("gh: Base branch was modified. Review and try the merge again. (HTTP 405)")
             if db.get("protected") and not any(r["commit_id"] == given["sha"] for r in pull.get("reviews", [])):
+                if db.get("meanwhile"):
+                    db["meanwhile"]["refusals"] -= 1
+                    if not db["meanwhile"]["refusals"]:
+                        pull["checks"] = [{"name": "ci", "status": "COMPLETED", "conclusion": db.pop("meanwhile")["ends"], "completedAt": stamp()}]
+                    save()
+                    time.sleep(1)  # so that whatever is said next has a later time, as GitHub counts in seconds
                 sys.exit("gh: At least 1 approving review is required by reviewers with write access. (HTTP 405)")
             tree = git("merge-tree", "--write-tree", "refs/heads/main", given["sha"]).split()[0]
             if db.get("linear") and given["merge_method"] != "squash":

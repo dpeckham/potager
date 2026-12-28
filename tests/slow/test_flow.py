@@ -407,6 +407,46 @@ class Flow(case.Case):
         self.assertEqual(self.jobs(), [["merge-pr", "8"]])
         self.assertIn("approving review is required", self.run_("run", "merge-pr", "8", code=10))
         self.assertEqual(self.jobs(), [])  # refused again, and nothing finished since
+        failed = {"context": "preview", "state": "FAILURE", "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}  # a commit status has no `completedAt`
+        self.change("pr", "8", checks=[failed])
+        self.assertIn("preview failed on GitHub", self.run_("run", "merge-pr", "8", code=10) + self.said("8", "pr"))
+        self.assertEqual(self.results()["merge-pr"], "FAILURE")
+
+    def test_a_check_that_finishes_while_a_merge_is_refused_is_not_missed(self):
+        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        self.agent("echo two >> app; keep two")
+        for number, refusals, ends, tries, result in ((7, 1, "FAILURE", 1, "FAILURE"), (9, 3, "SUCCESS", 2, "PENDING")):
+            with self.subTest(ends):
+                data = self.github()
+                data["issue"][str(number)] = {"title": "Add two"}
+                self.github(**{**data, "meanwhile": {"refusals": refusals, "ends": ends}})
+                self.build(number)
+                did, said = self.go_on(but=("review-changes", "revise-pr", "build-feature"))
+                self.assertEqual((did.count("merge-pr"), self.results(str(number + 1))["merge-pr"]), (tries, result), said)
+
+    def test_a_job_that_had_nothing_to_do_starts_again_when_a_check_finishes(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.go_on(but=("review-changes", "merge-pr"))
+        script = f"""
+import json, pathlib
+from core.loop import Loop
+l, did = Loop(), []
+def start(*what):
+    did.append(what[0])
+l.start = start
+def look():
+    did.clear()
+    l.look()
+    print(did.count("merge-pr"))
+look()
+look()
+path = pathlib.Path({str(self.at / "gh.json")!r})
+data = json.loads(path.read_text())
+data["pr"]["8"]["checks"] = [{{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": "2026-12-28T00:00:00Z"}}]
+path.write_text(json.dumps(data))
+look()"""
+        self.assertEqual(self.python(script).splitlines()[-3:], ["1", "0", "1"])
 
     # --- reviews
 

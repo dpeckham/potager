@@ -400,10 +400,11 @@ class Run(Work):
             if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
                 return self.catch_up()
         if not commit:
-            failing = [name for name, state in pull.others.items() if state == "failure"]
+            newest = flow.one(self.number)  # a check can have finished while it was refused
+            failing = [name for name, state in newest.others.items() if state == "failure"]
             if failing:
                 self.send_back(self.name, f"{', '.join(failing)} failed on GitHub, and it doesn't merge this: {why}")
-            else:
+            elif newest.finished <= pull.finished:
                 flow.mark(pull.sha, self.name, "pending", f"GitHub doesn't merge it yet: {why}")
             self.say(f"GitHub didn't merge it: {why}")
             raise SystemExit(NOTHING)

@@ -339,7 +339,7 @@ def jobs(state, am):
     setups, found = agents(), []
     order = {"ready": 0, "pull": 1, "merged": 1, "failed": 2}
     for pull in state.pulls:
-        why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
+        why = (pull.sha, tuple(sorted(pull.results.items())), pull.finished, len(pull.said))
         found += [(order[setups[name]["when"]], pull.number, (name, str(pull.number)), why) for name in stage(pull, state.issues).jobs]
     for issue in state.issues.values():
         if issue.wanted and not issue.held and issue.needs <= am:
