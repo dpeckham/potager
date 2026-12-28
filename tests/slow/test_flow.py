@@ -444,6 +444,7 @@ class Flow(case.Case):
     def test_a_gate_that_is_not_done_holds_back_the_merge(self):
         self.agent("echo two >> app; keep two")
         self.build()
+        self.change("pr", "8", mergeStateStatus="CLEAN")
         self.assertEqual(self.jobs(), [["merge-pr", "8"]])
         data = self.github()
         data["statuses"][self.head()].append({"context": "factory/check-pr", "state": "PENDING", "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "description": "", "by": "approver"})
