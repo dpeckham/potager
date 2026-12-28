@@ -164,7 +164,7 @@ function starts(a){if(a.scheduled){const n=a.when.slice(0,-1),unit=CLOCK[a.when.
   if(a.when=="merged")return!a.early.length?"After a merge":a.early.includes("*")?"Before a pull request is merged":"After a merge, and before it for some files";
   return{issue:a.label?`When there is an issue labelled “${a.label}”`:"When there is an issue",pull:"When a pull request is opened or changes",failed:"When a check or review fails, or you comment on a pull request",ready:"When every step has passed",main:`When something lands on ${D.base}`}[a.when]}
 function upNext(a){const n=a.next,on=everything().filter(i=>i.agents.includes(a.name)&&i.steps.some(s=>s.state=="now")).map(i=>i.issue||i.number);
-  if(on.length)return["Working on "+on.join(", "),""];if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];if(loading)return["Asking GitHub",""];
+  if(on.length)return["Working on "+on.join(", "),""];if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];if(loading)return[lost||silent?"Not known":"Asking GitHub",""];
   if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];if(n.state=="upcoming")return["In "+span(Math.max(0,(new Date(n.at)-Date.now())/1000)),when(n.at)];return["",""]}
 let problem="",clicks=0,refresh=()=>{}; // an answer that was asked for before a click doesn’t know of it
 async function runNow(a){const was=a.next;clicks++;a.next={state:"queued"};problem="";draw();
@@ -188,7 +188,7 @@ function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!tried)return"";
     el("p",{className:"note",textContent:`It tried ${plural(tried,"repair")}, and ${d.refused} ${d.refused==1?"was":"were"} refused as not small. It is worth it while its repairs are found wrong no more often than the others, and take less work than sending things back. Turn it off with may_fix = "never" in .factory/factory.toml.`})]}
 const picker=()=>el("div",{className:"pick",role:"group","aria-label":"How far back"},Object.keys(RANGES).map(r=>el("button",{textContent:r,"aria-pressed":r==range,onclick:()=>{history.replaceState(null,"","#"+r.replaceAll(" ","-"));range=r;draw()}})));
 
-function release(){if(loading)return fold("release","Next release","asking GitHub");const sign={"Thumbs up":"good","Thumbs down":"bad","Needs more thought":"warn"}[D.advice.say]||"",last=D.releases[D.releases.length-1],RANK=["critical","important","nice"];
+function release(){if(loading)return fold("release","Next release",lost||silent?"not known":"asking GitHub");const sign={"Thumbs up":"good","Thumbs down":"bad","Needs more thought":"warn"}[D.advice.say]||"",last=D.releases[D.releases.length-1],RANK=["critical","important","nice"];
   const numbers=D.graphs.filter(g=>g.of=="number").sort((a,b)=>RANK.indexOf(a.counts)-RANK.indexOf(b.counts)),groups=[...new Set(numbers.map(g=>g.group))],machines=new Set(numbers.map(g=>g.machine)),some=D.measured.length>0;
   return fold("release","Next release",[some?[el("span",{className:"sign "+sign})," ",el("b",{textContent:D.advice.say}),", "]:"",`${plural(D.changes.length,"change")} ${last?"since "+last.name:"and no release yet"}`],
     el("p",{},el("b",{textContent:D.advice.say+". "}),D.advice.why+" You decide."),
@@ -220,7 +220,7 @@ const past=()=>fold("history","History",D.runs.length?plural(D.runs.length,"run"
 const page=()=>!D?[banner(),lanes()]:[banner(),D.board?items("you").map(question):"",lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
   fold("agents","Agents",`${D.agents.length} on, up to ${D.at_once} at work at once on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
 function draw(){if(D){document.title=D.project+" factory";document.getElementById("name").textContent=D.project+" factory"+(live?"":", as of "+when(D.at))}
-  const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;
+  const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.localName=="summary"&&e.parentNode.id||e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;
   tip.style.display="none";if(say.textContent!=headline())say.textContent=headline();app.replaceChildren(...page());scrollTo(0,y);
   if(at>=0){const now=focusable();(now[at]&&same(now[at])==same(was)?now[at]:now.find(e=>same(e)==same(was)))?.focus({preventScroll:true})}}
 draw();

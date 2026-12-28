@@ -33,7 +33,7 @@ WHEN = {"issue": ("when asked", "On new issue"), "pull": ("every pull request", 
 def gather(github=True):
     """`month` in a graph is every value of the last 30 days as it was seen. `day` and `week` are averages.
 
-    Without `github` it is only what this machine knows already, which takes no time worth saving. Then there is no board."""
+    Without `github` it is only what this machine knows already, and nothing waits for the network. Then there is no board."""
     month = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(records.FULL)).strftime("%Y-%m-%dT%H:%M:%SZ")
     wanted = {p.name for p in loop.asked()}  # before what runs: one that starts in between is in the second
     state = loop.live()
@@ -73,11 +73,11 @@ def gather(github=True):
         for date, row in records.averages(size):
             graph(row)[size].append({"at": date, "title": f"{size.title()} of {date}: the average of {row['n']}", "value": round(row["sum"] / row["n"], 2)})
     for new, old, verdict in records.compared():
-        graphs[("number", new["machine"], "", new["name"])].update(verdict=verdict, was=old["value"])
+        graph({**new, "of": "number", "agent": ""}).update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
     untested = head[:9] if full and records.untested(head, full) else ""
-    return {"version": VERSION, "project": PROJECT.name, "board": board(now) if now else None, "repairs": repairs(runs, undone),
+    return {"version": VERSION, "project": PROJECT.name, "board": board(now) if now else None, "before": None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
@@ -360,9 +360,10 @@ def serve(*args):
             return kept["data"]
 
     def known_here():
-        """What can be shown before GitHub answers. Nothing, when there was never an answer or git is just changing."""
-        with contextlib.suppress(Stuck):
-            return gather(github=False) if MIRROR.is_dir() else None
+        """What can be shown before GitHub answers."""
+        if not MIRROR.is_dir():
+            raise Stuck("Nothing was fetched from GitHub yet")
+        return gather(github=False)
 
     class Page(BaseHTTPRequestHandler):
         def known(self):
@@ -392,14 +393,12 @@ def serve(*args):
             path, _, query = self.path.partition("?")
             if path == "/":  # it never waits: it asks for the rest itself
                 data = kept["data"] if time.time() - kept["at"] < RECENT else None
-            elif query == "local":
-                data = known_here()
-                if not data:
-                    return self.send_error(503, "nothing is known here yet")
             else:
                 try:
-                    data = latest(ASKED_FOR if query == "now" else KEPT)
+                    data = known_here() if query == "local" else latest(ASKED_FOR if query == "now" else KEPT)
                 except Stuck as stuck:
+                    if path in PAGES:
+                        return self.give(503, "text/plain", f"What needs you isn't known. Load this page again to try once more. {stuck}")
                     return self.give(503, "application/json", json.dumps({"stuck": str(stuck)}))
             found = answer(path, data)
             if not found:

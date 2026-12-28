@@ -775,13 +775,15 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
 """
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["due True", "queued True", "running False", "running False"])
 
-    def dashboard(self, stderr=None):
-        """Starts it. Returns its process and its port."""
+    def dashboard(self, stderr=None, **settings):
+        """Starts it, with some of its own numbers set otherwise. Returns its process and its port."""
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         (self.project / ".factory/local/machine.toml").write_text(f"[dashboard]\nport = {port}\n")
-        server = subprocess.Popen([str(self.project / ".factory/factory"), "dashboard", "--quiet"], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=stderr, text=True)
+        script = f"import sys; sys.path.insert(0, '.factory'); from core import dashboard; vars(dashboard).update({settings}); dashboard.serve('--quiet')"
+        command = [sys.executable, "-c", script] if settings else [str(self.project / ".factory/factory"), "dashboard", "--quiet"]
+        server = subprocess.Popen(command, cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=stderr, text=True)
         self.addCleanup(server.stdout.close)
         self.addCleanup(server.wait)
         self.addCleanup(server.kill)  # also when it is paused
@@ -842,7 +844,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
     def test_the_dashboard_opens_before_github_answers(self):
         self.agent("echo two >> app; keep two")
         self.land()
-        _, port = self.dashboard()
+        _, port = self.dashboard(RECENT=3)
         slow = self.at / "gh.json.slow"
 
         def get(path):
@@ -866,6 +868,9 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
         time.sleep(2)  # until then the last answer is given again
         late = json.loads(get("/api?now"))
         self.assertEqual((late["board"], late["before"]), (None, {"board": whole["board"], "at": whole["at"]}))
+        self.assertEqual(given(), late)
+        time.sleep(3)
+        self.assertIsNone(given())  # what needs a person may be settled by now
 
     def test_the_dashboard_opens_when_nothing_was_ever_fetched(self):
         _, port = self.dashboard()
@@ -879,14 +884,27 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
         with self.assertRaises(urllib.error.HTTPError) as why:
             urllib.request.urlopen(f"http://localhost:{port}/api")
         self.assertEqual(why.exception.code, 503)
-        self.assertIn("git", json.load(why.exception)["stuck"])
+        self.assertIn("does not appear to be a git repository", json.load(why.exception)["stuck"])
         why.exception.close()
 
     def test_no_thumbs_up_before_github_says_what_was_reviewed(self):
+        self.probe('echo \'{"name":"size","value":1,"unit":"bytes"}\'')
+        self.run_("run", "measure-it")
         script = ("import sys; sys.path.insert(0, '.factory'); from core import dashboard\n"
-                  "one = [{'measured': True, 'reviewed': None}]\n"
-                  "for unheard in (False, True): print(dashboard.advise([], one, {'x'}, unheard=unheard)['say'])")
+                  "for github in (True, False): print(dashboard.gather(github)['advice']['say'])")
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["Thumbs up", "Can't tell yet"])
+
+    def test_a_number_that_lands_while_the_dashboard_reads_is_no_crash(self):
+        self.probe('echo \'{"name":"size","value":1,"unit":"bytes"}\'')
+        self.run_("run", "measure-it")
+        script = """
+import sys; sys.path.insert(0, '.factory')
+from core import dashboard, records
+found = records.compared()
+records.compared = lambda: [({**new, 'name': 'new'}, old, verdict) for new, old, verdict in found]
+print([g['name'] for g in dashboard.gather(False)['graphs'] if 'verdict' in g])
+"""
+        self.assertEqual(self.sh("python3", "-c", script), "['new']")
 
     def test_a_trial_cannot_change_what_an_agent_may_do(self):
         script = "import sys; sys.path.insert(0, '.factory'); from core.run import Run; Run.told('build-feature', 'free')"
