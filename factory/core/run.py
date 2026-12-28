@@ -409,7 +409,8 @@ class Run(Work):
             if failing:
                 self.send_back(self.name, f"{', '.join(failing)} failed on GitHub, and it doesn't merge this: {why}")
             else:
-                flow.mark(pull.sha, self.name, "pending", f"GitHub doesn't merge it yet: {why}")
+                # Pending is tried again once GitHub blocks it no more. Where it didn't block it and refuses all the same, only time can help.
+                flow.mark(pull.sha, self.name, "pending" if pull.blocked else "error", f"GitHub doesn't merge it yet: {why}")
             self.say(f"GitHub didn't merge it: {why}")
             raise SystemExit(NOTHING)
         refresh()

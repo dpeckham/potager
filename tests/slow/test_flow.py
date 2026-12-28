@@ -68,10 +68,13 @@ class Flow(case.Case):
         data[kind][number].update(what)
         self.github(**data)
 
+    def head(self, number="8"):
+        pull = self.pull(number)
+        return pull.get("headRefOid") or self.sh("git", "--git-dir", self.remote, "rev-parse", pull["headRefName"])
+
     def results(self, number="8"):
         """What each agent made of the newest version of a pull request."""
-        data = self.github()
-        head = data["pr"][number].get("headRefOid") or self.sh("git", "--git-dir", self.remote, "rev-parse", data["pr"][number]["headRefName"])
+        data, head = self.github(), self.head(number)
         return {s["context"].removeprefix("factory/"): s["state"] for s in data.get("statuses", {}).get(head, [])}
 
     # --- gates and repairs
@@ -545,7 +548,93 @@ except basics.Stuck:
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
         self.assertEqual((self.results()["merge-pr"], self.jobs()), ("PENDING", []))
-        self.assertIn("will be tried again", self.board()["waiting"][8])
+        self.assertIn("GitHub doesn't merge it yet. merge-pr tries again once nothing blocks it there, or else within 30 minutes", self.board()["waiting"][8])
+        self.change("pr", "8", reviews=[{"commit_id": self.head(), "state": "APPROVED", "body": "", "author": {"login": "dana"}, "submittedAt": "2026-12-28T00:00:00Z"}])
+        self.assertEqual(self.go_on(but=("review-changes",))[0], ["merge-pr"])
+        self.assertEqual(self.pull()["state"], "MERGED")
+
+    def refused_for_ci(self):
+        """A pull request that GitHub refused, because a check that has to pass wasn't there yet."""
+        self.agent("echo two >> app; keep two")
+        self.github(**self.github(), required=["ci"])
+        self.assertIn('"ci" is expected', self.land())
+        self.assertEqual((self.results()["merge-pr"], self.jobs()), ("PENDING", []))
+
+    def ci(self, conclusion):
+        """What GitHub's own check says. The time is the one its app gives, which can be any."""
+        self.change("pr", "8", checks=[{"name": "ci", "status": "COMPLETED" if conclusion else "IN_PROGRESS", "conclusion": conclusion, "completedAt": "2001-01-01T00:00:00Z"}])
+
+    def test_a_refused_merge_goes_on_as_soon_as_the_check_on_github_passes(self):
+        self.refused_for_ci()
+        self.ci("")
+        self.assertEqual((self.jobs(), self.board()["waiting"][8]), ([], "Waiting for ci on GitHub."))
+        self.ci("SUCCESS")
+        self.assertEqual(self.go_on(but=("review-changes",))[0], ["merge-pr"])
+        self.assertEqual(self.pull()["state"], "MERGED")
+
+    def test_a_refused_merge_is_sent_back_as_soon_as_the_check_on_github_fails(self):
+        self.refused_for_ci()
+        self.ci("FAILURE")
+        self.assertEqual(self.go_on(but=("review-changes", "revise-pr"))[0], ["merge-pr"])
+        self.assertEqual(self.results()["merge-pr"], "FAILURE")
+        self.assertIn("ci failed on GitHub", self.said("8", "pr"))
+
+    def test_a_merge_that_github_refuses_without_blocking_it_is_not_tried_all_the_time(self):
+        self.agent("echo two >> app; keep two")
+        self.github(**self.github(), linear=True)
+        self.assertIn("Merge commits are not allowed", self.land())
+        self.go_on(but=("review-changes",))
+        self.assertEqual((self.results()["merge-pr"], self.jobs()), ("ERROR", []))
+        self.assertIn("couldn't go on", self.board()["waiting"][8])
+
+    def test_a_refused_merge_waits_while_github_works_out_whether_it_blocks_it(self):
+        self.refused_for_ci()
+        self.ci("SUCCESS")
+        self.change("pr", "8", mergeStateStatus="UNKNOWN")
+        self.assertEqual(self.jobs(), [])
+        self.change("pr", "8", mergeStateStatus="CLEAN")
+        self.assertEqual(self.jobs(), [["merge-pr", "8"]])
+
+    def test_a_gate_that_is_not_done_holds_back_the_merge(self):
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.change("pr", "8", mergeStateStatus="CLEAN")
+        self.assertEqual(self.jobs(), [["merge-pr", "8"]])
+        data = self.github()
+        data["statuses"][self.head()].append({"context": "factory/check-pr", "state": "PENDING", "startedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "description": "", "by": "approver"})
+        self.github(**data)
+        self.assertEqual((self.jobs(), self.board()["waiting"][8]), ([], "check-pr couldn't go on, and will be tried again."))
+
+    def starts(self, agent, *changes):
+        """How often one loop starts an agent for a pull request at each look: twice as it is, and once after each change to what GitHub says of it.
+        What it starts does nothing and leaves no word, as when something changed between the look and the job."""
+        script = f"""
+import json, pathlib
+from core.loop import Loop
+l, did = Loop(), []
+l.start = lambda *what: did.append(what[0])
+def look():
+    did.clear()
+    l.look()
+    print(did.count({agent!r}))
+look()
+look()
+path = pathlib.Path({str(self.at / "gh.json")!r})
+for change in {changes!r}:
+    data = json.loads(path.read_text())
+    data["pr"]["8"].update(change)
+    path.write_text(json.dumps(data))
+    look()"""
+        return [int(n) for n in self.python(script).splitlines()[-2 - len(changes):]]
+
+    def test_only_a_merge_that_had_nothing_to_do_starts_again_when_github_says_something_new(self):
+        passed = {"checks": [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.assertEqual(self.starts("merge-pr", passed, {"mergeStateStatus": "CLEAN"}), [1, 0, 1, 1])
+        self.change("pr", "8", checks=[], mergeStateStatus="BLOCKED")
+        self.person_says("Make it three", "8", "pr")
+        self.assertEqual(self.starts("revise-pr", passed, {"mergeStateStatus": "CLEAN"}), [1, 0, 0, 0])
 
     # --- reviews
 

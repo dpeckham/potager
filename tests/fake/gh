@@ -2,7 +2,8 @@
 """GitHub, as far as the factory uses it. Everything is in one JSON file, and the branches in the repository beside it.
 
 It keeps the rules that matter here: nobody approves their own pull request, and what is merged is what was looked at. With `protected` in the file, the
-base branch takes only what the approver approved. `people` says what each may do, and with `organization` the owner is one, which is nobody."""
+base branch takes only what the approver approved. `people` says what each may do, and with `organization` the owner is one, which is nobody. With
+`required`, the base branch takes only what these checks passed on."""
 import fcntl, json, os, subprocess, sys, time
 WHO = {"app-token": "demo-factory", "approver-token": "demo-approver"}
 OWNER = "dana"  # the person whose repository it is, and who opened whatever doesn't say otherwise
@@ -42,6 +43,7 @@ def full(kind, n, i):
         last = {s["context"]: s for s in db.get("statuses", {}).get(head, [])}
         whole.update(headRefOid=head, statusCheckRollup=[*last.values(), *i.get("checks", [])])
         whole["reviews"] = [{"authorAssociation": association(r), **r} for r in whole["reviews"]]
+        whole.setdefault("mergeStateStatus", "BLOCKED" if blocked(whole) else "CLEAN")
     # As the real one writes them: an app is `app/name` where it opened something, and only `name` where it said something.
     by = i.get("author", OWNER)
     whole["author"] = {"login": f"app/{by}", "is_bot": True} if by in WHO.values() else {"login": by, "is_bot": False}
@@ -51,6 +53,15 @@ def full(kind, n, i):
 
 def people():
     return db.get("people", {} if db.get("organization") else {OWNER: "admin"})
+
+
+def blocked(pull):
+    """Why the rules for the base branch don't let this in, or nothing."""
+    if db.get("protected") and not any(r.get("commit_id") == pull["headRefOid"] for r in pull["reviews"]):
+        return "At least 1 approving review is required by reviewers with write access."
+    passed = {c.get("name") for c in pull["statusCheckRollup"] if c.get("conclusion") == "SUCCESS"}
+    missing = [name for name in db.get("required", []) if name not in passed]
+    return f'Required status check "{missing[0]}" is expected.' if missing else ""
 
 
 def association(said):
@@ -108,8 +119,8 @@ if kind == "api":
                 db["busy"] -= 1
                 save()
                 sys.exit("gh: Base branch was modified. Review and try the merge again. (HTTP 405)")
-            if db.get("protected") and not any(r["commit_id"] == given["sha"] for r in pull.get("reviews", [])):
-                sys.exit("gh: At least 1 approving review is required by reviewers with write access. (HTTP 405)")
+            if blocked(now):
+                sys.exit(f"gh: {blocked(now)} (HTTP 405)")
             tree = git("merge-tree", "--write-tree", "refs/heads/main", given["sha"]).split()[0]
             if db.get("linear") and given["merge_method"] != "squash":
                 sys.exit("gh: Merge commits are not allowed on this repository. (HTTP 405)")
