@@ -33,4 +33,4 @@ print(f"This is {mode}. The guide's folder is `{guide}`.")
 if setup.get("sources"):
     print("Outside sources for the brand: " + ", ".join(setup["sources"]))
 if filed:
-    print("\nThese were filed before, and are closed: repaired, or a person didn't want them. Don't file the same again:\n\n" + "\n".join(f"- {issue['title']}" for issue in filed[:20]))
+    print("\nThese were filed before, and are closed: repaired, or a person didn't want them. Don't file the same again:\n\n" + "\n".join(f"- {issue['title']}" for issue in filed[:20] if not flow.renamed(issue)))
