@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -276,6 +277,60 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
         self.assertIn("private key of the factory's GitHub App isn't at", self.build(code=1))
         self.assertEqual((self.main("app"), self.branches()), ("one", ["main"]))
 
+    def test_an_approver_without_its_key_is_not_left_out(self):
+        (self.project / ".factory/local/github-approver.pem").unlink()
+        self.assertIn("github-approver.pem", self.run_("check", code=1))
+
+    def test_a_start_that_needs_a_person_ends_and_says_what_to_do(self):
+        machine = self.project / ".factory/local/machine.toml"
+        for text, lines in {"": ["client_id", "approver"], f'[github]\nclient_id = "{github_app.CLIENT}"\n': ["approver"]}.items():  # as after an update, and one forgotten
+            machine.write_text(text)
+            for command in ((), ("check",), ("run", "build-feature", "7")):
+                with self.subTest(lines=lines, command=command):
+                    said = self.run_(*command, code=1)
+                    self.assertEqual(re.findall(r'^  (\w+) = "\.\.\."', said, re.M), lines)
+                    self.assertIn(f"under [github] in {machine}", said)
+        for key in self.project.glob(".factory/local/*.pem"):
+            key.unlink()
+        machine.unlink()
+        self.assertIn("`.factory/factory apps` makes it", self.run_(code=1))
+        self.assertFalse((self.project / ".factory/local/mirror.git").exists())
+
+    def test_a_start_ends_when_an_app_is_not_installed_or_may_too_little(self):
+        with mock.patch.object(github_app, "INSTALLED", ()):
+            self.assertIn("dana installs it at", self.run_(code=1))
+        with mock.patch.dict(github_app.MAY, issues="read"):
+            self.assertIn("lacks permissions on GitHub: issues (write)", self.run_(code=1))
+
+    def test_a_start_goes_on_when_github_is_away(self):
+        self.env["GITHUB_API_URL"] = "http://127.0.0.1:9"  # nothing answers there
+        self.this_machine(f"[dashboard]\nport = {free_port()}\n")
+        loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(loop.stdout.close)
+        self.addCleanup(loop.wait)
+        self.addCleanup(loop.terminate)
+        self.assertIn("Ctrl-C stops it", loop.stdout.readline())
+        self.assertIn("couldn't reach GitHub", loop.stdout.readline())
+        self.assertIsNone(loop.poll())
+
+    def test_a_sign_in_that_broke_off_is_done_again(self):
+        script = """import sys; sys.path.insert(0, '.factory')
+from core import github
+from core.basics import app
+real, broken = github.ask, [1]
+def ask(path, *more):
+    if path.startswith('/users/') and broken:
+        broken.pop()
+        raise github.Refused('away')
+    return real(path, *more)
+github.ask = ask
+try:
+    app().sign_in()
+except github.Refused:
+    app().sign_in()
+print(app().name)"""
+        self.assertEqual(self.sh("python3", "-c", script), "demo-factory[bot]")
+
     @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_what_an_agent_sets_up_in_git_stays_in_the_sandbox(self):
         """git starts the programs that a checkout's own setup names."""
@@ -397,7 +452,7 @@ git config diff.x.textconv 'echo nothing to see #'; echo '* diff=x' > .git/info/
                                                        for k in ("intel", "arm")))
         config.write_text(re.sub(r"^\[agents\.run-all-tests\]\n.*?\n\n", "", config.read_text(), flags=re.S | re.M))
         self.full_check()
-        return lambda kind: (self.project / ".factory/local/machine.toml").write_text(f'name = "{kind}"\nis = ["{kind}"]\n')
+        return lambda kind: self.this_machine(f'name = "{kind}"\nis = ["{kind}"]\n')
 
     def test_a_pass_on_one_kind_of_machine_does_not_count_for_another(self):
         self.probe("""echo '{"name":"size","value":1}'""")
@@ -781,7 +836,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
     def dashboard(self, stderr=None, **settings):
         """Starts it, with some of its own numbers set otherwise. Returns its process and its port."""
         port = free_port()
-        (self.project / ".factory/local/machine.toml").write_text(f"[dashboard]\nport = {port}\n")
+        self.this_machine(f"[dashboard]\nport = {port}\n")
         script = f"import sys; sys.path.insert(0, '.factory'); from core import dashboard; vars(dashboard).update({settings}); dashboard.serve('--quiet')"
         command = [sys.executable, "-c", script] if settings else [str(self.project / ".factory/factory"), "dashboard", "--quiet"]
         server = subprocess.Popen(command, cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=stderr, text=True)

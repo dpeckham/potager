@@ -87,8 +87,8 @@ class Work:
             version = sha(flow.VERSION)
             refresh()
             hidden, heads = flow.branches(flow.CLAIMS), flow.branches()
-            pulls = [flow.Pull(p) for p in flow.listed("pr", "open", flow.PULL, "--head", self.branch)] if output in heads else []
-            active = flow.claims(pulls, hidden, heads)
+            open_ = flow.proposed(flow.everybodys("pr", "open", "headRefName,isCrossRepository", "--head", self.branch)) if output in heads else {}
+            active = flow.claims(open_, hidden, heads)
             blocker = active.blocker(job)
             if blocker:
                 by = active[blocker]

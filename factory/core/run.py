@@ -112,6 +112,7 @@ class Run(Work):
 
     def about(self, item):
         """What the record says this run was for."""
+        item.requested_by  # looked up now: once the work is paid for, not getting an answer would lose it. Without it this run hasn't begun
         self.item = item
         self.record.update(number=item.number, title=item.words[0], url=item.url)  # other agents are told what was done
         if not self.pull or not self.pull.agent or self.pull.issue:  # what an agent does by itself, nobody asked for
@@ -173,6 +174,7 @@ class Run(Work):
 
     def work(self):
         refresh()
+        flow.announce()
         kind = self.setup["when"]
         if self.again:
             return self.compare()
@@ -396,6 +398,7 @@ class Run(Work):
         pull = self.pull
         if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
             return self.catch_up()
+        again_for = self.whose_was_taken_out()  # before it is merged, because after that nothing would do this again
         flow.approve(pull)
         title, body = pull.words
         told = "" if body == flow.LEFT_OUT else plain(body.split("<sub>")[0])
@@ -417,7 +420,14 @@ class Run(Work):
             self.say(f"GitHub didn't merge it: {why}")
             raise SystemExit(NOTHING)
         refresh()
-        self.landed(commit)
+        self.landed(commit, again_for)
+
+    def whose_was_taken_out(self):
+        """Who asked for what this pull request takes out, if it takes something out."""
+        commit = self.pull.branch.removeprefix("factory/take-out-")
+        broke = flow.landed_as(commit) if commit != self.pull.branch else None
+        wanted = broke and (broke.issue and self.issue(broke.issue) or broke)
+        return wanted.requested_by if wanted else ""
 
     def catch_up(self):
         """Merges the newest base into the pull request. git does it alone, in the mirror, so nothing in the work can run. The gates then look at the result."""
@@ -439,7 +449,7 @@ class Run(Work):
         self.say(f"{base()} moved on meanwhile, so it is checked again together with that")
         raise SystemExit(NOTHING)
 
-    def landed(self, commit):
+    def landed(self, commit, again_for):
         """The end of the way. The record is of all the work on it, not only of this last step."""
         pull = self.pull
         mine = [r for r in records.runs() if r.get("pull") == pull.number and not r.get("trial")]
@@ -463,7 +473,7 @@ class Run(Work):
         if pull.branch.startswith("factory/take-out-"):  # not before now, or it would be built on top of what is broken
             title, body = pull.words
             flow.ask(f"Build again: {title.split('out: ', 1)[-1]}", f"This broke `{base()}`, so it was taken out. Build it again, so that the check passes with it. `git show` still has the commit.\n\n"
-                     f"{body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT))
+                     f"{body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT), again_for)
 
     # --- reviews
 
@@ -502,7 +512,7 @@ class Run(Work):
         title, body = story.words
         text = (f"{what}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
                 f"That was for #{story.number}, {hidden(title)}:\n\n{quoted(hidden(plain(body)))}\n\n<!-- factory: found {depth} -->")
-        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.asker)
+        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.requested_by)
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url

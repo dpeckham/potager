@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 from . import apps, dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, needs, off, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, folder, machine, mirror, off, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -80,23 +80,10 @@ def status():
         print(f"{r['at']}  {r['outcome']:<8} {summary(r)}  {r.get('title') or r.get('said', '').split(chr(10))[0][:80]}")
 
 
-def signs_in():
-    """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job."""
-    alone = app("approver") is app()
-    for who in ("builder",) if alone else ("builder", "approver"):
-        as_app(who)
-        missing = app(who).lacks(needs(who, alone))
-        if missing:
-            return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
-    if not alone and app().name == app("approver").name:
-        return "`client_id` and `approver` in factory.toml are the same app, and GitHub lets none approve its own work"
-    return ""
-
-
 def check():
     work = Work("check")
     try:
-        wrong = signs_in()
+        wrong = flow.signs_in()
         if wrong:
             work.say(wrong)
             return 1
@@ -104,6 +91,9 @@ def check():
             work.say("GitHub names nobody who can write to the repository, so nobody can ask for work. INSTALL.md says who counts")
             return 1
         refresh()
+        for name in flow.unrecognised():
+            work.say(f"{name}[bot] works as a factory here too, and isn't listened to, because its owner can't write to the repository. If it shouldn't work here any more, whoever has the "
+                     f"repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
         work.checkout(BASE)
         wrong = work.fast_check()
         work.say(wrong or "the check passes here")

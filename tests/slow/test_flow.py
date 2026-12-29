@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import case
@@ -37,7 +38,10 @@ class Flow(case.Case):
         return place
 
     def is_a(self, place, name, *kinds):
-        (place / ".factory/local/machine.toml").write_text(f'name = "{name}"\nis = {json.dumps(kinds)}\n')
+        self.this_machine(f'name = "{name}"\nis = {json.dumps(kinds)}\n', place)
+
+    def builds_for_anyone(self):
+        self.this_machine('builds_for = "anyone"\n')
 
     def python(self, script, where=None, code=0):
         return self.sh("python3", "-c", "import sys; sys.path.insert(0, '.factory')\n" + script, cwd=where, code=code)
@@ -238,6 +242,7 @@ class Flow(case.Case):
         self.assertNotIn("comments", self.pull("9"))
 
     def test_in_an_organization_everybody_who_can_write_can_ask_answer_and_have_it_changed(self):
+        self.builds_for_anyone()
         tell = 'cp "$FACTORY_RUN_DIR/prompt.md" "$FACTORY_WORKDIR/../told"; '
         told = lambda: (self.project / ".factory/local/checkouts/told").read_text()
         self.agent(tell + 'echo "Which colour?" > "$FACTORY_RUN_DIR/result.md"')
@@ -287,6 +292,7 @@ class Flow(case.Case):
                 self.assertEqual(self.jobs(), [["build-feature", "7"]] if heard else [])
 
     def test_what_a_moderator_changed_is_not_what_a_person_said(self):
+        self.builds_for_anyone()
         self.agent("exit 1")
         now = lambda **edits: self.github(**{**self.github(), "edits": edits})
         self.github(organization=True, people={"erin": "write", "mo": "triage"}, issue={"7": {"title": "Add two", "author": "erin"}})
@@ -531,21 +537,23 @@ except basics.Stuck:
         self.agent("echo two >> app; keep two")
         self.build()
         self.change("pr", "8", state="CLOSED", headRefOid="0" * 40)
-        self.python("from core import basics, flow; basics.refresh(); assert flow.claims([]) == {'issue-7': ''}")  # so soon it could be about to be opened
+        self.python("from core import basics, flow; basics.refresh(); assert flow.claims({}) == {'issue-7': ''}")  # so soon it could be about to be opened
         script = "import time; now = time.time; time.time = lambda: now() + 700\nfrom core import basics, flow; basics.refresh(); print([w for w, _ in flow.jobs(flow.now(), set())])"
         self.assertEqual(self.python(script), "[]")
         self.person_says("Try again with three")
         self.assertEqual(self.python(script), "[('build-feature', '7')]")
 
     def test_one_app_is_enough_where_nothing_has_to_be_approved(self):
-        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        self.this_machine(approver=False)
+        (self.project / ".factory/local/github-approver.pem").unlink()
         self.github(issue={"7": {"title": "Add two"}})
         self.agent("echo two >> app; keep two")
         self.land()
         self.assertEqual((self.pull()["mergedBy"], self.pull().get("reviews")), ("demo-factory", None))
 
     def test_a_merge_that_github_refuses_is_said_and_tried_later(self):
-        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        self.this_machine(approver=False)
+        (self.project / ".factory/local/github-approver.pem").unlink()
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
         self.assertEqual((self.results()["merge-pr"], self.jobs()), ("PENDING", []))
@@ -666,6 +674,7 @@ for change in {changes!r}:
         self.assertEqual(len(self.board()["you"]), 1)
 
     def test_a_question_goes_to_who_asked_for_what_led_to_it(self):
+        self.builds_for_anyone()
         self.agent("date +%N >> app; keep x", reviewer=f"say '{PROBLEM % 'false'}'")
         self.github(people={"dana": "admin", "erin": "write"}, protected=True, issue={"7": {"title": "Add two", "author": "erin"}})
         self.go_on()
@@ -854,6 +863,184 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.setting(("[upstream]", "# worse\n[upstream]"), commit="Another change to the factory")
         self.python("from core import basics; from core.loop import Loop; basics.refresh(); Loop().go_back()")
         self.assertNotIn("# worse", self.main(".factory/factory.toml"))
+
+    # --- several people, each with a factory and apps of their own
+
+    def with_erin(self, **more):
+        """Erin can write here too, and her factory works as `erin-builder`."""
+        self.github(**{"people": {"dana": "admin", "erin": "write"}, "bots": {"erin-builder": "erin"}, "protected": True, "issue": {"7": {"title": "Add two"}}, **more})
+        self.sh("git", "push", "-q", "origin", "HEAD:refs/factory-apps/erin-builder")
+
+    def erin_proposes(self, branch="factory/issue-7"):
+        """Her factory's pull request, long enough ago that only the pull request keeps the branch from being taken."""
+        self.env["GIT_COMMITTER_DATE"] = "2026-01-01T00:00:00Z"
+        self.sh("git", "push", "-q", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Erin's") + f":refs/heads/{branch}")
+        del self.env["GIT_COMMITTER_DATE"]
+        data = self.github()
+        self.github(**{**data, "pr": {"8": {"title": "Add two", "headRefName": branch, "author": "erin-builder"}}})
+
+    def erin_asks(self, **more):
+        self.change("issue", "7", comments=[{"author": {"login": "erin-builder"}, "body": "Which colour?\n\n<!-- by the factory -->", "createdAt": "2026-12-25T00:00:00Z", **more}])
+
+    def test_a_factory_says_which_apps_it_works_as(self):
+        refs = lambda: self.sh("git", "--git-dir", self.remote, "for-each-ref", "--format=%(refname)", "refs/factory-apps").split()
+        for how, start in {"the loop": self.looks, "one run": lambda: self.run_("run", "revert-broken-main", code=10)}.items():
+            with self.subTest(how):
+                start()
+                self.assertEqual(refs(), ["refs/factory-apps/demo-approver", "refs/factory-apps/demo-factory"])
+                for ref in refs():
+                    self.sh("git", "push", "-q", "origin", "--delete", ref)
+
+    def test_what_the_factory_of_somebody_else_did_is_the_factorys(self):
+        self.with_erin()
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+        self.erin_asks()
+        self.assertEqual((self.jobs(), self.board()["you"][7]), ([], "Which colour?"))
+        self.erin_proposes()
+        self.assertEqual(self.jobs(), [["check-pr", "8"]])
+        self.assertNotIn(7, self.board()["moving"])
+
+    def test_who_said_what_is_asked_once_for_everything(self):
+        said = [{"author": {"login": "erin-builder"}, "body": "Noted <!-- by the factory -->", "createdAt": "2026-12-25T00:00:00Z"}]
+        self.with_erin(issue={str(n): {"title": "Add two", "comments": said * 3} for n in range(20, 30)})
+        self.assertEqual(self.jobs(), [])
+        self.assertEqual(self.github()["looked_up"], 1)
+
+    def test_what_is_built_again_is_still_for_who_asked_for_it(self):
+        self.agent("exit 1")
+        (self.project / "app").write_text("one\nbad\n")
+        self.sh("git", "commit", "-qm", "Erin's", "app")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
+        commit = self.sh("git", "rev-parse", "HEAD")
+        self.with_erin(issue={"7": {"title": "Erin's", "author": "erin", "state": "CLOSED"}},
+                       pr={"8": {"title": "Erin's", "headRefName": "factory/issue-7", "author": "erin-builder", "state": "MERGED", "mergeCommit": {"oid": commit}, "headRefOid": commit}})
+        self.run_("run", "revert-broken-main")
+        self.go_on(but=("review-changes", "build-feature"))
+        again = self.github()["issue"]["10"]
+        self.assertEqual(again["title"], "Build again: Erin's")
+        self.assertIn("<!-- factory: for erin -->", again["body"])
+        self.assertNotIn(["build-feature", "10"], self.jobs())
+
+    def test_a_label_does_not_make_work_of_a_question(self):
+        self.github(people={"dana": "admin", "erin": "write"}, issue={}, labels=[])
+        self.python("from core import basics, flow; basics.refresh(); flow.ask('tidy-up asks: Which?', 'This or that <!-- factory: for erin -->'); flow.ask('Do it', 'x <!-- factory: <!-- factory: for a -->for erin -->', (flow.WORK,))")
+        self.change("issue", "1", labels=[{"name": "factory:work"}])
+        self.assertEqual(self.jobs(), [["build-feature", "2"]])  # and what an agent wrote doesn't say whose it is
+        self.person_says("This", "1")
+        self.assertEqual(self.jobs(), [["build-feature", "1"], ["build-feature", "2"]])
+
+    def test_the_page_needs_nothing_more_from_github_once_it_knows_what_is_open(self):
+        self.with_erin()
+        self.python("""from core import basics, dashboard, flow
+basics.refresh()
+flow.report([], 'x')  # a machine is there, so the page says whom it builds for
+now = flow.now()
+def away(login): raise basics.Stuck('away')
+flow.person = away
+dashboard.board(now)
+def broken(now): raise basics.Stuck('away')
+dashboard.board = broken
+assert dashboard.gather()['board'] is None""")
+
+    def test_an_issue_is_not_parked_when_github_does_not_say_who_asked(self):
+        self.agent("echo two >> app; keep two")
+        script = """from core import basics, flow, run
+def away(login): raise basics.Stuck('GitHub answered 502')
+trusted = flow.trusted
+def once(data):
+    found = trusted(data)
+    flow.person = away
+    return found
+flow.trusted = once
+sys.exit(run.Run('build-feature', 7).execute())"""
+        self.assertIn("502", self.python(script, code=1))
+        self.assertEqual(self.github()["issue"]["7"].get("comments", []), [])
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+
+    def test_the_page_says_when_no_one_machine_can_build_it(self):
+        self.with_erin(issue={"7": {"title": "Erin's", "author": "erin", "labels": [{"name": "on:intel"}]}})
+        hosts = lambda **m: self.python(f"""import json
+from core import basics, dashboard, flow
+basics.refresh()
+flow.hosts = lambda: {m!r}
+print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) for i in g['items']}}))""")
+        dana = {"is": ["intel"], "for": "dana", "old": 1, "running": []}
+        self.assertIn("one machine that is “intel” and builds for erin, and none is there", json.loads(hosts(a=dana, b={**dana, "is": ["arm"], "for": "erin"}))["7"])
+        self.assertEqual(json.loads(hosts(a=dana, b={**dana, "for": "erin"}))["7"], "Next to be built.")
+
+    def test_a_person_with_the_name_of_an_app_is_not_the_factory(self):
+        self.with_erin()
+        self.erin_asks(person=True)
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+
+    def test_an_app_counts_only_while_its_owner_can_write(self):
+        self.with_erin(people={"dana": "admin"})
+        self.erin_asks()
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+        said = self.run_("check")
+        self.assertIn("erin-builder[bot] works as a factory here too, and isn't listened to", said)
+        self.assertIn("git push origin --delete refs/factory-apps/erin-builder", said)
+
+    def test_a_private_app_that_works_here_is_the_owners(self):
+        """GitHub installs one only where its owner is, and says nothing else about it."""
+        self.with_erin(bots={"erin-builder": ""})
+        self.erin_asks()
+        self.assertEqual(self.jobs(), [])
+        self.assertNotIn("isn't listened to", self.run_("check"))
+
+    def test_an_app_that_never_said_it_works_here_does_not_count(self):
+        self.github(people={"dana": "admin", "erin": "write"}, bots={"erin-builder": "erin"}, issue={"7": {"title": "Add two"}})
+        self.erin_asks()
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+
+    def test_an_open_pull_request_keeps_its_branch_whoever_opened_it(self):
+        self.with_erin(people={"dana": "admin"})
+        self.erin_proposes()
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("somebody the factory doesn't know: https://github.com/me/remote/pull/8", self.board()["waiting"][7])
+        before = self.sh("git", "--git-dir", self.remote, "rev-parse", "factory/issue-7")
+        self.assertIn("is in a pull request already", self.build(code=11))
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "rev-parse", "factory/issue-7"), before)
+        self.change("pr", "8", isCrossRepository=True)  # the branch of a fork only has the same name
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+
+    def test_an_open_pull_request_of_a_caretaker_keeps_its_branch_too(self):
+        self.with_erin(people={"dana": "admin"}, issue={})
+        self.erin_proposes("factory/tidy-up")
+        blocked = "from core import basics, flow; basics.refresh(); print(flow.now().claims.blocker(flow.job(('tidy-up',))))"
+        self.assertEqual(self.python(blocked), "tidy-up")
+        self.change("pr", "8", state="CLOSED")
+        self.assertEqual(self.python(blocked), "None")
+
+    def test_a_machine_builds_only_for_who_runs_it_unless_told_otherwise(self):
+        work = {"labels": [{"name": "factory:work"}], "author": "erin-builder"}
+        self.with_erin(issue={"7": {"title": "Dana's"}, "8": {"title": "Erin's", "author": "erin"}, "9": {"title": "Nobody's", **work},
+                              "10": {"title": "From Erin's", "body": "x <!-- factory: for erin --><!-- by the factory -->", **work}, "11": {"title": "From Dana's", "body": "x <!-- factory: for dana --><!-- by the factory -->", **work}})
+        mine = [["build-feature", "7"], ["build-feature", "9"], ["build-feature", "11"]]
+        self.assertEqual(self.jobs(), mine)
+        self.assertEqual(self.board()["moving"][8], "Next to be built.")  # no machine says that it is there
+        self.python("from core import basics, flow; basics.refresh(); flow.report([], 'x')")
+        self.assertIn('or when another one has builds_for = "anyone"', self.board()["waiting"][8])
+        self.builds_for_anyone()
+        self.assertEqual(len(self.jobs()), 5)
+        self.this_machine('builds_for = "erin"\n')
+        self.assertIn('is "me" or "anyone"', self.run_("check", code=1))
+
+    def test_the_app_of_an_organization_builds_for_everybody(self):
+        self.with_erin(issue={"8": {"title": "Erin's", "author": "erin"}})
+        with mock.patch.dict(case.github_app.OWNER, type="Organization"):
+            self.assertEqual(self.jobs(), [["build-feature", "8"]])
+        with mock.patch.object(case.github_app, "OWNER", {"slug": "an-enterprise"}):
+            self.assertEqual(self.jobs(), [["build-feature", "8"]])
+
+    def test_a_machine_repairs_only_for_who_runs_it_and_checks_for_everybody(self):
+        self.with_erin(issue={"7": {"title": "Erin's", "author": "erin"}})
+        self.erin_proposes()
+        self.assertEqual(self.jobs(), [["check-pr", "8"]])
+        self.github(**{**self.github(), "statuses": {self.head(): [{"context": "factory/check-pr", "state": "FAILURE", "startedAt": "2026-12-25T00:00:00Z", "description": "no"}]}})
+        self.assertEqual(self.jobs(), [])
+        self.builds_for_anyone()
+        self.assertEqual(self.jobs(), [["revise-pr", "8"]])
 
     # --- several machines
 

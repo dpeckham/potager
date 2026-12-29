@@ -40,10 +40,11 @@ def gather(github=True):
     every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
-    now = None
+    now = shown = None
     if github:
         with contextlib.suppress(Stuck):  # GitHub is away: the numbers are still worth showing
-            now = flow.now()
+            found = flow.now()
+            now, shown = found, board(found)
     reviewed = {p.merged: all(p.result(name) == "success" for name in flow.reviewers()) for p in now.merged} if now else {}
     history = [line.split("\0") for line in mirror("log", "--first-parent", "--reverse", "--format=%H%x00%s", BASE).splitlines()]
     titles = dict(history)
@@ -77,7 +78,7 @@ def gather(github=True):
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
     untested = head[:9] if full and records.untested(head, full) else ""
-    return {"version": VERSION, "project": PROJECT.name, "board": board(now) if now else None, "before": None, "repairs": repairs(runs, undone),
+    return {"version": VERSION, "project": PROJECT.name, "board": shown, "before": None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
@@ -209,6 +210,7 @@ def board(now):
         silent = [name for name in held if gone(at[name])]
         busy = ", ".join(sorted({at[name] for name in at if at[name]}))
         absent = [f"{name} needs {missing}" for name in stage.jobs if not at[name] and (missing := away(need(name), machines))]
+        absent = absent or [missing for name in stage.jobs if agents()[name]["when"] == "failed" and not at[name] and (missing := nobody_for(now.issues.get(pull.issue) or pull, machines, {need(name)} - {None}))]
         if silent and silent == held:
             by, branch = at[silent[0]], keys[silent[0]]
             add("waiting", pull, f"{silent[0]} was at work on {'it' if silent[0] in working else 'one of these'} on {by}, last seen {ago(machines[by]['old'])}. {release(branch)}", by, stuck=True, stage=stage)
@@ -232,6 +234,8 @@ def board(now):
             key = next(key for key in active if now.claims[key] == owners[0])
             add("waiting" if silent else "moving", item, f"It was being built on {by}, last seen {ago(machines[by]['old'])}. {release(key)}"
                 if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else busy[:len(active)])
+        elif f"factory/{resource}" in now.unknown:
+            add("waiting", item, f"There is a pull request for it by somebody the factory doesn't know: {now.unknown[f'factory/{resource}']}. `.factory/factory check` says which apps those are.", stuck=True)
         elif item.held:
             add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
         elif item.altered:
@@ -241,8 +245,11 @@ def board(now):
         elif not flow.of_kind("issue"):
             add("waiting", item, "No agent that builds is turned on.", stuck=True, pending=True)
         else:
-            absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.builders(item) if need(b))})) if a]
-            add("waiting" if absent else "moving", item, f"Building it needs {', and '.join(absent)}." if absent else "Next to be built.", stuck=bool(absent), pending=True)
+            kinds = [{*item.needs, *({need(b)} - {None})} for b in flow.builders(item)]  # one of these is enough
+            absent = [a for a in (away(kind, machines) for kind in sorted(set().union(*kinds))) if a]
+            nobody = not absent and min((nobody_for(item, machines, each) for each in kinds), key=len)
+            say = f"Building it needs {', and '.join(absent)}." if absent else f"{nobody}." if nobody else "Next to be built."
+            add("waiting" if nobody or absent else "moving", item, say, stuck=bool(nobody or absent), pending=True)
     names = {"you": "Needs you", "moving": "Moving", "waiting": "Waiting"}
     return [{"key": key, "name": names[key], "items": items} for key, items in groups.items()]
 
@@ -250,6 +257,18 @@ def board(now):
 def ago(seconds):
     hours = seconds / 3600
     return f"{hours / 24:.0f} days ago" if hours >= 48 else f"{hours:.0f} hours ago" if hours >= 2 else f"{hours * 60:.0f} minutes ago"
+
+
+def nobody_for(item, machines, kinds):
+    """Why no machine that is there takes this, when none is all of these kinds and builds for who asked. An older factory doesn't say for whom, and builds for everybody."""
+    there = [m for m in machines.values() if m["old"] < flow.AWAY]
+    ours = [m for m in there if flow.for_us(item, m.get("for", ""))]
+    if not there or any(kinds <= {*m["is"]} for m in ours):
+        return ""
+    if ours:
+        return f"It needs one machine that is {' and '.join(f'“{kind}”' for kind in sorted(kinds))}" + (f" and builds for {item.requested_by}" if item.requested_by else "") + ", and none is there"
+    return (f"{item.requested_by} asked for it, and each factory that runs builds only for the person who runs it. It starts when {item.requested_by}'s runs, or when another one has "
+            'builds_for = "anyone" at the top of its .factory/local/machine.toml')
 
 
 def away(kind, machines):

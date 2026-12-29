@@ -14,7 +14,7 @@ import time
 APPROVER = "Iv-approver"  # the other app. It has the same key here, which the real one hasn't
 CLIENT, TOKEN, WHO = "Iv-test", "app-token", "demo-factory[bot] <42+demo-factory[bot]@users.noreply.github.com>"
 INSTALLED = ("remote", "my.fork")  # the repositories it is on
-ORGANIZATIONS = set()  # the owners of repositories that are one
+OWNER = {"login": "dana", "type": "User"}  # whose apps they are
 TROUBLE = []  # what goes wrong when a code is traded: "502", or seconds that it takes
 CODES = {}  # what a code is worth, once: {code: the app that was made}
 FOLDER = Path(tempfile.mkdtemp())
@@ -55,12 +55,10 @@ class Handler(BaseHTTPRequestHandler):
             code, answer = (200, {"id": 43}) if login == "approver-token" else (401, {})
         elif self.path == "/users/demo-factory%5Bbot%5D":
             code, answer = (200, {"id": 42}) if login == TOKEN else (401, {})
-        elif parts[1] == "users" and "%5B" not in self.path:  # anybody can ask what an account is
-            code, answer = 200, {"login": parts[2], "type": "Organization" if parts[2] in ORGANIZATIONS else "User"}
         elif not who:
             code, answer = 401, {}
         elif self.path == "/app":
-            code, answer = 200, {"slug": "demo-factory" if who == CLIENT else "demo-approver"}
+            code, answer = 200, {"slug": "demo-factory" if who == CLIENT else "demo-approver", "owner": OWNER}
         elif self.path.split("/")[-2:] in ([name, "installation"] for name in INSTALLED):
             code, answer = 200, {"id": 5}
         elif self.path == "/app/installations/5/access_tokens" and body in ({"repositories": [name]} for name in INSTALLED):

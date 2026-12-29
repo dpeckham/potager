@@ -31,7 +31,7 @@ class Apps(Case):
         self.keys = {"builder": self.local / "github-app.pem", "approver": self.local / "github-approver.pem"}
         for key in self.keys.values():
             key.unlink()
-        self.config.write_text(self.config.read_text().replace(github_app.CLIENT, "").replace(github_app.APPROVER, ""))
+        (self.local / "machine.toml").unlink()
         self.addCleanup(github_app.CODES.clear)
         self.addCleanup(github_app.TROUBLE.clear)
 
@@ -63,8 +63,9 @@ class Apps(Case):
         return said
 
     def named(self):
-        found = tomllib.loads(self.config.read_text())["github"]
-        return found["client_id"], found["approver"]
+        path = self.local / "machine.toml"
+        found = tomllib.loads(path.read_text()).get("github", {}) if path.is_file() else {}
+        return found.get("client_id", ""), found.get("approver", "")
 
     def test_both_are_made_and_then_the_factory_signs_in(self):
         before = self.config.read_text()
@@ -74,14 +75,16 @@ class Apps(Case):
         self.assertEqual({who: t["default_permissions"].get("actions") for who, t in told.items()}, {"builder": "read", "approver": None})
         for t in told.values():
             self.assertRegex(t["name"], "^factory-(builder|approver)-dana$")
-            self.assertEqual((t["public"], t["redirect_url"]), (False, self.address + "made"))
+            self.assertEqual((t["public"], t["redirect_url"]), (True, self.address + "made"))
+            self.assertNotIn("remote", json.dumps(t))  # everybody can see what a public app says, and the project can be private
+            self.assertEqual(t["url"], f"file://{self.at}/dana")
             self.assertNotIn("hook_attributes", t)
             self.assertNotIn("workflows", t["default_permissions"])
         self.press("builder")
         self.press("approver")
-        self.assertIn("Commit .factory/factory.toml", self.ends())
+        self.assertIn("They are yours", self.ends())
         self.assertEqual(self.named(), (github_app.CLIENT, github_app.APPROVER))
-        self.assertEqual(len(self.config.read_text().splitlines()), len(before.splitlines()))
+        self.assertEqual(self.config.read_text(), before)  # which is everybody's
         for key in self.keys.values():
             self.assertEqual((key.stat().st_mode & 0o777, key.read_text()), (0o600, github_app.KEY.read_text()))
         self.assertEqual({p.name for p in self.local.iterdir() if "PRIVATE KEY" in (p.read_text() if p.is_file() else "")}, {k.name for k in self.keys.values()})  # and no other copy
@@ -111,33 +114,40 @@ class Apps(Case):
             refused.exception.close()
         self.assertEqual(self.named(), ("", ""))
 
-    def test_the_apps_for_an_organization_are_made_there(self):
-        actions = lambda: re.findall(r'<form method=post action="([^"?]+)', self.get())
-        self.start()
-        self.assertEqual(actions(), [f"file://{self.at}/settings/apps/new"] * 2)
-        self.running.kill()
-        self.running.wait()
-        with mock.patch.object(github_app, "ORGANIZATIONS", {"dana"}):
+    def test_they_are_the_persons_whoever_has_the_repository(self):
+        with mock.patch.object(github_app, "INSTALLED", ()):
             self.start()
-            self.assertEqual(actions(), [f"file://{self.at}/organizations/dana/settings/apps/new"] * 2)
-            self.press("builder")
-            self.press("approver")
-            self.ends()
+            self.assertEqual(re.findall(r'<form method=post action="([^"?]+)', self.get()), [f"file://{self.at}/settings/apps/new"] * 2)
+            page = self.press("builder", owner={"login": "erin"})
+            self.assertIn(f"If you don't manage what <b>dana</b> has on GitHub, send this to who does: <code>file://{self.at}/apps/demo-factory/installations/new", page)
+            self.running.send_signal(signal.SIGINT)
+            self.assertIn("dana installs demo-factory on dana/remote at file://", self.ends(1))
+        self.assertEqual(self.named(), (github_app.CLIENT, ""))
+        with mock.patch.object(github_app, "INSTALLED", ()):
+            self.assertRegex(self.run_("check", code=1), r"demo-factory isn't installed on dana/remote\. dana installs it at file://\S+/apps/demo-factory/installations/new")
 
-    def test_an_app_of_somebody_else_is_not_kept(self):
-        self.start()
-        self.assertIn("the app belongs to other", self.press("builder", owner={"login": "other"}))
-        self.assertFalse(self.keys["builder"].exists())
-        self.assertEqual(self.named(), ("", ""))
-        self.assertIn("demo-factory", self.press("builder"))  # the button still works
+    def test_the_apps_of_another_project_are_used_here_too(self):
+        there = self.at / "other"
+        (there / ".factory/local").mkdir(parents=True)
+        (there / ".factory/local/machine.toml").write_text(f'[github]\nclient_id = "{github_app.CLIENT}"\napprover = "{github_app.APPROVER}"\nprivate_key = "{self.at}/kept.pem"\n')
+        (self.at / "kept.pem").write_text(github_app.KEY.read_text())
+        (there / ".factory/local/github-approver.pem").write_text(github_app.KEY.read_text())
+        (self.local / "machine.toml").write_text('name = "mini"  # mine\n')
+        self.assertIn("Both apps are made and installed", self.run_("apps", "--quiet", "--from", there))
+        self.assertEqual(self.named(), (github_app.CLIENT, github_app.APPROVER))
+        self.assertIn('name = "mini"  # mine\n', (self.local / "machine.toml").read_text())
+        self.assertEqual({(p.stat().st_mode & 0o777) for p in (*self.keys.values(), self.local / "machine.toml")}, {0o600})
+        (self.at / "kept.pem").unlink()
+        self.assertIn("the private key of the builder there isn't at", self.run_("apps", "--quiet", "--from", there, code=1))
+        self.assertIn("names no app under [github]", self.run_("apps", "--quiet", "--from", self.at, code=1))
 
     def test_a_key_is_never_written_over(self):
         self.keys["approver"].write_text("mine")
-        self.assertIn("is there already", self.run_("apps", "--quiet", code=1))
+        self.assertIn("nothing says which GitHub App", self.run_("apps", "--quiet", code=1))
         self.assertEqual(self.keys["approver"].read_text(), "mine")
 
     def test_an_app_without_its_key_is_not_made_again(self):
-        self.config.write_text(self.config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"'))
+        (self.local / "machine.toml").write_text(f'[github]\nclient_id = "{github_app.CLIENT}"\n')
         self.assertIn("Generate one", self.run_("apps", "--quiet", code=1))
 
     def test_a_new_app_is_not_lost_when_it_cannot_be_put_in_place(self):
@@ -224,7 +234,7 @@ class Apps(Case):
     def test_it_says_what_an_app_lacks(self):
         for key in self.keys.values():
             key.write_text(github_app.KEY.read_text())
-        self.config.write_text(self.config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
+        self.this_machine()
         self.start("--workflows")
         page = self.get()
         self.assertIn("It lacks permissions: workflows (write)", page)

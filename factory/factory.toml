@@ -1,5 +1,6 @@
 # The factory for this project. This file and everything beside it is the project's own copy: change what you like.
-# Every setting is here. Logins aren't: they go in local/machine.toml, which git ignores.
+# Every setting for all who run it is here. What is only yours or your machine's, such as your GitHub Apps, your logins and whose requests you build,
+# goes in local/machine.toml, which git ignores.
 
 [project]
 base       = "main"   # the branch work lands in
@@ -9,11 +10,6 @@ full_check = ""       # every test, however long it takes, and packaging the pro
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
-
-[github]              # the factory's own GitHub Apps. All it does there is done by them, as their [bot], and never by a person. `.factory/factory apps` makes both and fills this in
-client_id = ""        # the builder. Its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
-approver  = ""        # another app, which approves and merges, because GitHub lets nobody approve their own work. Its key is in
-                      # local/github-approver.pem, or where `approver_key` says. Without one the builder merges, and nothing is approved
 
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
 # "open a roadbook" = "critical"

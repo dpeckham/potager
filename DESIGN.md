@@ -376,9 +376,14 @@ check = "mise exec -- make test"   # without this, the project's own
 - **Every agent works in its own checkout and can reach nothing else.** It can't push or see any login. Scripts do that for it.
   Git runs in the sandbox as well wherever an agent has been, because a checkout's own setup can tell git to start programs. What lands is checked in a
   copy that no agent can reach.
-- **On GitHub the factory is itself.** It acts as its own GitHub Apps, `NAME[bot]`, with tokens for one repository that last an hour. It never acts as a person,
-  so what people did and what the factory did are never confused. Without an app it stops.
-- **It listens to whoever can write to the repository and to its own apps, and to nobody else.** GitHub knows who can, so the factory has no list of its own, and
+- **On GitHub each person's factory is itself.** It acts as GitHub Apps that belong to whoever runs it, `NAME[bot]`, with tokens for one repository that last an hour. It never
+  acts as a person, so what people did and what the factory did are never confused, and it shows on whose machine something was done. Who asked for it is in the issue. Without an app it stops.
+- **The factories of several people work as one.** Each says which apps it works as, with a ref such as `refs/factory-apps/NAME`. The others take what such an app writes for the
+  factory's own while GitHub says that its owner can write to the repository. An app keeps its access when its owner loses theirs, so the owner is what counts. GitHub doesn't tell
+  whose a private app is, but installs one only where its owner is, so it counts as the repository's owner's. Whatever opened it, a pull request from a branch of this repository keeps that branch: nobody builds over it.
+- **Whoever runs a factory pays for it, so it builds and repairs only what they asked for,** until they set `builds_for = "anyone"`. What nobody asked for, such as what a
+  scheduled agent found, is for whoever is there, and so are checks, reviews, merges and schedules. No label hands work to somebody, because whoever can triage could then spend their subscription.
+- **It listens to whoever can write to the repository and to their factories' apps, and to nobody else.** GitHub knows who can, so the factory has no list of its own, and
   who loses that access loses the factory too. They can have code built and merged, on the project's machines and at its cost. If two people answer a question
   differently, the last answer counts. An organization's moderators can change what others wrote without being able to write to the repository, so an
   issue that somebody like that changed last waits until a person has looked at it, and no agent is told what they wrote. Apps write into pull requests all the time,
@@ -386,7 +391,8 @@ check = "mise exec -- make test"   # without this, the project's own
   by anybody else are as if they weren't there: they start nothing, no agent is told of them, and no pull request of a stranger's is checked, fixed,
   merged or reviewed. The factory knows its own words by who GitHub says wrote them, never by a mark in the text, which anybody can paste.
 - **One app builds and another approves,** because GitHub lets nobody approve their own work. The builder pushes and opens pull requests. The approver says what
-  each gate found, approves and merges. So GitHub itself can refuse whatever hasn't been through the gates, also from the factory.
+  each gate found, approves and merges. So GitHub itself can refuse whatever hasn't been through the gates, also from the factory. Both are the same person's, so it isn't a
+  second person's yes. What a gate found counts whoever's approver says it.
 - **Prompts start almost empty.** We add a line when we have seen an agent go wrong without it, and try again without it when a better
   model arrives.
 
@@ -399,7 +405,7 @@ one with plenty of memory, and an older Intel one for what only Intel can do. Fo
 sandbox for it yet.
 
 - **Each machine says what it is** in a small private file that isn't committed, which also holds its logins: `is = ["mac", "intel"]`.
-- **Any machine can take any job, unless the job says otherwise:** `on = "intel"`.
+- **Any machine of the same person can take any job, unless the job says otherwise:** `on = "intel"`.
 - **An issue can ask for a kind of machine too,** with a label: `on:intel`.
 - **Two machines never do the same job.** A machine claims a job by pushing a hidden Git ref such as `refs/factory-claims/issue-123`.
   Each claim says which locks it holds. The same atomic push advances `refs/factory-locks/version` from the value the machine saw. If another machine
