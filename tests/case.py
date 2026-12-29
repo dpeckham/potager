@@ -17,6 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests/fake"))
 import github_app
+from once import once
 
 
 def _can_confine():
@@ -59,14 +60,23 @@ def hang_up(port, asked, after=0):
 
 class Case(unittest.TestCase):
     def setUp(self):
-        self.at = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, self.at)
-        self.remote, self.project = self.at / "dana/remote.git", self.at / "demo"  # dana's repository
-        (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
+        at = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, at)
+        shutil.copytree(once("project", self.make_project), at, symlinks=True, dirs_exist_ok=True)
+        self.live_in(at)
+        self.sh("git", "remote", "set-url", "origin", self.remote)
+
+    def live_in(self, at):
+        self.at, self.remote, self.project = at, at / "dana/remote.git", at / "demo"  # dana's repository
         self.env = dict(os.environ, FAKE_GH=str(self.at / "gh.json"), PATH=f"{ROOT}/tests/fake:{os.environ['PATH']}", GH_TOKEN="write-token",
                         GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at}", PYTHONDONTWRITEBYTECODE="1")
         if sys.platform == "darwin" and not CAN_CONFINE:
             self.env["PATH"] = f"{ROOT}/tests/fake/sandboxed:{self.env['PATH']}"
+
+    def make_project(self, at):
+        """What every test starts with. It is made once and then copied, so nothing in it may be about this one test."""
+        self.live_in(at)
+        (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
         self.sh("git", "init", "-q", "--bare", "-b", "main", self.remote, cwd=self.at)
         self.sh("git", "clone", "-q", self.remote, self.project, cwd=self.at)
         shutil.copytree(ROOT / "factory", self.project / ".factory")

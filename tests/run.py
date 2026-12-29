@@ -4,7 +4,7 @@
   tests/run.py                every test
   tests/run.py fast           those in tests/fast. `slow` runs the others
   tests/run.py slow -k NAME   those with NAME in their name. It can be given more than once
-  tests/run.py -j 2           two at once. Without it, half as many as there are processors, because a test starts programs of its own
+  tests/run.py -j 2           two at once. Without it, one fewer than there are processors
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -20,6 +20,7 @@ import time
 import unittest
 
 TESTS = Path(__file__).resolve().parent
+SHARED = "FACTORY_TESTS_SHARED"  # names the folder with what is made once for all tests. See once.py
 PASSED, SKIPPED = "run.py: passed", "run.py: skipped:"  # a test's last line. Without one, or if its process doesn't end with 0, it failed
 GRACE = 20  # seconds that a stopped test has to end what it started
 
@@ -91,13 +92,15 @@ def main():
     asked = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     asked.add_argument("which", nargs="?", choices=("fast", "slow"))
     asked.add_argument("-k", action="append", metavar="NAME")
-    asked.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 1) // 2), metavar="N")
+    asked.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 1) - 1), metavar="N")
     asked.add_argument("--one", help=argparse.SUPPRESS)
     asked = asked.parse_args()
     if asked.one:
         return one(asked.one)
     if asked.j < 1:
         sys.exit("-j takes a number from 1")
+    shared = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)  # goes away when this process ends
+    os.environ[SHARED] = shared.name
     loader = unittest.TestLoader()
     loader.testNamePatterns = [f"*{name}*" for name in asked.k] if asked.k else None
     found = list(each(loader.discover(str(TESTS / (asked.which or "")), top_level_dir=str(TESTS))))

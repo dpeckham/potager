@@ -1,15 +1,15 @@
 """GitHub, as far as an app signs in to it. It checks the signature, and gives out one token."""
-import atexit
 import base64
 import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import threading
 import time
+
+from once import once
 
 APPROVER = "Iv-approver"  # the other app. It has the same key here, which the real one hasn't
 CLIENT, TOKEN, WHO = "Iv-test", "app-token", "demo-factory[bot] <42+demo-factory[bot]@users.noreply.github.com>"
@@ -17,12 +17,16 @@ INSTALLED = ("remote", "my.fork")  # the repositories it is on
 OWNER = {"login": "dana", "type": "User"}  # whose apps they are
 TROUBLE = []  # what goes wrong when a code is traded: "502", or seconds that it takes
 CODES = {}  # what a code is worth, once: {code: the app that was made}
-FOLDER = Path(tempfile.mkdtemp())
-atexit.register(shutil.rmtree, FOLDER)
-KEY = FOLDER / "key.pem"
 MAY = {"contents": "write", "issues": "write", "pull_requests": "write", "checks": "read", "actions": "read", "statuses": "write", "metadata": "read"}
-subprocess.run(["openssl", "genrsa", "-out", str(KEY), "2048"], check=True, capture_output=True)
-subprocess.run(["openssl", "rsa", "-in", str(KEY), "-pubout", "-out", str(FOLDER / "public.pem")], check=True, capture_output=True)
+
+
+def make_key(folder):
+    subprocess.run(["openssl", "genrsa", "-out", str(folder / "key.pem"), "2048"], check=True, capture_output=True)
+    subprocess.run(["openssl", "rsa", "-in", str(folder / "key.pem"), "-pubout", "-out", str(folder / "public.pem")], check=True, capture_output=True)
+
+
+FOLDER = once("app", make_key)
+KEY = FOLDER / "key.pem"
 
 
 def signed(proof):
