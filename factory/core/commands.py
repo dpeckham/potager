@@ -198,12 +198,15 @@ def show_trials():
 def updates():
     """What the project could bring in: the newest release, or with follow = "latest" the newest commit, if it changed what a project gets."""
     up = settings()["upstream"]
-    source, version, commit, follow = up["source"], up["version"], up["commit"], up.get("follow", "stable")
+    source, version, commit, follow = up["source"], up["version"], up.get("commit", ""), up.get("follow", "stable")
     if follow not in ("stable", "latest"):
         raise Stuck("`follow` under [upstream] in factory.toml is stable or latest")
+    if not re.fullmatch(r"\d+(\.\d+)*", version):
+        raise Stuck("`version` under [upstream] in factory.toml is numbers, such as 0.4.0")
     has = f"This project has {version}{', from commit ' + commit[:12] if commit else ''}."
     with tempfile.TemporaryDirectory() as at:
-        git = lambda *args, **how: out(["git", "--git-dir", at, *args], **how)
+        # Without maintenance, which goes on in the background after a fetch and writes in the folder while it is deleted.
+        git = lambda *args, **how: out(["git", "-c", "maintenance.auto=false", "--git-dir", at, *args], **how)
         true = lambda *args: git(*args, check=False).returncode == 0
         git("init", "-q", "--bare")
         git("fetch", "-q", "--filter=blob:none", source, "+HEAD:refs/heads/latest", "+refs/tags/v*:refs/tags/v*")

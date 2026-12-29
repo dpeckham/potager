@@ -92,6 +92,20 @@ class Updates(Case):
         self.assertIn("newer factory: 0.5.0.", self.updates(""))
         self.assertIn("can't tell what is new", self.updates("", 'follow = "latest"', code=1))
 
+    def test_git_leaves_nothing_running_in_the_folder_that_goes_away(self):
+        self.env["GIT_TRACE"] = str(self.at / "trace")
+        self.updates(self.start, 'follow = "latest"')
+        trace = (self.at / "trace").read_text()
+        self.assertIn("fetch", trace)
+        self.assertNotIn("maintenance run", trace)
+
+    def test_a_version_that_is_not_numbers(self):
+        self.land("factory/core.py", "Released", "v0.5.0")
+        config = self.project / ".factory/factory.toml"
+        self.updates(self.start)
+        config.write_text(config.read_text().replace('version = "0.4.0"', 'version = "v0.4.0"'))
+        self.assertIn("is numbers, such as 0.4.0", self.run_("updates", code=1))
+
     def test_a_setting_that_does_not_exist(self):
         self.assertIn("stable or latest", self.updates(self.start, 'follow = "newest"', code=1))
 
