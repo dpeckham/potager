@@ -745,9 +745,14 @@ def merge(pull, title, text):
 
 # --- the machines
 
+def this_one():
+    """What the others are told that this machine does."""
+    return {"is": machine().get("is", []), "for": builds_for(), "off": sorted(not_here())}
+
+
 def report(running, number):
     """Says that this machine is there, and what it does. It is a ref of its own that is replaced each time, so nothing piles up."""
-    mine, ref = {"id": number, "is": machine().get("is", []), "for": builds_for(), "off": sorted(not_here()), "running": sorted(running)}, f"refs/factory-hosts/{MACHINE}"
+    mine, ref = {"id": number, **this_one(), "running": sorted(running)}, f"refs/factory-hosts/{MACHINE}"
     was = hosts().get(MACHINE)
     if was and was["id"] != number and was["old"] < AWAY:
         raise Stuck(f"another machine is called {MACHINE} too, and they would take over each other's work. Give one of them a `name` in .factory/local/machine.toml. "

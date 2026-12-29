@@ -163,8 +163,10 @@ For a person who can write to a repository where `.factory` is already, and want
    check-pr      = true
    merge-pr      = true
    ```
-   Off means "not on this machine", and not "not needed": a pull request still waits until another machine did a check that is off here, and the dashboard says so when none does it.
+   Off means "not on this machine", and not "not needed": a pull request still waits for a check that is off here, which another machine
+   then does, unless the build passed the same one already. The dashboard says so when none does it.
    It can't turn on what `factory.toml` leaves off. A person can still run any agent by hand, with `.factory/factory run NAME` or **Run now**.
+   When the project gives an agent another name, the old one here stops nothing any more. `.factory/factory check` says so. The second way doesn't have that problem.
 4. **Do steps 8 and 9.** If the person runs another factory on this machine, give this one its own page, as `port = 8701` under `[dashboard]` in `machine.toml`.
 5. **Look at what waits already,** with `.factory/factory status`, before you start it with `.factory/factory`: it begins at once.
 

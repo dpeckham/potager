@@ -69,6 +69,7 @@ def show_agents(names=""):
 
 
 def status():
+    not_here()  # with a mistake there nothing starts, so what comes next wouldn't be true
     for path in sorted((LOCAL / "runs").glob("*/pid")):
         if alive(path.read_text()):
             print("running", path.parent.name)
@@ -96,8 +97,8 @@ def check():
         for name in flow.unrecognised():
             work.say(f"{name}[bot] works as a factory here too, and isn't listened to, because its owner can't write to the repository. If it shouldn't work here any more, whoever has the "
                      f"repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
-        for name in sorted(name for name, on in machine().get("agents", {}).items() if on and name not in ("*", *agents())):
-            work.say(f"{name} is on in .factory/local/machine.toml, and does nothing: whether the project has it is for everybody, so .factory/factory.toml turns it on")
+        for name in sorted({*machine().get("agents", {})} - {"*", *agents()}):
+            work.say(f"{name} is under [agents] in .factory/local/machine.toml, and that does nothing: the project doesn't have that agent on. .factory/factory.toml says that for everybody. If it has another name now, use that")
         work.checkout(BASE)
         wrong = work.fast_check()
         work.say(wrong or "the check passes here")

@@ -1018,7 +1018,7 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
                               "10": {"title": "From Erin's", "body": "x <!-- factory: for erin --><!-- by the factory -->", **work}, "11": {"title": "From Dana's", "body": "x <!-- factory: for dana --><!-- by the factory -->", **work}})
         mine = [["build-feature", "7"], ["build-feature", "9"], ["build-feature", "11"]]
         self.assertEqual(self.jobs(), mine)
-        self.assertEqual(self.board()["moving"][8], "Next to be built.")  # no machine says that it is there
+        self.assertIn("erin asked for it", self.board()["waiting"][8])  # no machine says that it is there, so it is about this one
         self.python("from core import basics, flow; basics.refresh(); flow.report([], 'x')")
         self.assertIn('or when another one has builds_for = "anyone"', self.board()["waiting"][8])
         self.builds_for_anyone()
@@ -1109,6 +1109,7 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         other = self.another_machine("other")
         self.this_machine('name = "mine"\n[agents]\ncheck-pr = false\n')
         self.assertEqual((self.jobs(), self.jobs(other)), ([], [["check-pr", "8"]]))
+        self.assertIn("check-pr is turned off", self.board()["waiting"][8])  # no machine is there yet, so it is about this one
         self.reports()
         self.assertIn("check-pr is turned off on every machine that could do it", self.board()["waiting"][8])
         self.reports(other)
@@ -1133,14 +1134,23 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
                 self.this_machine(f"[agents]\n{said}\n")
                 self.assertIn(wrong, self.run_(code=1))
                 self.assertIn(wrong, self.run_("check", code=1))
+                self.assertIn(wrong, self.run_("status", code=1))
                 self.assertIn(wrong, self.python("from core.loop import Loop; Loop().look()", code=1))  # also when it was written while the factory runs
                 self.run_("agents", "--names")  # which says whether a new factory starts, and that isn't about this
         self.this_machine("[agents]\nkeep-it-on-brand = true\n")  # the tests leave that one off
-        self.assertIn("keep-it-on-brand is on in .factory/local/machine.toml, and does nothing", self.run_("check"))
+        self.assertIn("keep-it-on-brand is under [agents] in .factory/local/machine.toml, and that does nothing", self.run_("check"))
         config = self.project / ".factory/factory.toml"
         config.write_text(config.read_text() + '\n# [agents.check-pr-intel]\n# when = "pull"\n')
         self.this_machine("[agents]\ncheck-pr-intel = false\ngone = true\n")
         self.run_("agents")  # the project turned that one off, and there never was the other: nothing runs that shouldn't
+        self.this_machine("[agents]\nupdate-docs = false\n")
+        config.write_text(re.sub(r"^\[agents\.update-docs\].*?(?=^\[)", "", config.read_text(), flags=re.S | re.M))
+        shutil.rmtree(self.project / ".factory/agents/update-docs")
+        self.commit("the project does without it")
+        self.assertIn("update-docs is under [agents]", self.run_("check"))  # and this machine goes on
+        path = self.project / ".factory/local/machine.toml"
+        path.write_text("agents = false\n" + path.read_text().split("\n\n", 1)[1])
+        self.assertIn("is a table", self.run_("agents", code=1))
 
     def test_the_page_says_where_an_agent_is_off(self):
         self.setting(('[agents.revise-pr]', '[agents.revise-more]\nabout = "x"\nwhen = "failed"\nfolder = "revise-pr"\ntool = "claude"\n\n[agents.revise-pr]'),

@@ -266,10 +266,10 @@ def ago(seconds):
 def nobody_for(item, machines, kinds, name):
     """Why no machine that is there takes this, when none is all of these kinds, builds for who asked and has the agent on. Without an `item` it is done for everybody.
     An older factory doesn't say for whom it builds or what is off, and does it all for everybody."""
-    there = [m for m in machines.values() if m["old"] < flow.AWAY]
+    there = [m for m in machines.values() if m["old"] < flow.AWAY] or [flow.this_one()]  # before any runs, it says how it would be with this one
     ours = [m for m in there if not item or flow.for_us(item, m.get("for", ""))]
     able = [m for m in ours if kinds <= {*m["is"]}]
-    if not there or any(name not in m.get("off", []) for m in able):
+    if any(name not in m.get("off", []) for m in able):
         return ""
     if able:
         return f"{name} is turned off on every machine that could do it. To have one do it, turn it on under [agents] in the .factory/local/machine.toml there"
@@ -321,8 +321,10 @@ def about(name, setup, runs, undone):
 
 
 def turned_off():
-    """{agent: where it doesn't start by itself}: "here", or "everywhere" if that is so on each machine that is there and that it can run on."""
-    there, found = [m for m in flow.hosts().values() if m["old"] < flow.AWAY], dict.fromkeys(not_here(), "here")
+    """{agent: where it doesn't start by itself}: "here", or "everywhere" if that is so on each machine that is there and that it can run on. Without any, it is about this one."""
+    idle = not_here()
+    there = [m for m in flow.hosts().values() if m["old"] < flow.AWAY] or [{"is": machine().get("is", []), "off": idle}]
+    found = dict.fromkeys(idle, "here")
     for name, setup in agents().items():
         fit = [name in m.get("off", []) for m in there if flow.runs_on(setup, {*m["is"]})]
         if fit and all(fit):
