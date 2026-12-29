@@ -8,6 +8,7 @@
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextlib
 import os
 from pathlib import Path
 import signal
@@ -19,7 +20,7 @@ import time
 import unittest
 
 TESTS = Path(__file__).resolve().parent
-PASSED, SKIPPED = "run.py: passed", "run.py: skipped: "  # a test's last line. Without one, or if its process doesn't end with 0, it failed
+PASSED, SKIPPED = "run.py: passed", "run.py: skipped:"  # a test's last line. Without one, or if its process doesn't end with 0, it failed
 GRACE = 20  # seconds that a stopped test has to end what it started
 
 
@@ -44,7 +45,7 @@ def one(name):
     signal.signal(signal.SIGTERM, stop)
     result = unittest.TextTestRunner(stream=sys.stdout).run(unittest.defaultTestLoader.loadTestsFromName(name))
     if result.wasSuccessful():
-        print(f"\n{SKIPPED}{' '.join(result.skipped[0][1].split())}" if result.skipped else f"\n{PASSED}")
+        print(f"\n{SKIPPED} {' '.join(result.skipped[0][1].split())}" if result.skipped else f"\n{PASSED}")
 
 
 class Tests:
@@ -82,7 +83,8 @@ class Tests:
             try:
                 child.wait(max(0, until - time.monotonic()))
             except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)  # with what it started
+                with contextlib.suppress(ProcessLookupError, PermissionError):  # it ended just now
+                    os.killpg(child.pid, signal.SIGKILL)  # with what it started
 
 
 def main():
@@ -115,7 +117,7 @@ def main():
                 times.append((seconds, name))
                 if end.startswith(SKIPPED):
                     skipped.append(name)
-                    print(f"skipped: {name}: {end.removeprefix(SKIPPED)}", flush=True)
+                    print(f"skipped: {name}: {end.removeprefix(SKIPPED).strip()}", flush=True)
                 elif not end:
                     failed.append(name)
                     print(f"FAIL: {name}\n{text}\n", flush=True)

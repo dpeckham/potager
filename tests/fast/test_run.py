@@ -17,6 +17,8 @@ class T(unittest.TestCase):
     def test_late(self): atexit.register(os._exit, 3)
     @unittest.skip("not\\nhere")
     def test_skipped(self): pass
+    @unittest.skip("")
+    def test_unsaid(self): pass
     @unittest.expectedFailure
     def test_better(self): pass
 """
@@ -37,7 +39,7 @@ class Run(unittest.TestCase):
 
     def test_only_what_passes_passes(self):
         for name, code, said in (("right", 0, "0 failed"), ("wrong", 1, "1 != 2"), ("gone", 1, "ended with 0"), ("late", 1, "ended with 3"), ("skipped", 0, "not here"),
-                                 ("better", 1, "UNEXPECTED SUCCESS"), ("nothing", 1, "no such tests")):
+                                 ("unsaid", 0, "1 skipped"), ("better", 1, "UNEXPECTED SUCCESS"), ("nothing", 1, "no such tests")):
             with self.subTest(name):
                 ended, told = self.ran(TESTS, "-k", name)
                 self.assertEqual(ended, code, told)
