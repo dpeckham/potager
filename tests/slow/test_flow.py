@@ -721,6 +721,7 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.assertEqual([(w["pulls"], w["reviewed"]) for w in seen["ways"]], [(0, 0), (1, 1), (0, 0)])
         self.assertEqual((seen["kept"], seen["refused"]), (1, 0))
 
+    @case.takes_long
     def test_scripts_decide_what_is_small(self):
         for change, why, may, lines in (("seq 30 >> app", "lines, and 20 is the most", "trivial", 20), ("mkdir -p tests; echo x > tests/a", "part of what decides", "trivial", 20),
                                         ("echo exit 0 > check", "part of what decides", "trivial", 20), ("echo x > elsewhere", "leaves alone", "trivial", 20),
@@ -857,6 +858,7 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
 
     # --- several machines
 
+    @case.takes_long
     def test_two_machines_share_the_work_and_do_nothing_twice(self):
         self.only("build-feature", "check-pr", "merge-pr", "revise-pr")
         self.agent('sleep 1; echo x > "f$RANDOM$RANDOM"; keep x')

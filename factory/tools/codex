@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,6 +32,10 @@ if extra.get("confine", True):
         files["/run/systemd/resolve"] = "read"
     if os.path.isdir("/opt/homebrew"):  # a Mac's installed programs, often Codex too, which starts itself again for each step
         files["/opt/homebrew"] = "read"
+    if sys.platform == "darwin":  # Apple's git only starts the one that is in the folder of its developer tools
+        tools = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True).stdout.strip()
+        if tools:
+            files[full(tools)] = "read"
     table = lambda d: "{" + ", ".join(f"{json.dumps(k)} = {v if isinstance(v, str) and v[:1] == '{' else json.dumps(v)}" for k, v in d.items()) + "}"
     # .git is named because Codex otherwise keeps it read-only, and the agent has to commit.
     files[":workspace_roots"] = table({".": "write", ".git": "write"})

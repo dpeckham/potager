@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -26,6 +27,14 @@ def _can_confine():
 
 
 CAN_CONFINE = _can_confine()
+if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:  # a shell has what it runs in the background ignore this, and so would every program that a test starts
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
+def takes_long(test):
+    """Marks one of the longest tests, which `run.py` starts first, so that none of them is still going by itself at the end."""
+    test.takes_long = True
+    return test
 
 
 def hang_up(port, asked, after=0):
