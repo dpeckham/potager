@@ -98,16 +98,16 @@ OWNERS = {}  # {(name of an app, hour): whose it is}
 
 
 def owner_of(name, hour):
-    """Whose app this is, or nothing if GitHub doesn't tell, as with a private one. That isn't remembered, because it can be made public.
+    """Whose app this is. GitHub doesn't tell of a private one, but that can only be installed where its owner is, so it counts as the repository's owner's.
+    This isn't remembered, because it can be made public.
 
-    It doesn't follow that a private one is the repository's owner's. It can only be installed where its owner is, but whoever lost their access can make theirs
-    private once it is uninstalled, and the ref that names it can still be there."""
+    An app that was uninstalled can be made private too, and what it wrote before then counts until the ref that names it is deleted. INSTALL.md says to do that."""
     if (name, hour) in OWNERS:
         return OWNERS[name, hour]
     done = gh("api", f"apps/{name}", check=False)
     if done.returncode:
         if re.search(r"HTTP 40[34]", done.stderr) and "rate limit" not in done.stderr.lower():
-            return ""
+            return app().repository.split("/")[0]
         raise Stuck(f"GitHub didn't say whose app {name} is: {last(done.stderr, 300)}")
     OWNERS[name, hour] = (json.loads(done.stdout).get("owner") or {}).get("login") or ""  # an enterprise has none
     return OWNERS[name, hour]
