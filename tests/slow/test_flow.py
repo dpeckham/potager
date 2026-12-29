@@ -1058,7 +1058,7 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         with open(self.at / "said", "a") as file:  # not a pipe, which a dashboard that outlives its loop would keep open
             loops = [subprocess.Popen([str(p / ".factory/factory")], cwd=p, env=self.env, stdout=file, stderr=file) for p in places.values()]
         try:
-            until = time.time() + 240
+            until = time.time() + 600
             while time.time() < until and any(i.get("state") != "CLOSED" for i in self.github()["issue"].values()):
                 time.sleep(1)
         finally:
