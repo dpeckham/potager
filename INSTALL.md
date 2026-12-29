@@ -242,7 +242,7 @@ protected, add `factory/check-pr-intel` to the checks it requires.
    `.factory/factory agents --names` on the branch, which reads the new settings and needs no keys. Show the person what gets better, and open a pull request
    when they agree. `.factory/factory check` is no test of the update: it checks the base branch, and needs the keys.
 8. Once it is merged, a factory that runs brings it in and reloads itself when its running jobs are done. That works only where its clone is on the base branch, without
-   changes of its own. With more than one machine, stop the factory on all of them before the merge, and pull on each before you start it again: an old version may
+   changes of its own. Elsewhere the old one goes on, and says so where it runs and on the dashboard. With more than one machine, stop the factory on all of them before the merge, and pull on each before you start it again: an old version may
    not see what a new one is doing, and start the same job.
 
 ## Giving back

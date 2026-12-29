@@ -25,7 +25,7 @@ asked for, unless you say otherwise. [`INSTALL.md`](INSTALL.md#joining-a-project
 
 **It needs** macOS or Linux, Python 3.11 or newer, `mise`, and a repository on GitHub, yours or an organization's. [`INSTALL.md`](INSTALL.md) has the rest.
 
-**To run it:** `.factory/factory` starts what you turned on and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself.
+**To run it:** `.factory/factory` starts what you turned on and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself. When it can't, such as when its checkout is on another branch, it goes on as it is, and says there and on the dashboard how far behind it is, why, and what to do.
 
 **The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. It says what needs you, with the choices, and shows what is pending, being worked on and done. Below that are
 the agents, their history, the next release and the numbers. It opens at once and fills in what is on its way when GitHub has answered. It updates itself every 30 seconds, or when you click the circle at the top, and **Old view** goes to the page as it was before. **Run now** starts a scheduled agent as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all

@@ -360,6 +360,8 @@ check = "mise exec -- make test"   # without this, the project's own
   read GitHub.
 - **Agents look every 30 seconds,** and again as soon as one is done, so handing over takes no time worth saving. Checks and merges always have room beside long
   builds.
+- **A factory that is behind its own base branch says so,** with the reason and what to do, and goes on: the old version did work. It never touches what a person
+  has in the checkout. What it says is worked out in `core/outdated.py`, right after a fetch, since without one nobody knows what is newest.
 - **The records are in Git too.** What each run was told, did and cost, and every number measured, is in the project's repository, on a
   branch of its own, `factory-records`. On `main`, every measurement would look like something new to measure.
 - **A run says where its time went:** to the AI, or to ordinary programs, and what those were for: reading, editing, building, testing, the fast check,
