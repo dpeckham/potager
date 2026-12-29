@@ -2,10 +2,10 @@
 import re
 import subprocess
 import sys
-import tempfile
 
-from . import apps, dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, folder, machine, mirror, not_here, off, out, refresh, settings, sha
+from . import apps, dashboard, flow, phases, records, trials, updates
+from .basics import BASE, HERE, LOCAL, PROJECT, TAKEN, Stuck, agents, alive, app, as_app, builder, folder, machine, mirror, not_here, off, out, refresh, settings, sha
+from .github import SERVER
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -190,47 +190,50 @@ def show_trials():
         print(f"{t['name']}: {t['hunch']}\n  {t['decision']}")
 
 
-def updates():
-    """What the project could bring in: the newest release, or with follow = "latest" the newest commit, if it changed what a project gets."""
-    up = settings()["upstream"]
-    source, version, commit, follow = up["source"], up["version"], up.get("commit", ""), up.get("follow", "stable")
-    if follow not in ("stable", "latest"):
-        raise Stuck("`follow` under [upstream] in factory.toml is stable or latest")
-    if not re.fullmatch(r"\d+(\.\d+)*", version):
-        raise Stuck("`version` under [upstream] in factory.toml is numbers, such as 0.4.0")
-    has = f"This project has {version}{', from commit ' + commit[:12] if commit else ''}."
-    with tempfile.TemporaryDirectory() as at:
-        # Without maintenance, which goes on in the background after a fetch and writes in the folder while it is deleted.
-        git = lambda *args, **how: out(["git", "-c", "maintenance.auto=false", "--git-dir", at, *args], **how)
-        true = lambda *args: git(*args, check=False).returncode == 0
-        git("init", "-q", "--bare")
-        git("fetch", "-q", "--filter=blob:none", source, "+HEAD:refs/heads/latest", "+refs/tags/v*:refs/tags/v*")
-        order = lambda v: [int(n) for n in v.split(".")]
-        tags = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags").splitlines()
-        releases = sorted((tag[1:] for tag in tags if re.fullmatch(r"v\d+(\.\d+)*", tag)), key=order)
-        if follow == "stable" and not releases:
-            print(f'There is no release of the factory yet. {has} To hear of every change instead, put follow = "latest" under [upstream] in .factory/factory.toml.')
-            return
-        target = f"refs/tags/v{releases[-1]}" if follow == "stable" else "refs/heads/latest"
-        known = bool(commit) and true("rev-parse", "-q", "--verify", f"{commit}^{{commit}}")
-        if follow == "latest" and not known:
-            raise Stuck(f"can't tell what is new: `commit` under [upstream] in factory.toml has to be the commit of {source} that this copy came from")
-        newer = not (known and true("merge-base", "--is-ancestor", target, commit))
-        if follow == "stable":
-            name, newer = releases[-1], newer and order(releases[-1]) > order(version)
-        else:
-            newest = git("rev-parse", target)
-            name = next((v for v in reversed(releases) if git("rev-parse", f"refs/tags/v{v}^{{commit}}") == newest), f"commit {newest[:12]}, which is not a release")
-            newer = newer and not true("diff-tree", "--quiet", "-r", commit, target, "--", "factory", "skills")
-        news = git("log", "--no-merges", "--format=%s", f"{commit}..{target}", "--", "factory", "skills").splitlines() if known else []
-    if not newer:
-        print(f"There is no newer {'release' if follow == 'stable' else 'version'} of the factory. {has}")
-        return
-    print(f"There is a newer factory: {name}. {has}")
-    if news:
-        print("\nWhat is new:", *(f"- {line}" for line in news[:20]), *([f"- and {len(news) - 20} more"] if len(news) > 20 else []), sep="\n")
-    print(f'\nTo bring it in, ask an agent in this project to follow "Updating" in INSTALL.md at {source}.')
+def find_updates(how=""):
+    """With --apply, typing it is a person's yes to the version it shows."""
+    if how not in ("", "--apply"):
+        raise Stuck(f"`factory updates` takes only --apply, and not {how}")
+    said, new = updates.look()
+    print(said)
+    if new and not how:
+        print("\nTo bring it in, run `.factory/factory updates --apply`. It opens a pull request, which is checked and reviewed like any change to the factory.")
+    return bring_in(new) if new and how else 0
+
+
+def bring_in(new):
+    """From the issue to the pull request, here and now. The gates do the rest, on whichever machine."""
+    if not flow.of_kind("issue"):
+        raise Stuck("no agent that builds is on, and that is who brings it in. Turn on build-feature in .factory/factory.toml, commit and push that, and run this again")
+    wrong = flow.signs_in()
+    if wrong:
+        raise Stuck(wrong)
+    refresh()
+    flow.announce()
+    issue, address = updates.open_one(), f"{SERVER}/{app().repository}/pull/"
+    if issue and updates.asked_for(issue) != new["commit"]:
+        raise Stuck(f"another version is being brought in already: {issue.url}. Wait until that has landed, or close it and its pull request, and run this again")
+    number = issue.number if issue else flow.number_in(updates.ask(new))
+    where = f"{SERVER}/{app().repository}/issues/{number}"
+    under_way = flow.proposed(flow.everybodys("pr", "open", "number,headRefName,isCrossRepository", "--head", f"factory/issue-{number}")).get(f"factory/issue-{number}")
+    if under_way:
+        print(f"\nIt is in a pull request already: {address}{under_way['number']}")
+        return 0
+    if issue and not issue.wanted:
+        print(f"\nIt waits for a person, and {where} says why. Answer there in a comment, also when you repaired what was wrong, and it goes on.")
+        return 1
+    print(f"\nIt is asked for in {where}", flush=True)
+    run = Run(builder(), number)
+    try:
+        code = run.execute()
+    except SystemExit as done:
+        if done.code != TAKEN:
+            raise
+        print("\nA factory that runs has begun with it already. The issue says how it goes on.")
+        return 0
+    print(f"\nThe pull request: {address}{run.record['pull']}" if "pull" in run.record else f"\nIt wasn't brought in. {where} says why, and what to do.")
+    return code
 
 
 COMMANDS = {"agents": show_agents, "status": status, "check": check, "try": try_it, "release": release, "trials": show_trials,
-            "updates": updates, "apps": apps.make_apps, "dashboard": dashboard.serve}
+            "updates": find_updates, "apps": apps.make_apps, "dashboard": dashboard.serve}

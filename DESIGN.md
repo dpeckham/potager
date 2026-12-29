@@ -350,7 +350,7 @@ check = "mise exec -- make test"   # without this, the project's own
 | `factory release` | What would be released. With a version, release it |
 | `factory try` | Run the product |
 | `factory check` | Run the fast check on `main` as it is, to see that this machine can do the work |
-| `factory updates` | Whether there is a newer factory, and what is new in it |
+| `factory updates` | Whether there is a newer factory, and what is new in it. With `--apply` it brings in that version |
 | `factory trials` | What is being tried, what was tried, and what came of it |
 | `factory status` | What needs you, what is moving, what is waiting and for what, and what it has cost |
 
@@ -438,9 +438,9 @@ the license travels with every copy.
 **To update it:**
 
 1. `factory updates` says whether there is a newer release. With `follow = "latest"` under `[upstream]` it tells of every change, released or not.
-2. When a person says yes, the agent in their project merges it. It has the version they started from, their copy and the new one, so it
-   can tell what they changed. The record of trials says why.
-3. It sorts out any conflicts. A change that won its trial here is kept, unless the new version does the same thing itself.
+2. When a person says yes, with `factory updates --apply`, the factory files an issue for exactly the version they saw. Whoever builds issues brings it in: git merges the
+   version they started from, their copy and the new one, so what they changed is kept, and that takes no agent.
+3. The agent only settles what git can't. A change that won its trial here is kept, unless the new version does the same thing itself. If both can't be kept, it asks.
 4. The result gets the same check as any other change to the factory.
 
 Nothing updates by itself.

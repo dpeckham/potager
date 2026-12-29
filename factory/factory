@@ -14,7 +14,7 @@
                           --from PROJECT uses those that your factory in another folder has. --workflows lets agents change .github/workflows
   factory check           run the fast check on main as it is, to see that this machine can
   factory try             bring this folder up to date and run the product
-  factory updates         is there a newer factory, and what is new in it?
+  factory updates         is there a newer factory, and what is new in it? --apply brings in the version it shows, as a pull request
 
 Every setting is in .factory/factory.toml, also when each agent runs and on what. What an agent is told is in .factory/agents/NAME/prompt.md.
 """

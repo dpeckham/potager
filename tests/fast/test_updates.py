@@ -59,6 +59,22 @@ class Updates(Case):
         self.land("INSTALL.md", "Give the app a new permission", "v0.5.0")
         self.assertIn("newer factory: 0.5.0.", self.updates(self.start))
 
+    def test_the_notes_of_a_release_are_all_below_its_first_line(self):
+        self.land("factory/core.py", "Released")
+        self.sh("git", "tag", "-a", "v0.5.0", "-m", "Release 0.5.0\nGive the app a permission\n\nThen start it", cwd=self.upstream)
+        self.land("factory/core.py", "Released again", "v0.6.0")
+        said = self.updates(self.start)
+        self.assertIn("The notes of 0.5.0:\nGive the app a permission\n\nThen start it", said)
+        self.assertNotIn("The notes of 0.6.0", said)
+
+    def test_a_signature_is_not_part_of_the_notes(self):
+        self.sh("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.at / "key", cwd=self.at)
+        self.land("factory/core.py", "Released")
+        self.sh("git", "-c", "gpg.format=ssh", "-c", f"user.signingKey={self.at}/key", "tag", "-s", "v0.5.0", "-m", "Release 0.5.0", "-m", "Give the app a permission", cwd=self.upstream)
+        said = self.updates(self.start)
+        self.assertIn("Give the app a permission", said)
+        self.assertNotIn("SIGNATURE", said)
+
     def test_how_a_person_likes_lists_shown_makes_no_difference(self):
         self.sh("git", "config", "--global", "column.ui", "always")
         self.land("factory/core.py", "Released", "v0.5.0")
