@@ -104,7 +104,7 @@ when         = "merged"
 lock         = "write"    # it can repair a pull request. With may_fix = "never" it can use "read"
 tool         = "codex"
 recheck      = { tool = "claude" }  # who looks at what this reviewer repaired itself
-before_merge = ["factory/tools/shield", "factory/tools/_policy.*", "factory/core/work.py", "factory/core/github.py"]  # always reviewed first, like a change to .factory
+before_merge = ["factory/tools/shield", "factory/core/sandbox.py", "factory/tools/_policy.*", "factory/core/work.py", "factory/core/github.py"]  # always reviewed first, like a change to .factory
 may_fix      = "trivial"  # then it can make a small repair itself. "never" sends everything back. The dashboard shows how that works out
 fix_lines    = 20         # how much is small. It also can't touch tests, the check, or files that the pull request leaves alone
 
