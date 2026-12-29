@@ -232,5 +232,5 @@ When a person asks you to send their improvements back to the factory:
 2. Pick what would help any project. Leave out what is about this one: its settings, its probes, its own agents. The trials in `.factory/trials/done` say
    what was proven, and by how much.
 3. Make the change in the factory's own words. Nothing from the project goes with it: no code, names, issues or numbers that would tell others about it.
-4. Run `python3 -m unittest discover tests`. Show the person what you will send, and open the pull request when they agree. Say what gets better and how
+4. Run `python3 tests/run.py`. Show the person what you will send, and open the pull request when they agree. Say what gets better and how
    they know.

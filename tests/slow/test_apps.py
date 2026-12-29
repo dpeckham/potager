@@ -200,7 +200,9 @@ class Apps(Case):
         github_app.TROUBLE.append(2)
         pressed = threading.Thread(target=self.quietly, args=("builder",))
         pressed.start()
-        time.sleep(1)
+        until = time.time() + 10
+        while github_app.TROUBLE and time.time() < until:  # until GitHub was asked
+            time.sleep(0.05)
         self.running.send_signal(signal.SIGINT)
         self.assertIn("What was made is saved", self.ends(1))
         pressed.join()

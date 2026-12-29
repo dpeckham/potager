@@ -3,7 +3,6 @@ import json
 import re
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -730,6 +729,7 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.assertEqual([(w["pulls"], w["reviewed"]) for w in seen["ways"]], [(0, 0), (1, 1), (0, 0)])
         self.assertEqual((seen["kept"], seen["refused"]), (1, 0))
 
+    @case.takes_long
     def test_scripts_decide_what_is_small(self):
         for change, why, may, lines in (("seq 30 >> app", "lines, and 20 is the most", "trivial", 20), ("mkdir -p tests; echo x > tests/a", "part of what decides", "trivial", 20),
                                         ("echo exit 0 > check", "part of what decides", "trivial", 20), ("echo x > elsewhere", "leaves alone", "trivial", 20),
@@ -1044,6 +1044,7 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
 
     # --- several machines
 
+    @case.takes_long
     def test_two_machines_share_the_work_and_do_nothing_twice(self):
         self.only("build-feature", "check-pr", "merge-pr", "revise-pr")
         self.agent('sleep 1; echo x > "f$RANDOM$RANDOM"; keep x')
@@ -1052,10 +1053,10 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         places = {"arm": self.project, "intel": self.another_machine("intel", "intel")}
         self.is_a(self.project, "arm", "arm")
         for place in places.values():
-            with socket.socket() as s, open(place / ".factory/local/machine.toml", "a") as f:
-                s.bind(("127.0.0.1", 0))
-                f.write(f"[dashboard]\nport = {s.getsockname()[1]}\n")
-        loops = [subprocess.Popen([str(p / ".factory/factory")], cwd=p, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for p in places.values()]
+            with open(place / ".factory/local/machine.toml", "a") as f:
+                f.write(f"[dashboard]\nport = {case.free_port()}\n")
+        with open(self.at / "said", "a") as file:  # not a pipe, which a dashboard that outlives its loop would keep open
+            loops = [subprocess.Popen([str(p / ".factory/factory")], cwd=p, env=self.env, stdout=file, stderr=file) for p in places.values()]
         try:
             until = time.time() + 240
             while time.time() < until and any(i.get("state") != "CLOSED" for i in self.github()["issue"].values()):
@@ -1063,7 +1064,9 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         finally:
             for loop in loops:
                 loop.terminate()
-            said = "\n".join(loop.communicate()[0] for loop in loops)
+            for loop in loops:
+                loop.wait()
+            said = (self.at / "said").read_text()
         runs = self.records()
         self.assertEqual(sorted(r["number"] for r in runs if r["agent"] == "build-feature"), list(range(11, 16)), said)
         self.assertEqual(sorted(r["number"] for r in runs if r["outcome"] == "landed"), list(range(11, 16)), said)

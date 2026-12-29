@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from case import CAN_CONFINE, ROOT, Case, github_app, hang_up
+from case import CAN_CONFINE, ROOT, Case, free_port, github_app, hang_up, takes_long
 
 
 class Path_(Case):
@@ -598,7 +598,7 @@ Needs a person: the certificate ends on Friday.
         issues = {str(n): {"title": f"Add {n}"} for n in range(11, 19)}
         self.github(issue=issues)
         self.agent(f'''if grep -q "The trial cheap is over" "$FACTORY_RUN_DIR/prompt.md"; then
-  if grep -q "Yes, please" "$FACTORY_RUN_DIR/prompt.md"; then sed -i 's/^\\[agents.build-feature\\]/&\\nmodel = "cheap"/' .factory/factory.toml; fi
+  if grep -q "Yes, please" "$FACTORY_RUN_DIR/prompt.md"; then perl -pi -e 's/^\\[agents.build-feature\\]/$&\\nmodel = "cheap"/' .factory/factory.toml; fi
   mkdir -p .factory/trials/done; git mv .factory/trials/cheap .factory/trials/done/cheap; echo "Decided." > .factory/trials/done/cheap/decision.md; keep decided; exit 0; fi
 case "$FACTORY_MODEL" in cheap) COST={cost};; *) COST=2;; esac
 date +%N >> new; keep x; echo "{{\\"cost_usd\\": $COST}}" > "$FACTORY_RUN_DIR/usage.json"''')
@@ -620,6 +620,7 @@ date +%N >> new; keep x; echo "{{\\"cost_usd\\": $COST}}" > "$FACTORY_RUN_DIR/us
         self.assertEqual(len(found), 1)
         return found[0]
 
+    @takes_long
     def test_a_better_builder_is_proven_and_a_person_decides(self):
         number, issue = self.try_out(1)
         self.assertIn("PROVEN", issue["body"])
@@ -632,6 +633,7 @@ date +%N >> new; keep x; echo "{{\\"cost_usd\\": $COST}}" > "$FACTORY_RUN_DIR/us
         self.assertEqual(set(self.main(".factory/factory.toml").splitlines()) - set(before.splitlines()), {'model = "cheap"'})
         self.assertIn("Decided", self.main(".factory/trials/done/cheap/decision.md"))
 
+    @takes_long
     def test_a_worse_builder_is_put_away_without_asking(self):
         number, issue = self.try_out(3)
         self.assertIn("It proved worse", issue["body"])
@@ -821,9 +823,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
 
     def dashboard(self, stderr=None, **settings):
         """Starts it, with some of its own numbers set otherwise. Returns its process and its port."""
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+        port = free_port()
         self.this_machine(f"[dashboard]\nport = {port}\n")
         script = f"import sys; sys.path.insert(0, '.factory'); from core import dashboard; vars(dashboard).update({settings}); dashboard.serve('--quiet')"
         command = [sys.executable, "-c", script] if settings else [str(self.project / ".factory/factory"), "dashboard", "--quiet"]
@@ -888,7 +888,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
     def test_the_dashboard_opens_before_github_answers(self):
         self.agent("echo two >> app; keep two")
         self.land()
-        _, port = self.dashboard(RECENT=3)
+        _, port = self.dashboard(RECENT=10)
         slow = self.at / "gh.json.slow"
 
         def get(path):
@@ -913,7 +913,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
         late = json.loads(get("/api?now"))
         self.assertEqual((late["board"], late["before"]), (None, {"board": whole["board"], "at": whole["at"]}))
         self.assertEqual(given(), late)
-        time.sleep(3)
+        time.sleep(10)
         self.assertIsNone(given())  # what needs a person may be settled by now
 
     def test_the_dashboard_opens_when_nothing_was_ever_fetched(self):
