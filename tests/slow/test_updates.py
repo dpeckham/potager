@@ -387,6 +387,32 @@ class BringIn(Case):
         self.assertEqual(ask(f"/api/update/{'1' * 40}", "POST")[0], 409)  # nobody was shown that
         self.assertEqual(self.github()["issue"], {})
 
+    def test_somebody_on_the_network_is_not_this_machine(self):
+        """When it has an address there, everything but their own address fits."""
+        script = ("import sys; sys.path.insert(0, '.factory'); from core.dashboard import from_here\n"
+                  "here = '100.64.0.7'; headers = {'Host': f'{here}:8700', 'Origin': f'http://{here}:8700'}\n"
+                  "print(from_here('POST', here, here, headers, {here}), from_here('POST', '100.64.0.9', here, headers, {here}), from_here('POST', here, here, {'Host': here}, {here}))")
+        self.assertEqual(self.sh("python3", "-c", script), "True False False")
+
+    def test_a_look_that_breaks_or_hangs_says_so(self):
+        script = ("import sys, time; sys.path.insert(0, '.factory'); from core import updates\n"
+                  "updates.PATIENCE = 1; watch = updates.Watch(); watch.look(); print(watch.wrong); print(time.time() - watch.at < 5)\n"
+                  "updates.look = lambda **how: 1 / 0; watch.look(); print(watch.wrong)")
+        self.write(".factory/factory.toml", lambda text: text.replace(f"file://{self.upstream}", "ssh://source.example/factory"))
+        self.env["GIT_SSH_COMMAND"] = "sleep 60;"
+        start = time.time()
+        hung, soon, broke = self.sh("python3", "-c", script).splitlines()
+        self.assertLess(time.time() - start, 30)
+        self.assertEqual(("gave no answer in 1 seconds" in hung, soon, broke), (True, "True", "ZeroDivisionError: division by zero"))
+        self.write(".factory/factory.toml", lambda text: text.replace('version = "0.4.0"', "version = 0.4"))
+        self.assertIn("between quotes", self.run_("updates", code=1))
+
+    def test_the_setting_for_others_counts_at_once(self):
+        ask = self.page('names = ["mini"]')
+        self.assertFalse(json.loads(ask("/api", Host="mini")[1])["may_update"])
+        self.write(".factory/local/machine.toml", lambda text: text.replace("[dashboard]", "[dashboard]\nothers_may_update = true"))
+        self.assertTrue(json.loads(ask("/api", Host="mini")[1])["may_update"])
+
     def test_the_page_stays_up_when_the_settings_on_the_base_branch_cannot_be_read(self):
         self.newer()
         ask = self.page()
@@ -442,7 +468,7 @@ class BringIn(Case):
 
     def test_the_source_is_asked_once_in_a_while(self):
         self.newer()
-        script = ("import sys; sys.path.insert(0, '.factory'); from core import updates; looks = []; real = updates.look; updates.look = lambda: looks.append(1) or real()\n"
+        script = ("import sys; sys.path.insert(0, '.factory'); from core import updates; looks = []; real = updates.look; updates.look = lambda **how: looks.append(1) or real(**how)\n"
                   "watch = updates.Watch(); print(watch.now()); watch.thread.join(); print(watch.now()[0]['name'], watch.now()[0]['name'], len(looks))\n"
                   "watch.at -= updates.KEPT; watch.now(); watch.thread.join(); print(len(looks))")
         self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["(None, '')", "0.5.0 0.5.0 1", "2"])

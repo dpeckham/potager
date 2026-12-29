@@ -397,11 +397,25 @@ def run_now(name):
     return 202, "queued"
 
 
+def from_here(command, there, here, headers, own):
+    """Was this asked by somebody at this machine? A new factory is code that runs here, so not everybody who can look may bring one in.
+
+    `there` and `here` are the addresses of who asks and who answers, and `own` is what this machine calls itself. Behind a proxy every address is this
+    machine's, and it can give any name for this one. So where the browser says that the page is from counts too."""
+    if there != here or any(headers.get(name) for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via")):
+        return False
+    page = headers.get("Origin") or headers.get("Referer")
+    if page is None and command == "POST":  # a browser gives it with every one
+        return False
+    places = [headers.get("Host", ""), *([urllib.parse.urlsplit(page).netloc] if page else [])]
+    return all(place.rsplit(":", 1)[0] in own for place in places)
+
+
 def bring_in(commit):
     """Asks for the version that a page showed. Returns why not, or nothing."""
     new = newest.offered.get(commit)
     if not new:
-        return 409, "the factory started again since this page showed that version. Look at what it shows now, and try again"
+        return 409, "the dashboard started again, or its settings changed, since this page showed that version. Look at what it shows now, and try again"
     if not loop.live():
         return 409, f"no factory runs on {MACHINE}, so nobody would bring it in"
     try:
@@ -474,17 +488,10 @@ def serve(*args):
             self.send_error(403, "add this name to `names` under [dashboard] in .factory/local/machine.toml")
 
         def may_update(self):
-            """Is this somebody at this machine, or may others do it too? A new factory is code that runs here, so not everybody who can look may bring one in.
-
-            Behind a proxy every address is this machine's, and it can give any name for this one. So where the browser says that the page is from counts too."""
-            if mine.get("others_may_update") is True:
-                return True
-            passed_on = any(self.headers.get(name) for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via"))
-            page = self.headers.get("Origin") or self.headers.get("Referer")  # a browser gives the first with every POST
-            if page is None and self.command == "POST":
-                return False
-            places = [self.headers.get("Host", ""), *([urllib.parse.urlsplit(page).netloc] if page else [])]
-            return self.client_address[0] == self.connection.getsockname()[0] and all(place.rsplit(":", 1)[0] in own for place in places) and not passed_on
+            with contextlib.suppress(Stuck):  # settings that are half written allow nothing. They are read each time, so that a change counts at once
+                if machine().get("dashboard", {}).get("others_may_update") is True:
+                    return True
+            return from_here(self.command, self.client_address[0], self.connection.getsockname()[0], self.headers, own)
 
         def do_POST(self):
             if not self.known():

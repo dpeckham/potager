@@ -14,16 +14,17 @@ from .basics import BASE, SAFE, Stuck, app, as_app, as_person, last, lock, mirro
 
 CONFIG = ".factory/factory.toml"
 KEPT, AGAIN = 3600, 600  # seconds until the dashboard looks for a newer version again, and until it does when that didn't work
+PATIENCE = 120  # seconds that the source has to answer when nobody is there to see that it doesn't
 GETS = {".factory": "factory", ".agents/skills": "skills"}  # what a project gets: where it is there, and where in the repository of the factory
 
 
-def look(agent=""):
+def look(agent="", patience=None):
     """(what to say, the newer version or None): the newest release, or with follow = "latest" the newest commit, if it changed what a project gets.
 
-    An `agent` has a `follow` of its own, which doesn't depend on the one under [upstream]."""
+    An `agent` has a `follow` of its own, which doesn't depend on the one under [upstream]. Without `patience`, in seconds, it waits for the source."""
     up, table = settings().get("upstream", {}), f"agents.{agent}" if agent else "upstream"
-    if not up.get("source") or not up.get("version"):
-        raise Stuck("`source` and `version` under [upstream] in factory.toml have to say where this copy came from")
+    if not all(up.get(key) and isinstance(up[key], str) for key in ("source", "version")) or not isinstance(up.get("commit", ""), str):
+        raise Stuck("`source` and `version` under [upstream] in factory.toml have to say where this copy came from, and they and `commit` are written between quotes")
     source, version, commit = up["source"], up["version"], up.get("commit", "")
     follow = (settings()["agents"][agent] if agent else up).get("follow", "stable")
     if follow not in ("stable", "latest"):
@@ -36,7 +37,7 @@ def look(agent=""):
         git = lambda *args, **how: out(["git", "-c", "maintenance.auto=false", "--git-dir", at, *args], **how)
         true = lambda *args: git(*args, check=False).returncode == 0
         git("init", "-q", "--bare")
-        git("fetch", "-q", "--filter=blob:none", source, "+HEAD:refs/heads/latest", "+refs/tags/v*:refs/tags/v*", env=as_person())
+        git("fetch", "-q", "--filter=blob:none", source, "+HEAD:refs/heads/latest", "+refs/tags/v*:refs/tags/v*", env=as_person(), patience=patience)
         order = lambda v: [int(n) for n in v.split(".")]
         tags = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags").splitlines()
         releases = sorted((tag[1:] for tag in tags if re.fullmatch(r"v\d+(\.\d+)*", tag)), key=order)
@@ -82,13 +83,16 @@ class Watch:
         self.offered = {}  # {commit: version}. A click is for the one that its page showed, also when there is a newer one by now
 
     def look(self):
-        about, new, wrong = settings().get("upstream"), None, ""
-        if about != self.about:
-            self.offered.clear()  # they can be from another source
+        about, new, wrong = self.about, None, ""
         try:
-            new = look()[1]
+            about = settings().get("upstream")
+            if about != self.about:
+                self.offered.clear()  # they can be from another source
+            new = look(patience=PATIENCE)[1]
         except Stuck as stuck:
             wrong = str(stuck)
+        except Exception as error:  # nobody sees what ends a thread, so the page says it
+            wrong = f"{type(error).__name__}: {error}"
         if new:
             self.offered[new["commit"]] = new
         self.new, self.wrong, self.about, self.at = new, wrong, about, time.time()
@@ -162,7 +166,7 @@ def start(new):
         raise Stuck(wrong)
     refresh()
     flow.announce()
-    with lock("update"):  # two clicks, or a click and an agent, ask only once
+    with lock("update"):  # two clicks, or a click and an agent, ask only once on this machine. Of two machines, the second issue finds that the project has it already
         issue = open_one()
         if issue and asked_for(issue) != new["commit"]:
             raise Stuck(f"another version is being brought in already: {issue.url}. Wait until that has landed, or close it and its pull request, and try again")

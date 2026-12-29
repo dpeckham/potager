@@ -115,7 +115,7 @@ const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.
 const ago=t=>{const s=(Date.now()-new Date(t))/1000;return s<60?"just now":s<3600?`${Math.floor(s/60)} min ago`:s<172800?`${Math.floor(s/3600)} h ago`:when(t)};
 // What a person opened, picked or asked to see stays as it is when the page is drawn again.
 const opened=new Set,picked=new Map;let allDone=false,loading=!D,lost=false,silent="",old=false,shownAt; // `loading`: nothing from GitHub yet, so D is nothing or only what is known without it. `lost`: the factory gave no answer. `silent`: why it can’t tell anything. `old`: GitHub gave none, and what is shown is from `shownAt`
-let posting=false,sent="",refusal=""; // `sent`: the version of the factory that was asked for with a click. `refusal`: why that didn’t work
+let posting=false,sent="",refusal={}; // `sent`: the version of the factory that was asked for with a click. `refusal`: why that didn’t work, and for which
 function take(d){const last=d.board?d:d.before||(D&&D.board?{board:D.board,at:shownAt}:null);old=!d.board;if(!posting)sent="";if(last){d.board=last.board;shownAt=last.at}D=d;loading=false;silent=""}
 if(D)take(D);
 const fold=(id,title,note,...kids)=>el("details",{id,className:"fold",open:opened.has(id),ontoggle:e=>opened[e.target.open?"add":"delete"](id)},el("summary",{},el("b",{textContent:title}),el("span",{},note)),el("div",{},...kids));
@@ -140,18 +140,18 @@ function outdated(){const o=D.outdated;if(!o||loading||lost||silent||old)return"
 
 // A newer factory: what is new in it, and a button that brings in exactly that one. What needs a person before that is in the notes, so they aren’t folded away.
 function newer(){const u=D.update;if(!u||loading||lost||silent||old)return"";const n=u.new,plainly=s=>s.replaceAll("`","");
-  if(u.coming)return el("p",{className:"note coming"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` There is an even newer one, ${n.name}. It can be brought in after that.`:"");
+  if(u.coming)return el("p",{className:"note coming"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` The dashboard follows another one, ${n.name}. If that isn’t in it, it is offered again afterwards.`:"");
   const command=el("code",{textContent:".factory/factory updates --apply"}),id="news "+n.commit;
-  const how=u.cannot?el("p",{textContent:`It can’t be brought in yet: ${plainly(u.cannot)}.`}):!live||!D.live?el("p",{},`No factory runs on ${D.machine}. To bring it in, run this there in the project’s folder:`,command)
+  const how=u.cannot?el("p",{textContent:`It can’t be brought in yet: ${plainly(u.cannot)}.`}):!live||!D.live?el("p",{},`${live?`No factory runs on ${D.machine}. `:""}To bring it in, run this in the project’s folder on ${D.machine}:`,command)
     :!D.may_update?el("p",{},`Only somebody at ${D.machine} can start this here. To allow it to everybody who can open this page, put others_may_update = true under [dashboard] in .factory/local/machine.toml there. Or run this there in the project’s folder:`,command)
     :el("button",{className:"go",textContent:sent?"Asking for it…":`Update to ${n.name}`,disabled:!!sent,onclick:()=>bringIn(n)});
   return el("section",{className:"card newer"},el("h2",{textContent:`There is a newer factory: ${n.name}`}),el("p",{className:"note",textContent:`This project has ${D.factory.version}. What you changed in it stays, and it is checked like any change to the factory.`}),
     n.notes.map(r=>[el("h3",{textContent:`The notes of ${r.version}`}),el("pre",{textContent:r.text})]),
     n.news.length?el("details",{id,open:opened.has(id),ontoggle:e=>opened[e.target.open?"add":"delete"](id)},el("summary",{textContent:`What is new: ${plural(n.news.length,"change")}`}),el("ul",{},n.news.map(s=>el("li",{textContent:s})))):"",
-    u.by_hand&&!u.cannot?el("p",{textContent:u.by_hand}):"",refusal?el("p",{role:"alert",textContent:`It couldn’t be asked for: ${plainly(refusal)}.`}):"",how)}
-async function bringIn(n){clicks++;posting=true;sent=n.commit;refusal="";draw();
+    u.by_hand&&!u.cannot?el("p",{textContent:u.by_hand}):"",refusal.commit==n.commit?el("p",{role:"alert",textContent:`It couldn’t be asked for: ${plainly(refusal.why)}.`}):"",how)}
+async function bringIn(n){clicks++;posting=true;sent=n.commit;refusal={};draw();
   try{const r=await fetch("/api/update/"+n.commit,{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(await r.text()||r.statusText);posting=false;clicks++;refresh()}
-  catch(e){posting=false;sent="";refusal=e.message.replace(/\.$/,"");draw()}}
+  catch(e){posting=false;sent="";refusal={commit:n.commit,why:e.message.replace(/\.$/,"")};draw()}}
 
 // What needs a person, with the choices, so that a word is a complete answer.
 function question(i){const choose=i.decisions.filter(d=>d.options.length),key=d=>i.url+JSON.stringify(d),reply=choose.map(d=>d.n+(picked.get(key(d))||"A")).join(", ");

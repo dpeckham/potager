@@ -8,7 +8,7 @@ from core import flow, updates
 from core.basics import NOTHING, app
 from core.github import SERVER
 
-said, new = updates.look(os.environ["FACTORY_AGENT"])
+said, new = updates.look(os.environ["FACTORY_AGENT"], updates.PATIENCE)
 if not new:
     print(said)
     sys.exit(NOTHING)

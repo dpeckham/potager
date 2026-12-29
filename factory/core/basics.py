@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
 import tomllib
@@ -30,11 +31,24 @@ class Stuck(Exception):
     """The work can't go on. The message is for the person who asked."""
 
 
-def out(command, cwd=None, env=None, check=True, feed=None):
-    done = subprocess.run([str(c) for c in command], cwd=cwd, env=env, text=True, capture_output=True, input=feed)
+def out(command, cwd=None, env=None, check=True, feed=None, patience=None):
+    """What a command prints. With `patience` it gets that many seconds, and no terminal on which it could ask for something."""
+    done = (hurried(command, cwd, env, feed, patience) if patience else
+            subprocess.run([str(c) for c in command], cwd=cwd, env=env, text=True, capture_output=True, input=feed))
     if check and done.returncode:
         raise Stuck(f"`{' '.join(str(c) for c in command[:5])}` failed: {last(done.stderr or done.stdout, 1500)}")
     return done.stdout.strip() if check else done
+
+
+def hurried(command, cwd, env, feed, patience):
+    child = subprocess.Popen([str(c) for c in command], cwd=cwd, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        said, wrong = child.communicate(feed, patience)
+        return subprocess.CompletedProcess(command, child.returncode, said, wrong)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)  # with what it started, such as ssh, which would keep it waiting
+        child.communicate()
+        raise Stuck(f"`{' '.join(str(c) for c in command[:5])}` gave no answer in {patience} seconds")
 
 
 def read_toml(path):
