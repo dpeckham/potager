@@ -4,8 +4,8 @@ It is worked out from GitHub each time and kept nowhere else, so any machine can
 repository and the factory's own apps are listened to. Whatever anybody else opens or says is as if it weren't there, because on a public repository anybody can.
 
   an issue           is asked for while the last word on it is a person's, or when the factory filed it as work
-  factory/<name>     a branch that says who is at work. While its newest commit is a claim, that run has the job. For an issue the finished work
-                     then takes the claim's place, and the pull request comes from there
+  refs/factory-claims/<name>   who has the job, and which locks it holds
+  factory/<name>     finished work from which a pull request is opened
   a commit status    `factory/<agent>` on the newest commit of a pull request: what that agent made of exactly this version
   a comment          says why. One with WAITING in it is a question, and nothing happens until a person answers
 """
@@ -305,37 +305,92 @@ def beside(number):
 
 # --- who is at work
 
-def branches():
-    """{name: (commit, seconds old, first line)} of every branch the factory made."""
-    form = "%(refname:lstrip=4)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)"
-    rows = [line.split("\0") for line in mirror("for-each-ref", f"--format={form}", "refs/remotes/origin/factory/").splitlines()]
+CLAIMS = "refs/factory-claims/"
+VERSION = "refs/factory-locks/version"
+
+
+@dataclasses.dataclass(frozen=True)
+class Job:
+    name: str
+    resource: str = ""
+    mode: str = ""
+    named: str = ""
+
+    def conflicts(self, other):
+        return (self.name == other.name or bool(self.named and self.named == other.named)
+                or bool(self.resource and self.resource == other.resource and "write" in (self.mode, other.mode)))
+
+
+def job(what):
+    """A job has its own identity even when it shares a lock with other jobs."""
+    name, setup = what[0], agents()[what[0]]
+    kind = setup["when"]
+    numbered = kind in ("issue", "pull", "failed", "ready", "merged")
+    default = "merge" if kind == "ready" else ""
+    named = setup.get("named_lock", default if numbered else "caretaking")
+    if "named_lock" in setup and (not isinstance(named, str) or not named.strip()):
+        raise Stuck(f"[agents.{name}] in factory.toml: named_lock needs a nonempty name")
+    mode = setup.get("lock", "write")
+    if mode not in ("read", "write") or "lock" in setup and not numbered:
+        raise Stuck(f"[agents.{name}] in factory.toml: lock is read or write for an issue or pull request")
+    if not numbered:
+        return Job(name, named=named)
+    resource = f"issue-{what[1]}" if kind == "issue" else f"pr-{what[1]}"
+    key = resource if kind == "issue" and mode == "write" else f"{name}-{what[1]}"
+    return Job(key, resource, mode, named)
+
+
+def lock(what):
+    return job(what).name
+
+
+def for_issue(number):
+    return f"issue-{number}"
+
+
+def branches(prefix="refs/remotes/origin/factory/"):
+    """{name: (commit, seconds old, first line)} below a ref prefix."""
+    form = f"%(refname:lstrip={prefix.count('/')})%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)"
+    rows = [line.split("\0") for line in mirror("for-each-ref", f"--format={form}", prefix).splitlines()]
     return {name: (commit, time.time() - int(at), subject) for name, commit, at, subject in rows}
 
 
-def claims(pulls):
-    """{name: the machine that has it} for every job that can't be started. A pull request keeps its branch."""
-    open_, found = {p.branch for p in pulls}, {}
-    for name, (_, old, subject) in branches().items():
+class Claims(dict):
+    """Owners by job, including branches reserved for pull requests. Only live claims hold locks."""
+    def __init__(self):
+        super().__init__()
+        self.locks = {}
+
+    def blocker(self, wanted):
+        if wanted.name in self:
+            return wanted.name
+        if wanted.resource.startswith("issue-") and wanted.resource in self:
+            return wanted.resource
+        return next((name for name, held in self.locks.items() if wanted.conflicts(held)), None)
+
+
+def claims(pulls, hidden=None, heads=None):
+    open_, found = {p.branch for p in pulls}, Claims()
+    for name, (_, old, subject) in (branches() if heads is None else heads).items():
         by = subject.split()
         if by[:2] == ["factory", "claim"] and len(by) >= 4:
             if by[2] != MACHINE or working(by[3]):
                 found[name] = by[2]
-        elif f"factory/{name}" in open_ or old < 600:  # work is there a moment before its pull request is
+                if name in agents() and agents()[name]["when"] == "ready":
+                    found.locks[name] = Job(name, named="merge")
+        elif f"factory/{name}" in open_ or old < 600:
             found[name] = ""
+    for name, (_, _, subject) in (branches(CLAIMS) if hidden is None else hidden).items():
+        by = subject.split(maxsplit=5)
+        if len(by) < 4 or by[:2] != ["factory", "claim"]:
+            found[name] = "unknown"
+        elif by[2] != MACHINE or working(by[3]):
+            found[name] = by[2]
+            try:
+                found.locks[name] = Job(name, **json.loads(by[5])) if len(by) == 6 else Job(name)
+            except (ValueError, TypeError) as error:
+                raise Stuck(f"can't read the locks in {CLAIMS}{name}: {error}")
     return found
-
-
-def for_issue(number):
-    """The name of the claim for an issue. Its branch, `factory/issue-123`, is also where the pull request comes from."""
-    return f"issue-{number}"
-
-
-def lock(what):
-    """The name of the claim for a job. Only one pull request is merged at a time, because the next one has to be checked together with it."""
-    agent = agents().get(what[0], {})
-    if agent.get("when") == "issue":
-        return for_issue(what[1])
-    return what[0] if agent.get("when") == "ready" or len(what) == 1 else "-".join(what)
 
 
 # --- the gates
@@ -446,14 +501,14 @@ def jobs(state, am):
     for issue in state.issues.values():
         if issue.wanted and not issue.held and issue.needs <= am and not issue.altered:
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
-    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and lock(what) not in state.claims]
+    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and state.claims.blocker(job(what)) is None]
 
 
 def unreviewed(state, am):
     """What was merged and not looked at yet: like `jobs`, oldest first."""
     found = [((name, str(p.number)), (p.sha, tuple(sorted(p.results.items())))) for p in sorted(state.merged, key=lambda p: p.number)
              for name, setup in reviewers().items() if not p.result(name) and runs_on(setup, am)]
-    return [(what, why) for what, why in found if lock(what) not in state.claims]
+    return [(what, why) for what, why in found if state.claims.blocker(job(what)) is None]
 
 
 # --- saying things on GitHub

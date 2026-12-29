@@ -173,6 +173,14 @@ def board(now):
     """What a person wants to know about everything that is on its way, in the order they want to know it."""
     groups = {"you": [], "moving": [], "waiting": []}
     machines, need, claimed = flow.hosts(), lambda name: agents()[name].get("on"), flow.branches()
+    hidden = flow.branches(flow.CLAIMS)
+    claimed.update(hidden)
+
+    def release(name):
+        if name in hidden:
+            return f"Run git push origin --delete {flow.CLAIMS}{name} to let another machine start again."
+        return f"Delete the branch factory/{name} to let another machine start again."
+
     gone = lambda by: by != MACHINE and by in machines and machines[by]["old"] >= flow.AWAY  # a claim of this machine counts only while its run is alive
 
     def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None):
@@ -191,28 +199,39 @@ def board(now):
         if pull.draft:
             continue
         stage = stages[pull.number]
-        at = {name: now.claims.get(flow.lock((name, str(pull.number)))) for name in stage.jobs}
+        keys = {name: flow.lock((name, str(pull.number))) for name in stage.jobs}
+        for name in stage.jobs:
+            if name in ready and name in now.claims:  # old factories claimed the merger without a number
+                keys[name] = name
+        at = {name: now.claims.get(key) for name, key in keys.items()}
         held = [name for name, by in at.items() if by]
-        working = [name for name in held if not (several and name in ready)]
+        working = [name for name in held if not (several and keys[name] == name)]
         silent = [name for name in held if gone(at[name])]
         busy = ", ".join(sorted({at[name] for name in at if at[name]}))
         absent = [f"{name} needs {missing}" for name in stage.jobs if not at[name] and (missing := away(need(name), machines))]
         if silent and silent == held:
-            by, branch = at[silent[0]], flow.lock((silent[0], str(pull.number)))
-            add("waiting", pull, f"{silent[0]} was at work on {'it' if silent[0] in working else 'one of these'} on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{branch} to let another machine start again.", by, stuck=True, stage=stage)
+            by, branch = at[silent[0]], keys[silent[0]]
+            add("waiting", pull, f"{silent[0]} was at work on {'it' if silent[0] in working else 'one of these'} on {by}, last seen {ago(machines[by]['old'])}. {release(branch)}", by, stuck=True, stage=stage)
         elif absent and not busy:
             add("waiting", pull, f"{'; '.join(absent)}.", stuck=True, stage=stage)
         else:
             add(stage.group, pull, f"{stage.say}{', on ' + busy if busy else ''}.", busy, busy=working, stage=stage)
     proposed = {p.issue for p in now.pulls}
     for item in sorted(now.issues.values(), key=lambda i: (flow.URGENT not in i.labels, i.number)):  # as they are started
-        by = now.claims.get(flow.for_issue(item.number))
         if item.number in proposed:
             continue
-        if by:
-            silent = gone(by)
-            add("waiting" if silent else "moving", item, f"It was being built on {by}, last seen {ago(machines[by]['old'])}. Delete the branch factory/{flow.for_issue(item.number)} to let another machine start again."
-                if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else flow.builders(item)[:1])
+        resource = flow.for_issue(item.number)
+        active = [key for key, job in now.claims.locks.items() if job.resource == resource]
+        if not active and now.claims.get(resource):
+            active = [resource]  # an older machine
+        if active:
+            owners = sorted({now.claims[key] for key in active})
+            silent = all(map(gone, owners))
+            by = owners[0] if silent else ", ".join(owners)
+            busy = [name for name in flow.builders(item) if flow.lock((name, str(item.number))) in active]
+            key = next(key for key in active if now.claims[key] == owners[0])
+            add("waiting" if silent else "moving", item, f"It was being built on {by}, last seen {ago(machines[by]['old'])}. {release(key)}"
+                if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else busy[:len(active)])
         elif item.held:
             add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
         elif item.altered:

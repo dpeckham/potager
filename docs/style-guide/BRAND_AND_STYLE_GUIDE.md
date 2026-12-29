@@ -26,7 +26,7 @@ status colours. The dashboard's heading is **the project's name**, not the facto
 
 - **Plain words for someone who doesn't read code.** "What needs you", "Right first time", "Where the time went".
 - **Short sentences, said directly, with contractions:** "Can't tell yet", "GitHub can’t be reached, so what is on its way isn’t known."
-- **Say why, and what to do next.** "It runs only on a machine that is intel." "Delete the branch factory/issue-12 to let another machine start again."
+- **Say why, and what to do next.** "It runs only on a machine that is intel." "Run git push origin --delete refs/factory-claims/issue-12 to let another machine start again."
 - **Say when you don't know,** and say "Nothing." rather than leaving an empty space.
 - **The person decides.** Advice ends "You decide." and never blocks.
 - **The person is "you"; the factory and its agents are "it".** Agent names are lower case: build, gate, fix, merge, review.

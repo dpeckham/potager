@@ -925,6 +925,84 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.github(issue={"7": {**held, "labels": []}, "8": {"title": "Now"}})
         self.assertEqual((self.jobs(), self.board()["waiting"]), ([["build-feature", "7"], ["build-feature", "8"]], {}))
 
+    def test_a_hidden_claim_shows_its_owner_and_how_to_recover_then_a_dead_run_gives_it_back(self):
+        self.is_a(self.project, "mine")
+        other = self.another_machine("other")
+        self.looks(other)
+        self.python("from core import basics, flow, work; basics.refresh(); work.Work('build-feature').claim(flow.job(('build-feature', '7')))", other)
+        self.assertEqual(self.branches(), ["main"])
+        self.assertEqual(self.jobs(), [])
+        self.assertEqual(self.board()["moving"][7], "Being built on other.")
+        self.assertIn("git push origin --delete refs/factory-claims/issue-7", self.on_board(7, later=10800)["say"])
+        self.assertEqual(self.jobs(other), [["build-feature", "7"]])
+
+    def test_two_machines_start_with_the_same_view_of_the_locks(self):
+        self.is_a(self.project, "first")
+        self.setting(('[agents.find-security-holes]', '[agents.find-security-holes]\nnamed_lock = "security / review"'),
+                     ('lock         = "write"', 'lock         = "read"'),
+                     ('may_fix      = "trivial"', 'may_fix      = "never"'))
+        other = self.another_machine("second")
+        start = "from core import basics, flow, work; basics.refresh()"
+        self.python(start, other)
+        self.python(start + """
+for what in [('update-docs',), ('check-pr', '8'), ('merge-pr', '9')]:
+    basics.refresh()
+    work.Work(what[0]).claim(flow.job(what))
+""")
+        # A push based on the second machine's stale view cannot publish even a different job.
+        self.python("""from core import basics, flow, work
+assert not basics.sha(flow.VERSION)
+mine = basics.mirror('commit-tree', basics.BASE + '^{tree}', '-m', 'factory claim second 1 x')
+assert work.Work.transaction((flow.VERSION, '', mine), (flow.CLAIMS + 'tidy-up', '', mine)).returncode
+for what in [('tidy-up',), ('check-pr', '8'), ('revise-pr', '8'), ('merge-pr', '10'), ('check-pr', '9')]:
+    try:
+        work.Work(what[0]).claim(flow.job(what))
+    except SystemExit as e:
+        assert e.code == basics.TAKEN
+    else:
+        raise AssertionError(what)
+for what in [('find-security-holes',), ('review-changes', '8'), ('revise-pr', '10')]:
+    basics.refresh()
+    work.Work(what[0]).claim(flow.job(what))
+""", other)
+        self.assertEqual(self.branches(), ["main"])
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/factory-claims").split(),
+                         ["check-pr-8", "find-security-holes", "merge-pr-9", "review-changes-8", "revise-pr-10", "update-docs"])
+
+    def test_a_missing_claim_can_be_recovered_only_while_the_branch_is_unchanged_and_the_job_is_free(self):
+        self.is_a(self.project, "mine")
+        self.python("""from core import basics, flow, work
+from core.basics import mirror, BASE
+for number, change in enumerate(('free', 'taken', 'changed'), 1):
+    basics.refresh()
+    w = work.Work('build-feature')
+    w.claim(flow.job(('build-feature', str(number))))
+    ref, mine = w.claimed
+    branch = 'refs/heads/' + w.branch
+    assert not mirror('ls-remote', 'origin', branch)
+    mirror('push', '-q', 'origin', ':' + ref)
+    if change == 'taken':
+        other = mirror('commit-tree', BASE + '^{tree}', '-m', 'factory claim other 1 x')
+        mirror('push', '-q', 'origin', other + ':' + ref)
+    if change == 'changed':
+        mirror('push', '-q', 'origin', BASE + ':' + branch)
+    w.head = BASE
+    try:
+        commit = w.deliver(w.branch, w.previous, release=True)
+    except (SystemExit, basics.Stuck):
+        assert change != 'free'
+    else:
+        assert change == 'free'
+        assert mirror('ls-remote', 'origin', branch).startswith(commit)
+        assert not mirror('ls-remote', 'origin', ref)
+    w.close()
+    if change == 'taken':
+        assert mirror('ls-remote', 'origin', ref).startswith(other)
+        assert not mirror('ls-remote', 'origin', branch)
+    if change == 'changed':
+        assert mirror('ls-remote', 'origin', branch).startswith(basics.sha(BASE))
+""")
+
     def test_a_job_that_died_is_started_again_by_its_own_machine(self):
         self.is_a(self.project, "mine")
         claim = lambda who, pid: self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", f"factory claim {who} {pid} x") + ":refs/heads/factory/issue-7")

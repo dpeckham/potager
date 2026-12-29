@@ -178,7 +178,7 @@ class Run(Work):
             return self.compare()
         if kind in ("issue", "pull", "failed", "ready", "merged") and not self.number:
             raise SystemExit(f"which one? `factory run {self.name} NUMBER`")
-        self.claim(flow.lock((self.name, *([str(self.number)] if self.number else []))))
+        self.claim(flow.job((self.name, str(self.number))))
         {"issue": self.build, "pull": self.gate, "failed": self.fix, "ready": self.merge, "merged": self.review}.get(kind, self.look_after)()
 
     def make(self, asked, rules):
@@ -217,7 +217,7 @@ class Run(Work):
         """A finished build once more, with a trial's setup."""
         self.item = flow.Item({"number": self.again["number"], "title": self.again["title"], "url": self.again.get("url", ""), "body": "", "comments": []})
         self.record.update({k: self.again[k] for k in ("number", "title", "url") if k in self.again}, trial=self.trial, again=self.again["run"])
-        self.claim(f"trial-{self.trial}-{self.again['number']}")
+        self.claim(flow.Job(f"trial-{self.trial}-{self.again['number']}"))
         self.say(f"#{self.item.number}: {self.item.title}")
         self.checkout(self.again["start"], alone=True)
         seen, pictures = LOCAL / "runs" / self.again["run"] / "pictures", self.dir / "pictures"  # an agent can open only its own run's
@@ -271,10 +271,10 @@ class Run(Work):
         self.open(f"{self.name}: {line}", asking.split(self.answer)[0])  # what it asks a person goes into an issue
 
     def open(self, title, text):
-        """The work takes the place of the claim on its branch, and a pull request is opened from there."""
-        branch, claim = self.claimed
-        commit = self.deliver(branch, claim)
-        self.claimed = (branch, commit)  # so that it goes away again if there is no pull request for it
+        """Publish the branch and give back the job in the same push."""
+        branch = self.branch
+        commit = self.deliver(branch, self.previous, release=True)
+        self.claimed = (f"refs/heads/{branch}", commit)  # so that it goes away again if there is no pull request for it
         self.vouch(commit)
         if self.item:  # before there is a pull request, or this issue would seem to have something new to say about it
             self.tell_issue(f"{self.plainly()}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number)
