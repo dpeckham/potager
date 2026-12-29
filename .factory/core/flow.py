@@ -4,8 +4,8 @@ It is worked out from GitHub each time and kept nowhere else, so any machine can
 repository and the factory's own apps are listened to. Whatever anybody else opens or says is as if it weren't there, because on a public repository anybody can.
 
   an issue           is asked for while the last word on it is a person's, or when the factory filed it as work
-  factory/<name>     a branch that says who is at work. While its newest commit is a claim, that run has the job. For an issue the finished work
-                     then takes the claim's place, and the pull request comes from there
+  refs/factory-claims/<name>   who has the job, and which locks it holds
+  factory/<name>     finished work from which a pull request is opened
   a commit status    `factory/<agent>` on the newest commit of a pull request: what that agent made of exactly this version
   a comment          says why. One with WAITING in it is a question, and nothing happens until a person answers
 """
@@ -18,14 +18,14 @@ import re
 import time
 
 from . import asking, records
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, settings, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, needs, settings, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
 BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug"  # labels. The first is on what the factory asks of itself. The others are for people too
-FOR = re.compile(r"<!-- factory: for ([\w-]+) -->")  # on work that the factory asks of itself: who asked for what led to it
+FOR = re.compile(rf"<!-- factory: for ([\w-]+) -->{re.escape(OURS)}\s*\Z")  # on work that the factory asks of itself: who asked for what led to it. Only at the end, where no agent writes
 EDITS = """query($id: ID!) {node(id: $id) {
   ... on Comment {lastEditedAt editor {__typename login}}
   ... on Issue {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}
@@ -51,10 +51,78 @@ def pattern(path, patterns):
 
 
 def bots():
-    """The names of the factory's own apps, the builder's and the approver's, as they are on GitHub: `name[bot]`, which no person can be called."""
+    """The names of the factory's apps, everybody's, as they are on GitHub: `name[bot]`, which no person can be called."""
+    return own_bots() | others(int(time.time() // 60))
+
+
+def own_bots():
     for who in ("builder", "approver"):
         as_app(who)  # signing in tells the name
     return {app(who).name for who in ("builder", "approver")}
+
+
+ANNOUNCED = "refs/factory-apps/"
+
+
+def announced():
+    """The apps that said they work as the factory here: whoever runs one has a pair. Only who can write to the repository can say so."""
+    return {name for name in mirror("for-each-ref", "--format=%(refname:lstrip=2)", ANNOUNCED).split() if re.fullmatch(r"[\w-]+", name)}
+
+
+def announce():
+    """Says which apps work as the factory here, so that everybody else's knows what they write from a stranger's."""
+    new = {name.removesuffix("[bot]") for name in own_bots()} - announced()
+    if new:
+        mirror("push", "-q", "--force", "origin", *(f"{BASE}:{ANNOUNCED}{name}" for name in sorted(new)))
+        for name in new:
+            mirror("update-ref", ANNOUNCED + name, BASE)
+
+
+def unrecognised():
+    """The apps that say they work as the factory, and that this one doesn't listen to."""
+    return sorted(name for name in announced() if f"{name}[bot]" not in bots())
+
+
+@functools.lru_cache(maxsize=1)
+def others(minute):
+    return {f"{name}[bot]" for name in announced() if vouched(name)}
+
+
+def vouched(name):
+    """Does this app belong to somebody the factory listens to? It keeps its access to the repository when its owner loses theirs."""
+    owner = owner_of(name, int(time.time() // 3600)).lower()
+    return bool(owner) and (person(owner) or owner == app().repository.split("/")[0].lower())  # an organization is nobody who can write, but the repository is its own
+
+
+OWNERS = {}  # {(name of an app, hour): whose it is}
+
+
+def owner_of(name, hour):
+    """Whose app this is. GitHub doesn't tell of a private one, but that can only be installed where its owner is, so it counts as the repository's owner's.
+    This isn't remembered, because it can be made public.
+
+    An app that was uninstalled can be made private too, and what it wrote before then counts until the ref that names it is deleted. INSTALL.md says to do that."""
+    if (name, hour) in OWNERS:
+        return OWNERS[name, hour]
+    done = gh("api", f"apps/{name}", check=False)
+    if done.returncode:
+        if re.search(r"HTTP 40[34]", done.stderr) and "rate limit" not in done.stderr.lower():
+            return app().repository.split("/")[0]
+        raise Stuck(f"GitHub didn't say whose app {name} is: {last(done.stderr, 300)}")
+    OWNERS[name, hour] = (json.loads(done.stdout).get("owner") or {}).get("login") or ""  # an enterprise has none
+    return OWNERS[name, hour]
+
+
+def builds_for():
+    """Whose requests this machine builds and repairs: the name of one person, in small letters, or nothing for everybody's.
+
+    That uses the subscription of whoever runs it, so it is only theirs until they say otherwise. An app of an organization or an enterprise is nobody's own."""
+    said = machine().get("builds_for", "me")
+    if said not in ("me", "anyone"):
+        raise Stuck('`builds_for` in .factory/local/machine.toml is "me" or "anyone"')
+    as_app()  # signing in tells whose it is
+    owner = app().owner
+    return "" if said == "anyone" or owner.get("type") == "Organization" else owner.get("login", "").lower()  # an enterprise has no login
 
 
 def every(address):
@@ -119,6 +187,45 @@ def said_by_person(said):
     return person(login) and (said.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR") or not app_called(login))
 
 
+def signs_in():
+    """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job."""
+    alone = app("approver") is app()
+    for who in ("builder",) if alone else ("builder", "approver"):
+        as_app(who)
+        missing = app(who).lacks(needs(who, alone))
+        if missing:
+            return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
+    builds_for()  # stops if the setting is wrong
+    if not alone and app().name == app("approver").name:
+        return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
+    return ""
+
+
+BY_APP = {}  # {id of a comment: did an app say it?}. That never changes
+
+
+def named_as_factory(said):
+    """Has who said this the name of one of the factory's apps? gh gives only the bare name, which can be a person's too."""
+    return f"{(said.get('author') or {}).get('login')}[bot]" in bots()
+
+
+def look_up_authors(comments):
+    """Asks GitHub about many comments at once, because each question takes time and some of its quota."""
+    ids = [c["id"] for c in comments if not c.get("viewerDidAuthor") and c.get("id") not in BY_APP and named_as_factory(c)]
+    for at in range(0, len(ids), PAGE):
+        found = json.loads(gh("api", "graphql", "-f", "query=query($ids: [ID!]!) {nodes(ids: $ids) {id ... on Comment {author {__typename}}}}",
+                              *(part for id in ids[at:at + PAGE] for part in ("-f", f"ids[]={id}"))))["data"]["nodes"]
+        BY_APP.update({one["id"]: (one.get("author") or {}).get("__typename") == "Bot" for one in found if one})
+
+
+def said_by_factory(said):
+    """Is this comment by one of the factory's apps, whoever runs it? A name or a mark in the text could be anybody's."""
+    if said.get("viewerDidAuthor"):
+        return True
+    look_up_authors([said])
+    return named_as_factory(said) and BY_APP.get(said["id"], False)
+
+
 def trusted(data):
     """Did a person who can write to the repository, or the factory, open this issue or pull request? gh writes an app as `app/name`, and no person can be called that."""
     author = data.get("author") or {}
@@ -143,8 +250,7 @@ class Item:
         said, self.lost = [], []  # lost: where a person said something that somebody else changed
         changed = lambda c: c.get("includesCreatedEdit") and altered(c["id"], data.get("updatedAt"), c["body"])
         for c in data["comments"]:
-            # Only the builder comments, and GitHub says which comments are its own. A name or a mark in the text could be anybody's.
-            if c.get("viewerDidAuthor"):
+            if said_by_factory(c):
                 text = LEFT_OUT if changed(c) else c["body"]
                 text = text if OURS in text else f"{text}\n\n{OURS}"
             elif said_by_person(c):
@@ -160,9 +266,20 @@ class Item:
     @property
     def asker(self):
         """The person who asked for it, or for what led to it, if one did who still can."""
+        return reachable(self.asked_by)
+
+    @property
+    def asked_by(self):
         author = self.data.get("author") or {}
-        led = FOR.findall(self.body) if author.get("is_bot") else []
-        return reachable(led[-1] if led else author.get("login"))
+        led = FOR.search(self.body) if author.get("is_bot") else None
+        return led[1] if led else author.get("login")
+
+    @functools.cached_property
+    def requested_by(self):
+        """Whose request it is, in small letters: who asked for it or for what led to it, or else who answered the factory last. Nothing if nobody did
+        who still can. Unlike `asker`, it stops when GitHub doesn't say who can: nobody's request would be built at anybody's cost."""
+        answered = (who for _, who, text in reversed(self.said) if OURS not in text)
+        return next((who.lower() for who in (self.asked_by, *answered) if person(who)), "")
 
     def parts(self):
         """Which of its text and title somebody changed who isn't listened to."""
@@ -194,8 +311,9 @@ class Item:
 
     @property
     def wanted(self):
-        """Is it for the factory to do? What the factory said last is waiting for an answer, unless it is work that it filed for itself."""
-        return OURS not in self.last or WORK in self.labels and not self.said
+        """Is it for the factory to do? What the factory said last is waiting for an answer, unless it is work that it filed for itself. A label alone
+        doesn't make work of a question: whoever can triage can set one."""
+        return OURS not in self.last or WORK in self.labels and WAITING not in self.body and not self.said
 
     @property
     def held(self):
@@ -269,26 +387,53 @@ class Now:
     pulls: list
     merged: list
     claims: dict
+    unknown: dict  # {branch of the factory: address of an open pull request for it that isn't by anybody the factory knows}
 
 
 def listed(kind, state, fields, *more):
     """The issues or pull requests that aren't by strangers, each with all that was said. `fields` has to name `author`."""
-    found = [d for d in json.loads(gh(kind, "list", "--state", state, "--json", fields, *more)) if trusted(d)]
+    return without_strangers(kind, fields, everybodys(kind, state, fields, *more))
+
+
+def everybodys(kind, state, fields, *more):
+    return json.loads(gh(kind, "list", "--state", state, "--json", fields, *more))
+
+
+def without_strangers(kind, fields, found):
+    found = [d for d in found if trusted(d)]
     # A list stops after a page, and then comments by strangers could push what counts out of sight.
-    return [json.loads(gh(kind, "view", str(d["number"]), "--json", fields)) if any(len(d.get(k) or []) >= PAGE for k in ("comments", "reviews")) else d for d in found]
+    found = [json.loads(gh(kind, "view", str(d["number"]), "--json", fields)) if any(len(d.get(k) or []) >= PAGE for k in ("comments", "reviews")) else d for d in found]
+    look_up_authors([c for d in found for c in d.get("comments") or []])
+    return found
 
 
 def now():
     """Issues are read first, and what is at work last. So whatever is finished meanwhile is seen as done, or as still going, and not as new."""
     issues = {i.number: i for i in map(Item, listed("issue", "open", FIELDS, "--limit", "100000"))}
-    pulls = [Pull(p) for p in listed("pr", "open", PULL, "--limit", "1000")]
-    return Now(issues, sorted(pulls, key=lambda p: p.number), merged() if reviewers() else [], claims(pulls))
+    found = everybodys("pr", "open", PULL, "--limit", "1000")
+    pulls = [Pull(p) for p in without_strangers("pr", PULL, found)]
+    known, branches_ = {p.number for p in pulls}, proposed(found)
+    for item in (*issues.values(), *pulls):
+        item.requested_by  # looked up here, so that who has all this needs nothing more from GitHub
+    unknown = {branch: p["url"] for branch, p in branches_.items() if branch.startswith("factory/") and p["number"] not in known}
+    return Now(issues, sorted(pulls, key=lambda p: p.number), merged() if reviewers() else [], claims(branches_), unknown)
+
+
+def proposed(found):
+    """{branch: pull request} for those from a branch of this repository. Whoever opened one, its branch isn't free. A fork's branch only has the same name."""
+    return {p["headRefName"]: p for p in found if not p.get("isCrossRepository")}
 
 
 def merged():
     """What was merged lately and went through the factory. GitHub knows nothing about its older ones to review, and they are left alone."""
     found = [Pull(p) for p in listed("pr", "merged", PULL, "--search", "sort:updated-desc", "--limit", "100")]
     return [p for p in found if p.results and not p.draft]
+
+
+def landed_as(commit):
+    """The pull request that was merged as this commit, of which the start is enough, or nothing if it isn't among the last ones."""
+    found = listed("pr", "merged", PULL, "--search", "sort:updated-desc", "--limit", "100")
+    return next((Pull(p) for p in found if ((p.get("mergeCommit") or {}).get("oid") or "").startswith(commit)), None)
 
 
 def one(number):
@@ -305,37 +450,93 @@ def beside(number):
 
 # --- who is at work
 
-def branches():
-    """{name: (commit, seconds old, first line)} of every branch the factory made."""
-    form = "%(refname:lstrip=4)%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)"
-    rows = [line.split("\0") for line in mirror("for-each-ref", f"--format={form}", "refs/remotes/origin/factory/").splitlines()]
+CLAIMS = "refs/factory-claims/"
+VERSION = "refs/factory-locks/version"
+
+
+@dataclasses.dataclass(frozen=True)
+class Job:
+    name: str
+    resource: str = ""
+    mode: str = ""
+    named: str = ""
+
+    def conflicts(self, other):
+        return (self.name == other.name or bool(self.named and self.named == other.named)
+                or bool(self.resource and self.resource == other.resource and "write" in (self.mode, other.mode)))
+
+
+def job(what):
+    """A job has its own identity even when it shares a lock with other jobs."""
+    name, setup = what[0], agents()[what[0]]
+    kind = setup["when"]
+    numbered = kind in ("issue", "pull", "failed", "ready", "merged")
+    default = "merge" if kind == "ready" else ""
+    named = setup.get("named_lock", default if numbered else "caretaking")
+    if "named_lock" in setup and (not isinstance(named, str) or not named.strip()):
+        raise Stuck(f"[agents.{name}] in factory.toml: named_lock needs a nonempty name")
+    mode = setup.get("lock", "write")
+    if mode not in ("read", "write") or "lock" in setup and not numbered:
+        raise Stuck(f"[agents.{name}] in factory.toml: lock is read or write for an issue or pull request")
+    if not numbered:
+        return Job(name, named=named)
+    resource = f"issue-{what[1]}" if kind == "issue" else f"pr-{what[1]}"
+    key = resource if kind == "issue" and mode == "write" else f"{name}-{what[1]}"
+    return Job(key, resource, mode, named)
+
+
+def lock(what):
+    return job(what).name
+
+
+def for_issue(number):
+    return f"issue-{number}"
+
+
+def branches(prefix="refs/remotes/origin/factory/"):
+    """{name: (commit, seconds old, first line)} below a ref prefix."""
+    form = f"%(refname:lstrip={prefix.count('/')})%00%(objectname)%00%(committerdate:unix)%00%(contents:subject)"
+    rows = [line.split("\0") for line in mirror("for-each-ref", f"--format={form}", prefix).splitlines()]
     return {name: (commit, time.time() - int(at), subject) for name, commit, at, subject in rows}
 
 
-def claims(pulls):
-    """{name: the machine that has it} for every job that can't be started. A pull request keeps its branch."""
-    open_, found = {p.branch for p in pulls}, {}
-    for name, (_, old, subject) in branches().items():
+class Claims(dict):
+    """Owners by job, including branches reserved for pull requests. Only live claims hold locks."""
+    def __init__(self):
+        super().__init__()
+        self.locks = {}
+
+    def blocker(self, wanted):
+        if wanted.name in self:
+            return wanted.name
+        if wanted.resource.startswith("issue-") and wanted.resource in self:
+            return wanted.resource
+        return next((name for name, held in self.locks.items() if wanted.conflicts(held)), None)
+
+
+def claims(open_, hidden=None, heads=None):
+    """`open_` has the branches that a pull request is open for."""
+    found = Claims()
+    for name, (_, old, subject) in (branches() if heads is None else heads).items():
         by = subject.split()
         if by[:2] == ["factory", "claim"] and len(by) >= 4:
             if by[2] != MACHINE or working(by[3]):
                 found[name] = by[2]
-        elif f"factory/{name}" in open_ or old < 600:  # work is there a moment before its pull request is
+                if name in agents() and agents()[name]["when"] == "ready":
+                    found.locks[name] = Job(name, named="merge")
+        elif f"factory/{name}" in open_ or old < 600:
             found[name] = ""
+    for name, (_, _, subject) in (branches(CLAIMS) if hidden is None else hidden).items():
+        by = subject.split(maxsplit=5)
+        if len(by) < 4 or by[:2] != ["factory", "claim"]:
+            found[name] = "unknown"
+        elif by[2] != MACHINE or working(by[3]):
+            found[name] = by[2]
+            try:
+                found.locks[name] = Job(name, **json.loads(by[5])) if len(by) == 6 else Job(name)
+            except (ValueError, TypeError) as error:
+                raise Stuck(f"can't read the locks in {CLAIMS}{name}: {error}")
     return found
-
-
-def for_issue(number):
-    """The name of the claim for an issue. Its branch, `factory/issue-123`, is also where the pull request comes from."""
-    return f"issue-{number}"
-
-
-def lock(what):
-    """The name of the claim for a job. Only one pull request is merged at a time, because the next one has to be checked together with it."""
-    agent = agents().get(what[0], {})
-    if agent.get("when") == "issue":
-        return for_issue(what[1])
-    return what[0] if agent.get("when") == "ready" or len(what) == 1 else "-".join(what)
 
 
 # --- the gates
@@ -431,29 +632,36 @@ def question(text):
     return next((line for line in plain if line and not asking.HEADING.fullmatch(line)), "")[:300]
 
 
+def for_us(item, whose):
+    """Is this for a machine that builds for `whose`, as `builds_for` gives it? What nobody asked for is for whoever is there."""
+    return not whose or item.requested_by in ("", whose)
+
+
 def jobs(state, am):
     """Everything about issues and pull requests that this machine can start now, the most pressing first: [(job, what it depends on)].
 
     What is almost done goes first, because it takes the least and somebody is waiting. A job isn't started twice for the same reason."""
-    setups, found = agents(), []
+    setups, found, whose = agents(), [], builds_for()
     order = {"ready": 0, "pull": 1, "merged": 1, "failed": 2}
     for pull in state.pulls:
         why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
         on_github = (tuple(sorted(pull.others.items())), pull.blocked)  # only merging depends on it
         for name in stage(pull, state.issues).jobs:
             when = setups[name]["when"]
+            if when == "failed" and not for_us(state.issues.get(pull.issue) or pull, whose):
+                continue
             found.append((order[when], pull.number, (name, str(pull.number)), why + on_github if when == "ready" else why))
     for issue in state.issues.values():
-        if issue.wanted and not issue.held and issue.needs <= am and not issue.altered:
+        if issue.wanted and not issue.held and issue.needs <= am and not issue.altered and for_us(issue, whose):
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
-    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and lock(what) not in state.claims]
+    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and state.claims.blocker(job(what)) is None]
 
 
 def unreviewed(state, am):
     """What was merged and not looked at yet: like `jobs`, oldest first."""
     found = [((name, str(p.number)), (p.sha, tuple(sorted(p.results.items())))) for p in sorted(state.merged, key=lambda p: p.number)
              for name, setup in reviewers().items() if not p.result(name) and runs_on(setup, am)]
-    return [(what, why) for what, why in found if lock(what) not in state.claims]
+    return [(what, why) for what, why in found if state.claims.blocker(job(what)) is None]
 
 
 # --- saying things on GitHub
@@ -497,7 +705,8 @@ def ask(title, text, labels=(), who=""):
     for name in labels:
         own = ["--force", "--description", about.get(name, "Used by the factory")] if name != BUG else []  # that one is the project's
         gh("label", "create", name, *own, check=False)
-    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{f'<!-- factory: for {who} -->' if who and WORK in labels else ''}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    mark = WAITING if WORK not in labels else f"<!-- factory: for {who} -->" if who else ""
+    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{mark}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
     if WORK not in labels:
         assign(number_in(url), who or reachable(app().repository.split("/")[0]))
     return url
@@ -537,12 +746,12 @@ def merge(pull, title, text):
 
 def report(running, number):
     """Says that this machine is there, and what it does. It is a ref of its own that is replaced each time, so nothing piles up."""
-    mine, ref = {"id": number, "is": machine().get("is", []), "running": sorted(running)}, f"refs/factory-hosts/{MACHINE}"
+    mine, ref = {"id": number, "is": machine().get("is", []), "for": builds_for(), "running": sorted(running)}, f"refs/factory-hosts/{MACHINE}"
     was = hosts().get(MACHINE)
     if was and was["id"] != number and was["old"] < AWAY:
         raise Stuck(f"another machine is called {MACHINE} too, and they would take over each other's work. Give one of them a `name` in .factory/local/machine.toml. "
                     f"(If it was this one, set up again, this passes in {AWAY // 60} minutes.)")
-    if was and {k: was[k] for k in mine} == mine and was["old"] < AWAY / 3:
+    if was and {k: was.get(k) for k in mine} == mine and was["old"] < AWAY / 3:
         return
     commit = mirror("commit-tree", mirror("mktree", feed=""), "-m", json.dumps(mine))
     mirror("push", "-q", "--force", "origin", f"{commit}:{ref}")

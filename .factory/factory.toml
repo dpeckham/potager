@@ -1,5 +1,6 @@
 # The factory for this project. This file and everything beside it is the project's own copy: change what you like.
-# Every setting is here. Logins aren't: they go in local/machine.toml, which git ignores.
+# Every setting for all who run it is here. What is only yours or your machine's, such as your GitHub Apps, your logins and whose requests you build,
+# goes in local/machine.toml, which git ignores.
 
 [project]
 base       = "main"   # the branch work lands in
@@ -9,11 +10,6 @@ full_check = "python3 tests/run.py"  # every test, fast and slow. The `run-all-t
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
-
-[github]              # the factory's own GitHub Apps. All it does there is done by them, as their [bot], and never by a person. `.factory/factory apps` makes both and fills this in
-client_id = "Iv23liPMQmj4HQkEdzSm"  # the builder. Its private key is in local/github-app.pem, or where `private_key` under [github] in local/machine.toml says
-approver  = "Iv23li5EfvA6IRJBPnel"  # another app, which approves and merges, because GitHub lets nobody approve their own work. Its key is in
-                      # local/github-approver.pem, or where `approver_key` says. Without one the builder merges, and nothing is approved
 
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
 "fast tests" = "critical"
@@ -63,7 +59,10 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 #   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
 #   label   = "bug": for when = "issue". It takes the issues with this label, and the agents without one take the rest. If none is on for an issue, any other takes it
 #   folder  = "run-all-tests": uses the prompt and scripts of another agent, so that there can be a `run-all-tests-intel` and a `run-all-tests-arm`
-#   alone   = true: nothing else runs on the machine meanwhile
+#   lock    = "write" (default) or "read" on the input issue or pull request. Readers can overlap. A writer needs it to itself.
+#   named_lock = "documentation" gives one agent at a time that name across all machines, in addition to any issue or pull request lock.
+#             Agents without input share "caretaking" unless you choose another name. Agents that merge share "merge".
+#   alone   = true: nothing else runs on the machine meanwhile, regardless of locks
 #   deny    = what else it may not do, on top of [[deny]] above. It is told at once, but a shell command can get around `edit`
 #   changes = a pattern for the only files it may change. '(?!docs/)' is all but docs/. A script holds its work to this before it goes any further
 
@@ -85,6 +84,7 @@ tool  = "claude"
 [agents.check-pr]     # for another kind of machine as well, add [agents.check-pr-intel] with on = "intel". `check` here would be another command than the project's
 about = "Runs the fast check on a pull request. A script, with no agent"
 when  = "pull"
+lock  = "read"
 
 [agents.revise-pr]
 about = "Repairs a pull request that was sent back, or changes it when a person asks"
@@ -95,10 +95,13 @@ tries = 2             # after so many repairs that weren't enough, it asks a per
 [agents.merge-pr]
 about = "Merges what every gate said yes to. A script, with no agent"
 when  = "ready"
+lock  = "write"
+named_lock = "merge"
 
 [agents.review-changes]
 about        = "Reads what was merged, and files an issue for what is wrong. Another tool than the builder's, so that none judges its own work"
 when         = "merged"
+lock         = "write"    # it can repair a pull request. With may_fix = "never" it can use "read"
 tool         = "codex"
 recheck      = { tool = "claude" }  # who looks at what this reviewer repaired itself
 before_merge = ["factory/tools/shield", "factory/tools/_policy.*", "factory/core/work.py", "factory/core/github.py"]  # always reviewed first, like a change to .factory
@@ -191,4 +194,5 @@ when  = "main"
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "f481c37496f36adcebe6547d1b94a9483dfcc06e"  # the commit it was copied from
+commit  = "1467a6ab56574bde065ac486f87fbd581c44b49b"  # the commit it was copied from
+follow  = "stable"    # what `factory updates` tells you about: "stable" is releases, "latest" is every change, also what nobody has released yet

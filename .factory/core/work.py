@@ -67,24 +67,45 @@ class Work:
 
     # --- one machine does each job
 
-    def claim(self, what):
-        """The first machine to push the branch has the job. Each claim is a commit of its own, so two can't look the same.
+    @staticmethod
+    def transaction(*changes):
+        """All refs move together, and only from the commits we saw."""
+        leases = [f"--force-with-lease={ref}:{old}" for ref, old, new in changes]
+        return mirror("push", "-q", "--atomic", *leases, "origin", *(f"{new}:{ref}" for ref, old, new in changes), check=False)
 
-        It takes over from a run on this machine that died, and from work whose pull request was closed or never came."""
-        branch = f"factory/{what}"
-        mine = mirror("commit-tree", f"{BASE}^{{tree}}", "-p", BASE, "-m", f"factory claim {MACHINE} {os.getpid()} {self.id}")
-        done = self.push(branch, "", mine)
-        if done.returncode:
+    def claim(self, job):
+        """Each acquisition changes VERSION too. If two machines saw room for conflicting jobs on
+        different refs, only one push wins. The other reads the new set and checks again."""
+        ref = flow.CLAIMS + job.name
+        self.job = job
+        output = job.resource if job.resource.startswith("issue-") else job.name
+        self.branch = f"factory/{output}"
+        details = json.dumps(dict(resource=job.resource, mode=job.mode, named=job.named))
+        mine = mirror("commit-tree", f"{BASE}^{{tree}}", "-m", f"factory claim {MACHINE} {os.getpid()} {os.urandom(12).hex()} {details}")
+        for attempt in range(8):
+            # Read the version before fetching the claims. A remote listing needn't be a snapshot.
+            version = sha(flow.VERSION)
             refresh()
-            old = flow.branches().get(str(what), ("",))[0]
-            by = flow.claims([flow.Pull(p) for p in flow.listed("pr", "open", flow.PULL, "--head", branch)]).get(str(what))
-            if by is None:
-                done = self.push(branch, old, mine)
-            if done.returncode:
-                print(f"{what} is being worked on by {by}. (If that is not so, delete the branch {branch}.)" if by else
-                      f"{what} is in a pull request already" if by == "" else f"couldn't claim {what}: {done.stderr.strip()}", file=sys.stderr)
+            hidden, heads = flow.branches(flow.CLAIMS), flow.branches()
+            open_ = flow.proposed(flow.everybodys("pr", "open", "headRefName,isCrossRepository", "--head", self.branch)) if output in heads else {}
+            active = flow.claims(open_, hidden, heads)
+            blocker = active.blocker(job)
+            if blocker:
+                by = active[blocker]
+                prefix = flow.CLAIMS if blocker in hidden else "refs/heads/factory/"
+                print(f"{blocker} is being worked on by {by}. If that run stopped, run git push origin --delete {prefix}{blocker}."
+                      if by else f"{blocker} is in a pull request already", file=sys.stderr)
                 raise SystemExit(TAKEN)
-        self.claimed = (branch, mine)
+            old = hidden.get(job.name, ("",))[0]
+            done = self.transaction((flow.VERSION, version, mine), (ref, old, mine))
+            if not done.returncode:
+                self.claimed = (ref, mine)
+                self.previous = heads.get(output, ("",))[0]
+                return
+            if not re.search(r"stale info|fetch first|cannot lock ref|atomic push failed|failed to update ref", done.stderr):
+                raise Stuck(f"couldn't claim {job.name}: {last(done.stderr, 800)}")
+        print(f"couldn't claim {job.name}: {done.stderr.strip()}", file=sys.stderr)
+        raise SystemExit(TAKEN)
 
     @staticmethod
     def push(branch, old, new):
@@ -97,8 +118,8 @@ class Work:
                 os.killpg(self.child.pid, signal.SIGTERM)
             self.child.wait()
         if self.claimed:
-            branch, mine = self.claimed
-            self.push(branch, mine, "")
+            ref, mine = self.claimed
+            self.transaction((ref, mine, ""))
         if self.head:
             mirror("update-ref", "-d", f"refs/factory/{self.id}", check=False)
         (self.dir / "pid").unlink(missing_ok=True)
@@ -190,8 +211,10 @@ class Work:
 
     def reach(self):
         temporary = self.dir / "tmp"  # a Mac's sandbox has no temporary folder of its own to give
-        temporary.mkdir(exist_ok=True)
-        reach = {"confine": True, "read": [], "write": [str(temporary)], "cover": [str(PROJECT), str(LOCAL)]}
+        pictures = self.dir / "pictures"  # of the issue or the pull request
+        for folder in (temporary, pictures):
+            folder.mkdir(exist_ok=True)
+        reach = {"confine": True, "read": [str(pictures)], "write": [str(temporary)], "cover": [str(PROJECT), str(LOCAL)]}
         for source in (self.settings.get("reach", {}), self.machine.get("reach", {})):
             reach["confine"] = source.get("confine", reach["confine"])
             for key in ("read", "write"):
@@ -329,14 +352,26 @@ class Work:
 
     # --- where it goes
 
-    def deliver(self, branch, old):
+    def deliver(self, branch, old, release=False):
         """Puts the finished work on its branch on GitHub, and returns its commit. What is there is exactly what was checked.
 
         The newest commit is made again, so that its time says when the work was delivered."""
         before = time.time()
         parents = mirror("log", "-1", "--format=%P", self.head).split()
         fresh = mirror("commit-tree", f"{self.head}^{{tree}}", *(a for p in parents for a in ("-p", p)), "-F", "-", feed=mirror("log", "-1", "--format=%B", self.head) + "\n")
-        done = self.push(branch, old, fresh)
+        if release:
+            ref, mine = self.claimed
+            refresh()
+            owner = sha(ref)
+            if owner and owner != mine:
+                raise Stuck(f"another run took {self.job.name}, so this work was left out")
+            if not owner:
+                # A cleanup removed our claim. Compete for it again, keeping the original branch lease.
+                self.claim(self.job)
+                ref, mine = self.claimed
+            done = self.transaction((f"refs/heads/{branch}", old, fresh), (ref, mine, ""))
+        else:
+            done = self.push(branch, old, fresh)
         self.landing += time.time() - before
         if done.returncode:
             if re.search(r"stale info|fetch first|non-fast-forward|cannot lock ref", done.stderr):

@@ -2,9 +2,10 @@
 import re
 import subprocess
 import sys
+import tempfile
 
 from . import apps, dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, needs, off, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, folder, machine, mirror, off, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -52,6 +53,7 @@ def show_agents(names=""):
                 raise Stuck(f"[agents.{name}] in factory.toml has no `{key}`")
         if not re.fullmatch(r"issue|pull|failed|ready|merged|main|\d+(\.\d+)?[mhdw]", setup["when"]):
             raise Stuck(f"[agents.{name}] in factory.toml: `when` is issue, pull, failed, ready, merged, main, or a time such as 1d")
+        flow.job((name, "1"))  # validate both lock settings
         if "label" in setup and (setup["when"] != "issue" or not isinstance(setup["label"], str)):
             raise Stuck(f"[agents.{name}] in factory.toml: `label` is the name of one label, for an agent that starts when = \"issue\"")
         if setup.get("may_fix", "never") not in ("never", "trivial"):
@@ -78,23 +80,10 @@ def status():
         print(f"{r['at']}  {r['outcome']:<8} {summary(r)}  {r.get('title') or r.get('said', '').split(chr(10))[0][:80]}")
 
 
-def signs_in():
-    """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job."""
-    alone = app("approver") is app()
-    for who in ("builder",) if alone else ("builder", "approver"):
-        as_app(who)
-        missing = app(who).lacks(needs(who, alone))
-        if missing:
-            return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
-    if not alone and app().name == app("approver").name:
-        return "`client_id` and `approver` in factory.toml are the same app, and GitHub lets none approve its own work"
-    return ""
-
-
 def check():
     work = Work("check")
     try:
-        wrong = signs_in()
+        wrong = flow.signs_in()
         if wrong:
             work.say(wrong)
             return 1
@@ -102,6 +91,9 @@ def check():
             work.say("GitHub names nobody who can write to the repository, so nobody can ask for work. INSTALL.md says who counts")
             return 1
         refresh()
+        for name in flow.unrecognised():
+            work.say(f"{name}[bot] works as a factory here too, and isn't listened to, because its owner can't write to the repository. If it shouldn't work here any more, whoever has the "
+                     f"repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
         work.checkout(BASE)
         wrong = work.fast_check()
         work.say(wrong or "the check passes here")
@@ -194,12 +186,45 @@ def show_trials():
 
 
 def updates():
+    """What the project could bring in: the newest release, or with follow = "latest" the newest commit, if it changed what a project gets."""
     up = settings()["upstream"]
-    tags = re.findall(r"refs/tags/v(\d+(?:\.\d+)*)$", out(["git", "ls-remote", "--tags", "--refs", up["source"]]), re.M)
-    order = lambda v: [int(n) for n in v.split(".")]
-    newest = max(tags, key=order, default=up["version"])
-    print(f"There is a newer factory: {newest}. This project has {up['version']}." if order(newest) > order(up["version"])
-          else f"This is the newest factory: {up['version']}.")
+    source, version, commit, follow = up["source"], up["version"], up.get("commit", ""), up.get("follow", "stable")
+    if follow not in ("stable", "latest"):
+        raise Stuck("`follow` under [upstream] in factory.toml is stable or latest")
+    if not re.fullmatch(r"\d+(\.\d+)*", version):
+        raise Stuck("`version` under [upstream] in factory.toml is numbers, such as 0.4.0")
+    has = f"This project has {version}{', from commit ' + commit[:12] if commit else ''}."
+    with tempfile.TemporaryDirectory() as at:
+        # Without maintenance, which goes on in the background after a fetch and writes in the folder while it is deleted.
+        git = lambda *args, **how: out(["git", "-c", "maintenance.auto=false", "--git-dir", at, *args], **how)
+        true = lambda *args: git(*args, check=False).returncode == 0
+        git("init", "-q", "--bare")
+        git("fetch", "-q", "--filter=blob:none", source, "+HEAD:refs/heads/latest", "+refs/tags/v*:refs/tags/v*")
+        order = lambda v: [int(n) for n in v.split(".")]
+        tags = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags").splitlines()
+        releases = sorted((tag[1:] for tag in tags if re.fullmatch(r"v\d+(\.\d+)*", tag)), key=order)
+        if follow == "stable" and not releases:
+            print(f'There is no release of the factory yet. {has} To hear of every change instead, put follow = "latest" under [upstream] in .factory/factory.toml.')
+            return
+        target = f"refs/tags/v{releases[-1]}" if follow == "stable" else "refs/heads/latest"
+        known = bool(commit) and true("rev-parse", "-q", "--verify", f"{commit}^{{commit}}")
+        if follow == "latest" and not known:
+            raise Stuck(f"can't tell what is new: `commit` under [upstream] in factory.toml has to be the commit of {source} that this copy came from")
+        newer = not (known and true("merge-base", "--is-ancestor", target, commit))
+        if follow == "stable":
+            name, newer = releases[-1], newer and order(releases[-1]) > order(version)
+        else:
+            newest = git("rev-parse", target)
+            name = next((v for v in reversed(releases) if git("rev-parse", f"refs/tags/v{v}^{{commit}}") == newest), f"commit {newest[:12]}, which is not a release")
+            newer = newer and not true("diff-tree", "--quiet", "-r", commit, target, "--", "factory", "skills")
+        news = git("log", "--no-merges", "--format=%s", f"{commit}..{target}", "--", "factory", "skills").splitlines() if known else []
+    if not newer:
+        print(f"There is no newer {'release' if follow == 'stable' else 'version'} of the factory. {has}")
+        return
+    print(f"There is a newer factory: {name}. {has}")
+    if news:
+        print("\nWhat is new:", *(f"- {line}" for line in news[:20]), *([f"- and {len(news) - 20} more"] if len(news) > 20 else []), sep="\n")
+    print(f'\nTo bring it in, ask an agent in this project to follow "Updating" in INSTALL.md at {source}.')
 
 
 COMMANDS = {"agents": show_agents, "status": status, "check": check, "try": try_it, "release": release, "trials": show_trials,
