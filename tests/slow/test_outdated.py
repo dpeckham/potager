@@ -11,10 +11,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from case import Case, free_port
 
 
-class Outdated(Case):
+class Looks(Case):
+    """A factory that runs, and somebody else who changes it on the base branch."""
+    agents = "check-pr", "merge-pr"
+
     def setUp(self):
         super().setUp()
-        self.only("check-pr", "merge-pr")
+        self.agent("sleep 12; echo two >> app; keep two")
+        self.only(*self.agents)
         self.port = free_port()
         self.this_machine(f"[dashboard]\nport = {self.port}")
         self.commit("only the scripts")
@@ -69,10 +73,10 @@ class Outdated(Case):
         return self.until(ask, "answered")["outdated"]
 
     def shows(self, *texts):
-        said = self.until(self.page, "had a notice")
-        for text in texts:
-            self.assertIn(text, json.dumps(said))
-        return said
+        def all_of_it():
+            said = self.page()
+            return said if all(text in json.dumps(said) for text in texts) else None
+        return self.until(all_of_it, f"showed {texts}")
 
     def clears(self):
         self.until(lambda: self.page() is None, "lost its notice")
@@ -81,6 +85,29 @@ class Outdated(Case):
         return json.loads(self.sh("python3", "-c", "import json, sys; sys.path.insert(0, '.factory'); from core import basics, outdated; basics.refresh(); "
                                                    f"print(json.dumps(outdated.notice({state!r})))").splitlines()[-1])
 
+
+class Waiting(Looks):
+    agents = "build-feature", "check-pr", "merge-pr"
+
+    def test_a_reload_that_waits_is_called_off_when_somebody_works_in_the_checkout(self):
+        self.start()
+        self.says("started build-feature 7")
+        self.land()
+        self.says("it reloads when what runs now is finished")
+        self.assertTrue(self.shows("it reloads when")["waits"])
+        self.sh("git", "switch", "-qc", "mine", "HEAD~1")
+        (self.project / ".factory/core/loop.py").write_text("import no_such_module\n")
+        self.shows("1 change behind main", "on the branch mine", "aren't committed")
+        self.says("finished build-feature 7")
+        self.shows("on the branch mine")
+        self.assertNotIn("reloaded", self.log.read_text())
+        self.sh("git", "checkout", "-q", ".")
+        self.sh("git", "switch", "-q", "main")
+        self.says("reloaded")
+        self.clears()
+
+
+class Outdated(Looks):
     def test_a_checkout_that_somebody_works_in(self):
         self.sh("git", "switch", "-qc", "mine")
         (self.project / "app").write_text("mine\n")

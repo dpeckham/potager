@@ -60,7 +60,7 @@ def is_due(name, when, started):
 
 
 def live():
-    """What the factory that runs here says it is doing: {pid, running, started}. Nothing, when none runs."""
+    """What the factory that runs here says it is doing, as `Loop.state` has it. Nothing, when none runs."""
     try:
         state = json.loads(STATE.read_text())
     except (OSError, ValueError):
@@ -221,6 +221,7 @@ class Loop:
         """The factory itself changes on the base branch too. This folder follows it, unless somebody is working in it."""
         self.hurdles, self.unpulled = [], []
         if outdated.in_use():
+            self.reload = False  # what is here now isn't what was checked. It is looked at again afterwards
             return
         pulled = out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, as_app(), check=False)
         new = outdated.version()
@@ -238,13 +239,18 @@ class Loop:
         tried = out([sys.executable, HERE / "factory", "agents", "--names"], PROJECT, check=False)
         if tried.returncode:
             return [outdated.reason(f"Each run uses the new one already, but as the factory that starts them the new one doesn't start, so the old one goes on: {last(tried.stderr or tried.stdout, 1500)}",
-                                    f"Repair it on {base()}. This shows whether it starts:", ".factory/factory agents --names")]
+                                    f"Repair it on {base()}, or on this machine if the cause is here. This shows whether it starts:", f"{sys.executable} .factory/factory agents --names")]
         # An older loop, as going back can bring, has its queue in a folder that a build may have for itself. It deletes the files
         # there, and stops at a folder. What it runs is the new code all the same, since each run is a process of its own.
         if re.search(r'^STATE, ASKED = .*LOCAL / "asked"', (HERE / "core" / "loop.py").read_text(), re.M):
             return [outdated.reason("Each run uses the new one already, but it can't take over, because it is an older one that would delete what is in .factory/local/asked.",
                                     "It catches up when a newer one lands. To run this one all the same, stop the factory, move that folder away if it is there, and start it again.")]
         return []
+
+    def may_reload(self):
+        """Is what was checked still what is here? Somebody can have started to work in this folder since the last look."""
+        self.reload = self.reload and not outdated.in_use() and outdated.version() == self.seen
+        return self.reload
 
     def become_new(self, held):
         """Replaces this process with one that runs the new code. The number stays, and so does the lock, so no other factory can start in between."""
@@ -290,7 +296,7 @@ class Loop:
             self.save()
             self.show()
             looked, said, wanted = 0, "", []
-            while not self.stopping and (self.running or not self.reload):
+            while not self.stopping and (self.running or not self.may_reload()):
                 if self.finished():
                     self.save()
                     looked = min(looked, time.time() - 27)  # what comes next needn't wait for the next look

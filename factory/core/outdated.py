@@ -22,8 +22,9 @@ def reason(why, do="", run=""):
 
 def in_use():
     """What somebody is doing in this checkout, so that nothing may be pulled into it."""
+    # Without the option, git writes to the index, and a command that the person gives meanwhile can fail on its lock.
     found, branch = [], out(["git", "branch", "--show-current"], PROJECT)
-    if out(["git", "status", "--porcelain", "--untracked-files=no"], PROJECT):
+    if out(["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"], PROJECT):
         found.append(reason("The checkout has changes that aren't committed.", "Commit them, or take them out. This lists them:", "git status"))
     if branch != base():
         found.append(reason(f"The checkout is on the branch {branch}, not on {base()}." if branch else f"The checkout is on no branch, and not on {base()}.",
