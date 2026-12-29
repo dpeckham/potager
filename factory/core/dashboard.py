@@ -102,7 +102,7 @@ def factory(state):
 
 def update(now):
     """The newer factory that a person can bring in, and the one that is on its way."""
-    issue, (new, _) = updates.open_one(now.issues.values()) if now.issues else None, newest.now()
+    issue, (new, _) = updates.open_one(now.issues.values()), newest.now()
     if updates.on_base() != settings().get("upstream", {}).get("commit", ""):  # one just landed, or somebody works on it here, so what is offered isn't about what the project has
         new = None
     if not new and not issue:
@@ -476,11 +476,15 @@ def serve(*args):
         def may_update(self):
             """Is this somebody at this machine, or may others do it too? A new factory is code that runs here, so not everybody who can look may bring one in.
 
-            Behind a proxy every address is this machine's, so the name and what a proxy adds count too."""
+            Behind a proxy every address is this machine's, and it can give any name for this one. So where the browser says that the page is from counts too."""
             if mine.get("others_may_update") is True:
                 return True
             passed_on = any(self.headers.get(name) for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via"))
-            return self.client_address[0] == self.connection.getsockname()[0] and self.headers.get("Host", "").rsplit(":", 1)[0] in own and not passed_on
+            page = self.headers.get("Origin") or self.headers.get("Referer")  # a browser gives the first with every POST
+            if page is None and self.command == "POST":
+                return False
+            places = [self.headers.get("Host", ""), *([urllib.parse.urlsplit(page).netloc] if page else [])]
+            return self.client_address[0] == self.connection.getsockname()[0] and all(place.rsplit(":", 1)[0] in own for place in places) and not passed_on
 
         def do_POST(self):
             if not self.known():

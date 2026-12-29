@@ -39,7 +39,7 @@ names = ["factory-mini"]   # what else people call it
 ```
 
 **Update** works only at the machine itself, since a newer factory is code that runs there. Everybody else sees the command instead. `others_may_update = true` under `[dashboard]` lets whoever can open the page press it.
-Put the name that a proxy on this machine answers to under `names`, and have the proxy pass it on: a request that comes as `localhost` counts as this machine's own.
+Behind a proxy on this machine that counts as everybody else too. This keeps a click from doing it by mistake. It is no lock against somebody who can reach the page and makes up what a browser would say.
 
 **To give something back,** ask any agent in your project: *Send our improvements to the factory back as a pull request, the ones that would help every
 project.* Your copy remembers where it came from, so the agent knows where to send them. [`INSTALL.md`](INSTALL.md#giving-back) tells it how.

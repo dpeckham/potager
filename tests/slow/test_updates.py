@@ -319,6 +319,8 @@ class BringIn(Case):
 
     def test_the_agent_reads_the_source_as_the_person_and_not_as_the_app(self):
         self.newer()
+        self.env["GH_TOKEN"] = "the-persons-own"
+        self.write(".factory/agents/update-factory/run", lambda text: text.replace("said, new =", "assert 'the-persons-own' not in str(os.environ)\nsaid, new ="))
         self.write(".factory/factory.toml", lambda text: text.replace(f"file://{self.upstream}", "https://source.example/factory"))
         self.sh("git", "config", "--global", f"url.file://{self.upstream}.insteadOf", "https://source.example/factory")
         self.assertIn("Asked for 0.5.0", self.update_factory())
@@ -337,7 +339,7 @@ class BringIn(Case):
         self.assertIn("/api", server.stdout.readline())
 
         def ask(path, method="GET", **headers):
-            headers = {"Host": f"localhost:{port}", "X-Factory": "run", **{name.replace("_", "-"): value for name, value in headers.items()}}
+            headers = {"Host": f"localhost:{port}", "X-Factory": "run", "Origin": f"http://localhost:{port}", **{name.replace("_", "-"): value for name, value in headers.items()}}
             try:
                 with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers=headers), timeout=60) as answer:
                     return answer.status, answer.read().decode()
@@ -376,7 +378,7 @@ class BringIn(Case):
         commit = self.newer()
         ask = self.page('names = ["mini", "localhost.example"]')
         self.shown(ask, bool)
-        for others in ({"Host": "mini"}, {"X_Forwarded_For": "100.64.0.9"}, {"Forwarded": "for=100.64.0.9"}):
+        for others in ({"Host": "mini"}, {"X_Forwarded_For": "100.64.0.9"}, {"Forwarded": "for=100.64.0.9"}, {"Origin": "https://factory.example"}, {"Origin": "null"}):  # the last two are what a proxy that says it is `localhost` passes on
             self.assertFalse(json.loads(ask("/api", **others)[1])["may_update"], others)
             code, why = ask(f"/api/update/{commit}", "POST", **others)
             self.assertEqual((code, "itself can do this" in why), (403, True), others)
@@ -384,6 +386,24 @@ class BringIn(Case):
         self.assertEqual(ask(f"/api/update/{commit}", "POST", X_Factory="")[0], 403)  # a page somewhere else
         self.assertEqual(ask(f"/api/update/{'1' * 40}", "POST")[0], 409)  # nobody was shown that
         self.assertEqual(self.github()["issue"], {})
+
+    def test_the_page_stays_up_when_the_settings_on_the_base_branch_cannot_be_read(self):
+        self.newer()
+        ask = self.page()
+        self.shown(ask, bool)
+        self.sh("git", "checkout", "-qb", "aside")
+        self.write(".factory/factory.toml", lambda text: "[broken\n" + text)
+        self.commit("A slip")
+        self.sh("git", "checkout", "-q", "main")
+        self.shown(ask, lambda update: update is None)
+
+    def test_the_page_stays_up_without_a_source_while_an_update_is_open(self):
+        commit = self.newer()
+        ask = self.page()
+        self.shown(ask, bool)
+        self.assertEqual(ask(f"/api/update/{commit}", "POST")[0], 202)
+        self.write(".factory/factory.toml", lambda text: text[:text.index("[upstream]")])
+        self.assertIsNone(self.shown(ask, lambda update: update and update["coming"])["new"])
 
     def test_others_may_click_when_the_machine_says_so(self):
         commit = self.newer()

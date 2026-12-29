@@ -206,12 +206,12 @@ def as_app(who="builder"):
         raise Stuck(str(refused)) from refused
 
 
-PERSONS = "FACTORY_PERSON"  # how an agent's script, which works as the app, still knows the git setup of whoever runs the factory
+PERSONS = "FACTORY_PERSON"  # how an agent's script, which works as the app, still finds the git setup of whoever runs the factory
 
 
 def persons_git():
-    """That setup, to hand on."""
-    return dumps({k: v for k, v in os.environ.items() if k.startswith(("GIT_", "GH_", "GITHUB_"))})
+    """Where that setup is, to hand on. Only that, and no token: a script has the app's, which reaches nothing but this project."""
+    return dumps({k: os.environ[k] for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_SSH", "GIT_SSH_COMMAND") if k in os.environ})
 
 
 def as_person():

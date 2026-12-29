@@ -20,7 +20,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:24px;ma
 @keyframes drain{to{stroke-dashoffset:26.7}}@keyframes turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.counting #pie{animation-timing-function:steps(6)}.asking #arrow{animation:none;opacity:.5}}
 .banner{background:#ffc55c;color:#1b2433;border-radius:8px;padding:18px 24px;margin-bottom:28px}.banner p{max-width:none}.banner code,.newer code{display:block;margin-top:8px;user-select:all}
-.newer{padding:20px 24px;margin-bottom:28px}.newer h2{font-size:18px}.newer details{margin:8px 0}.newer ul{margin:4px 0;padding-left:20px}.newer .go{border:0}.newer .go:disabled{background:var(--wait);color:var(--ink)}
+.card.newer{padding:20px 24px;margin-bottom:28px}.coming{margin-bottom:16px}.newer h2{font-size:18px}.newer details{margin:8px 0}.newer ul{margin:4px 0;padding-left:20px}.newer .go{border:0}.newer .go:disabled{background:var(--wait);color:var(--ink)}
 .ask{background:var(--card);border:2px solid var(--warn);border-radius:12px;padding:24px;margin-bottom:28px}.ask h2{font-size:22px;line-height:1.3}.ask .options~h2{margin-top:20px}
 .from{color:var(--warn-ink)}.options{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
 .options button{flex:1 1 260px;text-align:left;border-width:2px;padding:14px 18px}.options button[aria-pressed=true]{border-color:var(--warn);background:var(--sel)}.options span{display:block;font-size:14px;color:var(--soft)}
@@ -140,7 +140,7 @@ function outdated(){const o=D.outdated;if(!o||loading||lost||silent||old)return"
 
 // A newer factory: what is new in it, and a button that brings in exactly that one. What needs a person before that is in the notes, so they aren’t folded away.
 function newer(){const u=D.update;if(!u||loading||lost||silent||old)return"";const n=u.new,plainly=s=>s.replaceAll("`","");
-  if(u.coming)return el("p",{className:"note"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` There is an even newer one, ${n.name}. It can be brought in after that.`:"");
+  if(u.coming)return el("p",{className:"note coming"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` There is an even newer one, ${n.name}. It can be brought in after that.`:"");
   const command=el("code",{textContent:".factory/factory updates --apply"}),id="news "+n.commit;
   const how=u.cannot?el("p",{textContent:`It can’t be brought in yet: ${plainly(u.cannot)}.`}):!live||!D.live?el("p",{},`No factory runs on ${D.machine}. To bring it in, run this there in the project’s folder:`,command)
     :!D.may_update?el("p",{},`Only somebody at ${D.machine} can start this here. To allow it to everybody who can open this page, put others_may_update = true under [dashboard] in .factory/local/machine.toml there. Or run this there in the project’s folder:`,command)

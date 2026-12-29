@@ -83,6 +83,8 @@ class Watch:
 
     def look(self):
         about, new, wrong = settings().get("upstream"), None, ""
+        if about != self.about:
+            self.offered.clear()  # they can be from another source
         try:
             new = look()[1]
         except Stuck as stuck:
@@ -103,17 +105,24 @@ class Watch:
         return (self.new, self.wrong) if same else (None, "")
 
 
+def upstream_in(text):
+    """[upstream] in a factory.toml that was committed, or nothing if that can't be read. Whoever committed it needn't have tried it."""
+    try:
+        return tomllib.loads(text).get("upstream", {})
+    except tomllib.TOMLDecodeError:
+        return {}
+
+
 def on_base():
     """The commit of the factory's repository that the base branch has, or nothing."""
-    text = mirror("show", f"{BASE}:{CONFIG}", check=False).stdout
-    return tomllib.loads(text).get("upstream", {}).get("commit", "") if text else ""
+    return upstream_in(mirror("show", f"{BASE}:{CONFIG}", check=False).stdout).get("commit", "")
 
 
 def running(state):
     """The [upstream] of the factory that runs here. Until it reloads that can be an older one than the checkout has. `state` is what it says about itself."""
     commit = (state or {}).get("commit")
     text = outdated.compared("show", f"{commit}:{CONFIG}", check=False).stdout if commit else ""
-    return (tomllib.loads(text) if text else settings()).get("upstream", {})
+    return upstream_in(text) if text else settings().get("upstream", {})
 
 
 # --- the issue that asks for one
@@ -126,14 +135,14 @@ def asked_for(issue):
 
 def open_one(issues=None):
     """The issue that asks for an update now, or nothing. `issues` are those that are open, if somebody has them already."""
-    return next((issue for issue in issues or map(flow.Item, flow.listed("issue", "open", flow.FIELDS, "--limit", "1000")) if asked_for(issue)), None)
+    return next((issue for issue in (map(flow.Item, flow.listed("issue", "open", flow.FIELDS, "--limit", "1000")) if issues is None else issues) if asked_for(issue)), None)
 
 
 def cannot():
     """Why no newer version can be brought in, and what to do about it, or nothing."""
     if not flow.of_kind("issue"):
         return "no agent that builds is on, and that is who brings it in. Turn on build-feature in .factory/factory.toml, commit and push that, and try again"
-    if not re.fullmatch("[0-9a-f]{40,64}", settings()["upstream"].get("commit", "")):
+    if not re.fullmatch("[0-9a-f]{40,64}", settings().get("upstream", {}).get("commit", "")):
         return ("can't tell what this project changed: `commit` under [upstream] in .factory/factory.toml has to be the full hash of the commit that this copy came from. "
                 '"Updating" in INSTALL.md says how to find it')
     return ""
