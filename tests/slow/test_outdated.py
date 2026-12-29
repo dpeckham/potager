@@ -119,7 +119,8 @@ class Waiting(Looks):
             f.write("\n[half")
         self.end_the_build()
         self.says("factory.toml: ")
-        self.assertIsNone(self.process.poll())
+        with self.assertRaises(subprocess.TimeoutExpired):  # it goes on, also after it had time to notice that the build ended
+            self.process.wait(6)
         self.assertNotIn("reloaded", self.log.read_text())
         self.sh("git", "checkout", "-q", ".factory/factory.toml")
         self.says("reloaded")
