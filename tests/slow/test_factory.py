@@ -272,6 +272,8 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
         subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"], check=True, capture_output=True)
         self.assertIn("doesn't accept the app's key", self.build(code=1))
         key.unlink()
+        self.assertIn("`.factory/factory apps` makes it", self.build(code=1))  # what factory.toml names is somebody else's
+        (self.project / ".factory/local/machine.toml").write_text(f'[github]\nclient_id = "{github_app.CLIENT}"\n')
         self.assertIn("private key of the factory's GitHub App isn't at", self.build(code=1))
         self.assertEqual((self.main("app"), self.branches()), ("one", ["main"]))
 

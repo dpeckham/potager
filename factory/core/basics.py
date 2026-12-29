@@ -122,7 +122,7 @@ def origin():
     return out(["git", "config", "--get", "remote.origin.url"], PROJECT)
 
 
-APPS = {"builder": "client_id", "approver": "approver"}  # the factory's two apps, and the setting under [github] that names each
+APPS = {"builder": "client_id", "approver": "approver"}  # the factory's two apps, and the setting under [github] in machine.toml that names each
 
 
 def repository():
@@ -133,10 +133,16 @@ def repository():
     return found[1]
 
 
-def key_of(who):
-    """Where the private key of an app is on this machine."""
+def key_of(who, here=HERE):
+    """Where the private key of an app is on this machine. `here` is the .factory that uses it."""
     setting, name = {"builder": ("private_key", "github-app.pem"), "approver": ("approver_key", "github-approver.pem")}[who]
-    return Path(machine().get("github", {}).get(setting) or LOCAL / name).expanduser()
+    return Path(read_toml(here / "local/machine.toml").get("github", {}).get(setting) or here / "local" / name).expanduser()
+
+
+def client_id(who, here=HERE):
+    """The app of whoever runs the factory here. An older factory names it in factory.toml, which everybody has, so there it is only theirs who have its key."""
+    named = lambda file: read_toml(here / file).get("github", {}).get(APPS[who], "")
+    return named("local/machine.toml") or (named("factory.toml") if key_of(who, here).is_file() else "")
 
 
 def needs(who, alone=False):
@@ -145,13 +151,16 @@ def needs(who, alone=False):
             **({"actions": "read"} if who == "builder" else {})}  # it lists pull requests, and GitHub refuses that where a check came from a workflow it can't read
 
 
-@functools.cache
 def app(who="builder"):
     """The builder writes: branches, pull requests, comments. The approver judges: results of checks, approvals, merges.
 
     They are two because GitHub lets nobody approve their own pull request. Without an approver the builder does both, and approves nothing."""
-    name = settings().get("github", {}).get(APPS[who], "")
-    return app() if who == "approver" and not name else App(name, key_of(who), repository())
+    return the_app("approver" if who == "approver" and client_id(who) else "builder")
+
+
+@functools.cache
+def the_app(who):
+    return App(client_id(who), key_of(who), repository())
 
 
 def as_app(who="builder"):
@@ -198,7 +207,7 @@ def refresh():
         mirror("config", "remote.origin.url", f"{SERVER}/{app().repository}.git")
         mirror("fetch", "-q", "--atomic", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*",
                "+refs/factory-hosts/*:refs/factory-hosts/*", "+refs/factory-claims/*:refs/factory-claims/*",
-               "+refs/factory-locks/*:refs/factory-locks/*")
+               "+refs/factory-locks/*:refs/factory-locks/*", "+refs/factory-apps/*:refs/factory-apps/*")
     if mirror("rev-parse", "-q", "--verify", BASE, check=False).returncode:
         raise Stuck(f"there is no branch `{base()}` on GitHub; `base` in factory.toml should name the one work lands in")
 

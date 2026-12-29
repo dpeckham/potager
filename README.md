@@ -5,7 +5,11 @@ People decide what they want and what ships. Agents do the rest.
 - [`GOAL.md`](GOAL.md) says what we want and why, and [`DESIGN.md`](DESIGN.md) how.
 - **To install it,** open your project in any agent and say: *Install the factory from <this repository's address>.* [`INSTALL.md`](INSTALL.md) tells it how.
 
-**Who it listens to:** everybody who can write to the repository, and the factory's own GitHub Apps. What anybody else opens or writes is left alone, so the repository can be public.
+**Who it listens to:** everybody who can write to the repository, and the GitHub Apps of their factories. What anybody else opens or writes is left alone, so the repository can be public.
+
+**Everybody who runs it has bots of their own.** You make two GitHub Apps once, with `.factory/factory apps`, and use them in every repository that you work on. Whoever has a
+repository installs them there. So GitHub shows whose factory did what. Several people can run one for the same project: they share the work, and yours builds only what you
+asked for, unless you say otherwise. [`INSTALL.md`](INSTALL.md#joining-a-project-that-has-the-factory) says how to join.
 
 **It does nothing until you say so.** Every agent comes switched off. Turn on the ones you want in `.factory/factory.toml`, where a line says what each does. With none on, `.factory/factory` says so and stops.
 

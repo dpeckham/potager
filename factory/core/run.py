@@ -173,6 +173,7 @@ class Run(Work):
 
     def work(self):
         refresh()
+        flow.announce()
         kind = self.setup["when"]
         if self.again:
             return self.compare()

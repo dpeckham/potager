@@ -51,7 +51,8 @@ class Case(unittest.TestCase):
         for key in ("github-app.pem", "github-approver.pem"):
             shutil.copy(github_app.KEY, self.project / ".factory/local" / key)
         config = self.project / ".factory/factory.toml"
-        config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
+        # Where older factories name the apps, so that a test can write machine.toml anew. `test_apps.py` has them where they are now.
+        config.write_text(config.read_text().replace("[numbers]", f'[github]\nclient_id = "{github_app.CLIENT}"\napprover  = "{github_app.APPROVER}"\n\n[numbers]', 1))
         config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
         self.turn_on()
         if not CAN_CONFINE:

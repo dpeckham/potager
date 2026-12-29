@@ -32,7 +32,7 @@ class Smoke(Case):
         for name in ("build-feature", "check-pr", "merge-pr", "update-docs", "keep-it-on-brand"):
             self.assertRegex(said, rf"^Off.*\b{name}\b")
         config = self.project / ".factory/factory.toml"
-        config.write_text(config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"'))
+        config.write_text(config.read_text().replace("[numbers]", f'[github]\nclient_id = "{github_app.CLIENT}"\n\n[numbers]', 1))
         self.assertIn("Add two: No agent that builds is turned on.", self.run_("status"))
         self.assertIn("update-docs is off", self.run_("run", "update-docs", code=1))
         self.assertIn("None is on", self.run_("run", "nonsense", code=1))

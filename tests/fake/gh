@@ -2,11 +2,13 @@
 """GitHub, as far as the factory uses it. Everything is in one JSON file, and the branches in the repository beside it.
 
 It keeps the rules that matter here: nobody approves their own pull request, and what is merged is what was looked at. With `protected` in the file, the
-base branch takes only what the approver approved. `people` says what each may do, and with `organization` the owner is one, which is nobody. With
+base branch takes only what the approver approved. `people` says what each may do, `bots` which apps others have and whose they are, and with `organization` the owner is one, which is nobody. With
 `required`, the base branch takes only what these checks passed on."""
 import fcntl, json, os, subprocess, sys, time
 WHO = {"app-token": "demo-factory", "approver-token": "demo-approver"}
 OWNER = "dana"  # the person whose repository it is, and who opened whatever doesn't say otherwise
+if sys.argv[1:3] == ["api", "user"]:  # the person's own login, which only names a new app
+    sys.exit(print(OWNER))
 who = WHO.get(os.environ.get("GH_TOKEN"))
 if not who:
     sys.exit("this isn't the factory's app")
@@ -22,6 +24,7 @@ busy = open(path + ".lock", "w")
 fcntl.flock(busy, fcntl.LOCK_EX)  # the real one does one thing at a time too
 db = json.load(open(path))
 stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() // 1000 % 1000000:06d}Z"
+apps = {**{app: OWNER for app in WHO.values()}, **db.get("bots", {})}  # an owner of nothing is what GitHub doesn't tell
 git = lambda *a, check=True: subprocess.run(["git", "--git-dir", remote, "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", *a], capture_output=True, text=True, check=check).stdout.strip()
 
 
@@ -46,8 +49,8 @@ def full(kind, n, i):
         whole.setdefault("mergeStateStatus", "BLOCKED" if blocked(whole) else "CLEAN")
     # As the real one writes them: an app is `app/name` where it opened something, and only `name` where it said something.
     by = i.get("author", OWNER)
-    whole["author"] = {"login": f"app/{by}", "is_bot": True} if by in WHO.values() else {"login": by, "is_bot": False}
-    whole["comments"] = [{"authorAssociation": association(c), "viewerDidAuthor": c["author"]["login"] == who, **c} for c in whole["comments"]]
+    whole["author"] = {"login": f"app/{by}", "is_bot": True} if by in apps else {"login": by, "is_bot": False}
+    whole["comments"] = [{"authorAssociation": association(c), "viewerDidAuthor": c["author"]["login"] == who, "id": f"C_{kind}_{n}_{at}", **c} for at, c in enumerate(whole["comments"])]
     return whole
 
 
@@ -73,17 +76,25 @@ kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
 if kind == "api":
     given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-f")
     if args[1] == "graphql":  # who changed something last
+        who_ = lambda name: {"__typename": "Bot" if name in apps else "User", "login": name}
+        if "author" in given["query"]:  # who said something. `person` is on what is by somebody with the name of an app
+            _, on, n, at = given["id"].split("_")
+            said = db[on][n]["comments"][int(at)]
+            sys.exit(print(json.dumps({"data": {"node": {"author": {"__typename": "User"} if said.get("person") else who_(said["author"]["login"])}}})))
         edit = db.get("edits", {}).get(given["id"], {})
-        who_ = lambda name: {"__typename": "Bot" if name in WHO.values() else "User", "login": name}
         print(json.dumps({"data": {"node": {"lastEditedAt": stamp() if "editor" in edit else None, "editor": who_(edit["editor"]) if "editor" in edit else None,
                                             "timelineItems": {"nodes": [{"actor": who_(edit["renamed"])}] if "renamed" in edit else []}}}}))
         sys.exit()
-    address, _, query = next(a for a in args[1:] if a.startswith(("repos/", "users/")) or a == "markdown").partition("?")
+    address, _, query = next(a for a in args[1:] if a.startswith(("repos/", "users/", "apps/")) or a == "markdown").partition("?")
     parts, asked = address.split("/"), dict(a.split("=", 1) for a in query.split("&") if a)
     if parts[0] == "markdown":
         print(f'<img src="{db["picture"]}">' if "picture" in db else "")
+    elif parts[0] == "apps":
+        if not apps.get(parts[1]):
+            sys.exit("gh: Resource not accessible by integration (HTTP 403)")
+        print(json.dumps({"slug": parts[1], "owner": {"login": apps[parts[1]]}}))
     elif parts[0] == "users":
-        if parts[1].removesuffix("[bot]") not in (*WHO.values(), *db.get("apps", [])):
+        if parts[1].removesuffix("[bot]") not in (*apps, *db.get("apps", [])):
             sys.exit("gh: Not Found (HTTP 404)")
         print(json.dumps({"login": parts[1], "type": "Bot"}))
     elif parts[3:4] == ["collaborators"]:
@@ -111,7 +122,7 @@ if kind == "api":
             save()
         elif parts[5] == "reviews":
             logins = {r["author"]["login"] for r in pull.get("reviews", [])}
-            users = {login: {"login": f"{login}[bot]" if login in WHO.values() else login} for login in logins}
+            users = {login: {"login": f"{login}[bot]" if login in apps else login} for login in logins}
             print(json.dumps([{"commit_id": "", "user": users[r["author"]["login"]], **r} for r in pull.get("reviews", [])]))
         elif parts[5] == "merge":
             now = full("pr", parts[4], pull)

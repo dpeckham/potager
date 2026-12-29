@@ -6,6 +6,7 @@ import tempfile
 
 from . import apps, dashboard, flow, phases, records, trials
 from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, needs, off, out, refresh, settings, sha
+from .github import Missing, Refused, ask
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -88,9 +89,25 @@ def signs_in():
         missing = app(who).lacks(needs(who, alone))
         if missing:
             return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
+    flow.builds_for()  # stops if the setting is wrong
     if not alone and app().name == app("approver").name:
-        return "`client_id` and `approver` in factory.toml are the same app, and GitHub lets none approve its own work"
+        return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
     return ""
+
+
+def between_factories():
+    """What keeps the factories of several people from knowing each other's work. None of it stops this one."""
+    for name in flow.unrecognised():
+        yield (f"{name}[bot] works as a factory here too, and isn't listened to: its owner can't write to the repository, or it is a private app, of which GitHub doesn't say whose it is. "
+               "Its owner makes it public, or whoever has the repository uninstalls it")
+    for who in ("builder", "approver") if len(flow.people()) > 1 else ():
+        name = app(who).name.removesuffix("[bot]")
+        try:
+            ask(f"/apps/{name}")  # as nobody, who sees only what is public
+        except Missing:
+            yield f"{name}[bot] is a private app, so the factories of others here can't know that it is yours. Make it public in its settings on GitHub, under Advanced"
+        except Refused:  # GitHub doesn't say now
+            pass
 
 
 def check():
@@ -104,6 +121,8 @@ def check():
             work.say("GitHub names nobody who can write to the repository, so nobody can ask for work. INSTALL.md says who counts")
             return 1
         refresh()
+        for note in between_factories():
+            work.say(note)
         work.checkout(BASE)
         wrong = work.fast_check()
         work.say(wrong or "the check passes here")

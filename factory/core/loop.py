@@ -153,6 +153,7 @@ class Loop:
     def look(self):
         refresh()
         self.newest()
+        flow.announce()
         flow.report([" ".join(what) for what in self.running], self.id)
         known, am, most = agents(), {*machine().get("is", [])}, machine().get("at_once", 2)
         if self.reload or any(known.get(what[0], {}).get("alone") for what in self.running):

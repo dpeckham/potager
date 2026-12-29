@@ -13,7 +13,7 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
    - `base` is the branch work lands in. The project's remote `origin` must be on GitHub. In a fork, that is the fork: the factory never
      touches the project it was forked from. GitHub turns issues off in a new fork, and the factory takes its work from them, so have the person turn them on
      under *Settings, General, Features*, or with `gh repo edit OWNER/FORK --enable-issues`.
-   - The factory listens to everybody who can write to the repository, and to its own apps. Issues, pull requests and comments by anybody else are left alone, also
+   - The factory listens to everybody who can write to the repository, and to the apps of their factories. Issues, pull requests and comments by anybody else are left alone, also
      by people who can only read or triage. Show the person who that is, because each of them can have code built and merged:
      `gh api --paginate repos/OWNER/NAME/collaborators --jq '.[] | select(.permissions.push) | .login'`.
      An account that a program uses counts as a person, so one that comments by itself should be a GitHub App, or not be able to write.
@@ -29,15 +29,22 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      `full_check` hasn't passed on.
    - `[phases]` names the project's own build and test scripts, if it has any, so that the dashboard can say where the time went.
    - `commit` under `[upstream]` is the commit you copied. An update needs it, to tell what the project changed.
-4. **Give the factory its own identity.** Everything it does on GitHub, it does as a GitHub App, so it shows up as `NAME[bot]`. It never uses a person's
-   login, and does nothing until this is in place. There are two, because GitHub lets nobody approve their own work: a **builder**, which opens pull requests, and
-   an **approver**, which says what the gates found, approves and merges. The person does this once; the same apps can serve several projects.
+4. **Give the person's factory its own identity.** Everything it does on GitHub, it does as GitHub Apps of the person who runs it, so it shows up as `NAME[bot]`, and GitHub
+   shows whose factory did what. It never uses a person's login, and does nothing until this is in place. There are two, because GitHub lets nobody approve their own work: a
+   **builder**, which opens pull requests, and an **approver**, which says what the gates found, approves and merges. A person makes them once, for every repository they work on.
+   Their names and keys are in `.factory/local`, never in git.
+   - **If they have apps already,** for a project in another folder on this machine, run `.factory/factory apps --from FOLDER`. It copies the names and the keys.
    - **To make them,** run `.factory/factory apps`, with `--workflows` only if agents may change what is in `.github/workflows`. It waits for up to an hour, so run
      it in the background. It opens a page in the person's browser, where they press two buttons for each app: one makes it, one installs it, and they choose this
-     repository only. If an organization owns the repository, the apps are made there, so whoever presses the buttons has to be allowed to manage its
-     apps, as its owners are. The keys and client IDs then go where they belong by themselves. On a machine without a browser, forward the port it prints. Run it again
-     if it was cut short. If that was while GitHub was making an app, that app has no key here, so they delete it on GitHub first. The keys go in the `.factory/local` of the folder you run it in, so if that is a worktree, move them to the clone the factory runs from.
-   - **To use apps they have, or to make them by hand,** they need no webhook, and these repository permissions. By hand is under *Settings, Developer settings,
+     repository only. On a machine without a browser, forward the port it prints. Run it again if it was cut short. If that was while GitHub was making an app, that app has no
+     key here, so they delete it on GitHub first. The keys go in the `.factory/local` of the folder you run it in, so if that is a worktree, move them and `machine.toml` to the
+     clone the factory runs from.
+   - **If the repository is somebody else's,** its owner has to install both apps, or in an organization somebody who may manage its apps. The page shows the address to send
+     them for each, and so does `.factory/factory check` for as long as one is missing. They choose *Only select repositories*. Installing an app lets it write to the repository, whatever becomes
+     of the person's own access. Tell them that, and that they uninstall both when the person leaves.
+   - **The apps have to be public** for that, and so that the factories of others can see whose they are. The ones that `factory apps` makes are. It lets others install them, and
+     gives nobody access to anything of the person's. One that was made private is made public in its settings on GitHub, under *Advanced*.
+   - **To make them by hand,** they need no webhook, and these repository permissions. It is under *Settings, Developer settings,
      GitHub Apps* on GitHub:
 
      | | Builder | Approver |
@@ -49,15 +56,16 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      | *Workflows*, only if agents may change what is in `.github/workflows` | read and write | read and write |
 
      When an app that is installed already gets more permissions, its owner has to accept that on the installation's page. Until then it doesn't have them.
-     They install both on this repository, with *Install App*.
+     Both are installed on this repository, with *Install App*.
    - Then they generate a private key for each, and move the files to `.factory/local/github-app.pem` and `.factory/local/github-approver.pem` with `chmod 600`. They
      never go in the chat or in git. To keep them elsewhere, `.factory/local/machine.toml` can say so: `[github]`, `private_key = "~/keys/builder.pem"` and
      `approver_key = "~/keys/approver.pem"`.
-   - Put the apps' client IDs, which aren't secrets, in `factory.toml` as `client_id` and `approver` under `[github]`.
+   - Put the apps' client IDs in `.factory/local/machine.toml` as well, as `client_id` and `approver` under `[github]`. They aren't secrets, but they are the person's, and `factory.toml` is everybody's.
    - It works with only the builder, which then needs *Commit statuses* read and write. Nothing is approved then, so GitHub can't hold the factory to its gates.
    - **Protect the base branch,** if their plan has that for private repositories, and only when the factory has merged something: require a pull request with one
-     approval, the status check `factory/check-pr` and any other gate, and branches that are up to date. Leave what `merge` names allowed, and require a linear history only with `"squash"`. Don't protect `factory/*` and
-     `factory-records`, where it works. Ask first: people can't push to that branch directly any more either.
+     approval, the status check `factory/check-pr` from any source and any other gate, and branches that are up to date. Leave what `merge` names allowed, and require a linear history only with `"squash"`. Don't protect `factory/*` and
+     `factory-records`, where it works. Ask first: people can't push to that branch directly any more either. Whoever runs a factory has both its apps, so this holds the
+     factory to its gates, and isn't a second person's yes. If the owner wants that, they require an approval from a code owner too.
 5. **Ask which agents to turn on.** Every one comes commented out in `factory.toml`, and the factory does nothing until some are on. Say in a few plain lines
    what each group there does, which fit this project, and what they cost: some start on a schedule and use the person's AI subscription without being asked. Turn on
    only what the person chooses, by taking the comment marks off its block, and set `tool` to what they have. None is a fine answer: they can turn them on later.
@@ -118,6 +126,24 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
     reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review-changes]`. Changes to
     `.factory` always are.
 
+## Joining a project that has the factory
+
+For a person who can write to a repository where `.factory` is already, and wants to run it on their own machine, with their own apps and subscription:
+
+1. **Clone it,** and leave the clone on the base branch: the factory works from there, and keeps it up to date.
+2. **Do step 4** for their own apps. The owner of the repository installs them.
+3. **Ask whose requests it may build,** because that uses the person's own AI subscription. Without a setting it is only theirs: what they asked for, and what the factory found by itself
+   and nobody asked for. In `.factory/local/machine.toml`, above every `[table]`:
+   ```toml
+   builds_for = "anyone"   # or "me", which is how it is without this line
+   ```
+   This is for building and for repairs. Everybody whose factory runs shares the checks, the reviews, the merges and what runs on a schedule. Where one of those uses an agent, it is on
+   the subscription of whoever's factory gets there first. `.factory/factory run build-feature NUMBER` builds one issue of somebody else's.
+4. **Do steps 8 and 9.** If the person runs another factory on this machine, give this one its own page, as `port = 8701` under `[dashboard]` in `machine.toml`.
+5. **Look at what waits already,** with `.factory/factory status`, before you start it with `.factory/factory`: it begins at once.
+
+The factories find each other by themselves. Each says in the repository which apps it works as, and the others listen to an app for as long as its owner can write there.
+
 It needs `git` 2.38 or newer, `gh` (2.99 or newer, to attach pictures; put it in the project's `mise.toml` if it has one), `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
 
 If a sandboxed command fails on a Mac and you can't find the folder it needs, `confine = false` under `[reach]` in `.factory/local/machine.toml` turns the
@@ -125,7 +151,7 @@ sandbox off for that machine. Agents can then reach everything the person can, s
 
 ## More than one machine
 
-Each needs steps 8 and 9, its own clone, and both keys. Then start `.factory/factory` on it. They share the work without knowing about each other, and no two
+This is for several machines of one person. Each needs steps 8 and 9, its own clone, and both keys with the apps' client IDs. Then start `.factory/factory` on it. They share the work without knowing about each other, and no two
 do the same thing. What is only true of one machine is in its `.factory/local/machine.toml`:
 
 ```toml
@@ -184,11 +210,15 @@ protected, add `factory/check-pr-intel` to the checks it requires.
 
    If there is a `docs/style-guide/AGENTS.md`, it is now called `STYLE_RULES.md`, which is where the builder looks. Rename it, and what links to it, in a pull request of
    its own: a change can't be to both the factory and the product.
-5. Read what changed in `DESIGN.md` and in this file too, for what a person has to do, and tell them.
-6. Under `[upstream]`, set `version` to the one in the new `factory.toml`, and `commit` to the full hash of what you brought in. Then run
+5. The apps used to be the project's, named in `factory.toml`, and now they are the person's. Where that person runs the factory, move `client_id` and `approver` with their `[github]` from there to
+   `.factory/local/machine.toml` on each machine, before the commit that takes them out of `factory.toml` gets there. If others will run one too, make the apps public.
+   **A factory now builds and repairs only what the person who runs it asked for.** Where one factory is for a whole team, put `builds_for = "anyone"` in its `machine.toml`, or
+   what the others ask for waits. The dashboard says so. Update every machine before a second person starts one: an older factory doesn't know the apps of others, and can take over their branches.
+6. Read what changed in `DESIGN.md` and in this file too, for what a person has to do, and tell them.
+7. Under `[upstream]`, set `version` to the one in the new `factory.toml`, and `commit` to the full hash of what you brought in. Then run
    `.factory/factory agents --names` on the branch, which reads the new settings and needs no keys. Show the person what gets better, and open a pull request
    when they agree. `.factory/factory check` is no test of the update: it checks the base branch, and needs the keys.
-7. Once it is merged, a factory that runs brings it in and reloads itself when its running jobs are done. That works only where its clone is on the base branch, without
+8. Once it is merged, a factory that runs brings it in and reloads itself when its running jobs are done. That works only where its clone is on the base branch, without
    changes of its own. With more than one machine, stop the factory on all of them before the merge, and pull on each before you start it again: an old version may
    not see what a new one is doing, and start the same job.
 
