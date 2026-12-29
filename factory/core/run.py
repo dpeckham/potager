@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import asking, flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
 
@@ -220,7 +220,10 @@ class Run(Work):
         self.claim(f"trial-{self.trial}-{self.again['number']}")
         self.say(f"#{self.item.number}: {self.item.title}")
         self.checkout(self.again["start"], alone=True)
-        if not self.make(self.again["asked_text"], shared("every-agent", "needs-human")):
+        seen, pictures = LOCAL / "runs" / self.again["run"] / "pictures", self.dir / "pictures"  # an agent can open only its own run's
+        if seen.is_dir():
+            shutil.copytree(seen, pictures, dirs_exist_ok=True)
+        if not self.make(self.again["asked_text"].replace(str(seen), str(pictures)), shared("every-agent", "needs-human")):
             raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
         self.done("compared")
 
@@ -340,7 +343,7 @@ class Run(Work):
         asked, rules = self.whole_story(), shared("every-agent", "needs-human")
         if spoke:
             beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
-            wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + "\n".join(beside) if beside else "")) if w)
+            wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + with_pictures("\n".join(beside), self.dir / "pictures") if beside else "")) if w)
         self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
         self.checkout(pull.sha)
         self.record["start"] = self.start

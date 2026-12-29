@@ -190,8 +190,10 @@ class Work:
 
     def reach(self):
         temporary = self.dir / "tmp"  # a Mac's sandbox has no temporary folder of its own to give
-        temporary.mkdir(exist_ok=True)
-        reach = {"confine": True, "read": [], "write": [str(temporary)], "cover": [str(PROJECT), str(LOCAL)]}
+        pictures = self.dir / "pictures"  # of the issue or the pull request
+        for folder in (temporary, pictures):
+            folder.mkdir(exist_ok=True)
+        reach = {"confine": True, "read": [str(pictures)], "write": [str(temporary)], "cover": [str(PROJECT), str(LOCAL)]}
         for source in (self.settings.get("reach", {}), self.machine.get("reach", {})):
             reach["confine"] = source.get("confine", reach["confine"])
             for key in ("read", "write"):

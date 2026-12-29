@@ -80,7 +80,9 @@ if kind == "api":
         sys.exit()
     address, _, query = next(a for a in args[1:] if a.startswith(("repos/", "users/")) or a == "markdown").partition("?")
     parts, asked = address.split("/"), dict(a.split("=", 1) for a in query.split("&") if a)
-    if parts[0] == "users":
+    if parts[0] == "markdown":
+        print(f'<img src="{db["picture"]}">' if "picture" in db else "")
+    elif parts[0] == "users":
         if parts[1].removesuffix("[bot]") not in (*WHO.values(), *db.get("apps", [])):
             sys.exit("gh: Not Found (HTTP 404)")
         print(json.dumps({"login": parts[1], "type": "Bot"}))
