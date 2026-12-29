@@ -2,7 +2,7 @@
 from math import comb
 
 from . import records
-from .basics import HERE, MACHINE, Stuck, builder, mirror, read_toml
+from .basics import HERE, MACHINE, Stuck, builder, mirror, not_here, read_toml
 
 FOLDER = HERE / "trials"
 MOST = 20  # jobs in one trial. What can't be seen after so many isn't worth paying twice for
@@ -71,7 +71,7 @@ def next_job():
     """A finished build that a trial hasn't done yet: one by this machine and by the builder as it is now."""
     from .run import Run
     for trial in running():
-        if trial["proof"] != "not yet":
+        if trial["proof"] != "not yet" or trial["agent"] in not_here():
             continue
         now = Run.told(trial["agent"])[2]
         done = {r.get("again") for r in records.runs() if r.get("trial") == trial["name"]}

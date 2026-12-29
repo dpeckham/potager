@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 from . import apps, dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, folder, machine, mirror, off, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, folder, machine, mirror, not_here, off, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -64,9 +64,12 @@ def show_agents(names=""):
         print(f"{name:<{wide}} {setup['when']:<6} {setup.get('tool') or 'script':<7} {setup['about']}" + (f"\n{'':<{wide}} last: {last['at']} {last['outcome']}" if last else ""))
     if off():
         print(f"Off, until .factory/factory.toml turns them on: {', '.join(off())}")
+    if not names and not_here():  # with --names a mistake in machine.toml would count as one of the new factory
+        print(f"Off on this machine only, in .factory/local/machine.toml: {', '.join(sorted(not_here()))}")
 
 
 def status():
+    not_here()  # with a mistake there nothing starts, so what comes next wouldn't be true
     for path in sorted((LOCAL / "runs").glob("*/pid")):
         if alive(path.read_text()):
             print("running", path.parent.name)
@@ -94,6 +97,8 @@ def check():
         for name in flow.unrecognised():
             work.say(f"{name}[bot] works as a factory here too, and isn't listened to, because its owner can't write to the repository. If it shouldn't work here any more, whoever has the "
                      f"repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
+        for name in sorted({*machine().get("agents", {})} - {"*", *agents()}):
+            work.say(f"{name} is under [agents] in .factory/local/machine.toml, and that does nothing: the project doesn't have that agent on. .factory/factory.toml says that for everybody. If it has another name now, use that")
         work.checkout(BASE)
         wrong = work.fast_check()
         work.say(wrong or "the check passes here")
