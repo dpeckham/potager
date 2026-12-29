@@ -44,7 +44,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      of the person's own access. Tell them that, and what to do
      when the person leaves: uninstall both, and run `git push origin --delete refs/factory-apps/NAME` for each, or `.factory/factory check` goes on naming them.
    - **The apps have to be public** for that, as the ones that `factory apps` makes are. Everybody can then see their names, descriptions and homepages, and others can install
-     them, which gives nobody access to anything of the person's. For a person's own repositories a private one will do. It is made public in its settings on GitHub, under
+     them, which gives nobody access to anything of the person's. A private one will do only where nobody else runs a
+     factory: the others can't see whose it is, and don't listen to it. It is made public in its settings on GitHub, under
      *Advanced*. Look at its homepage before that: older factories put the address of the project there.
    - **To make them by hand,** they need no webhook, and these repository permissions. It is under *Settings, Developer settings,
      GitHub Apps* on GitHub:

@@ -92,8 +92,8 @@ def check():
             return 1
         refresh()
         for name in flow.unrecognised():
-            work.say(f"{name}[bot] works as a factory here too, and isn't listened to, because its owner can't write to the repository. If it shouldn't work here any more, whoever has the "
-                     f"repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
+            work.say(f"{name}[bot] works as a factory here too, and isn't listened to: its owner can't write to the repository, or it is private, and then GitHub doesn't say whose it is. "
+                     f"Its owner can make it public. If it shouldn't work here any more, whoever has the repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
         work.checkout(BASE)
         wrong = work.fast_check()
         work.say(wrong or "the check passes here")

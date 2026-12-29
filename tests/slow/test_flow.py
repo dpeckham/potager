@@ -981,12 +981,12 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         self.assertIn("erin-builder[bot] works as a factory here too, and isn't listened to", said)
         self.assertIn("git push origin --delete refs/factory-apps/erin-builder", said)
 
-    def test_a_private_app_that_works_here_is_the_owners(self):
-        """GitHub installs one only where its owner is, and says nothing else about it."""
-        self.with_erin(bots={"erin-builder": ""})
+    def test_a_private_app_does_not_count_as_the_owners(self):
+        """Erin lost her access and made hers private, and GitHub doesn't say whose it is."""
+        self.with_erin(people={"dana": "admin"}, bots={"erin-builder": ""})
         self.erin_asks()
-        self.assertEqual(self.jobs(), [])
-        self.assertNotIn("isn't listened to", self.run_("check"))
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+        self.assertIn("erin-builder[bot] works as a factory here too, and isn't listened to", self.run_("check"))
 
     def test_an_app_that_never_said_it_works_here_does_not_count(self):
         self.github(people={"dana": "admin", "erin": "write"}, bots={"erin-builder": "erin"}, issue={"7": {"title": "Add two"}})

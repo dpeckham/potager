@@ -26,6 +26,10 @@ class Missing(Refused):
     """GitHub doesn't know it, or not yet."""
 
 
+class Away(Refused):
+    """GitHub doesn't answer, or not now. It isn't for a person to mend."""
+
+
 def ask(path, bearer="", body=None, why=None):
     """One question to GitHub. `why` says what an error means here: {code: message}."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "factory", "Content-Type": "application/json"}
@@ -36,9 +40,9 @@ def ask(path, bearer="", body=None, why=None):
         with urllib.request.urlopen(request, timeout=30) as answer:
             return json.load(answer)
     except urllib.error.HTTPError as error:
-        raise (Missing if error.code == 404 else Refused)((why or {}).get(error.code, f"GitHub answered {error.code} to {path}")) from None
+        raise (Missing if error.code == 404 else Away if error.code == 429 or error.code >= 500 else Refused)((why or {}).get(error.code, f"GitHub answered {error.code} to {path}")) from None
     except (OSError, ValueError) as error:
-        raise Refused(f"couldn't reach GitHub: {error}") from None
+        raise Away(f"couldn't reach GitHub: {error}") from None
 
 
 def install_page(slug):
@@ -55,8 +59,6 @@ class App:
 
     def proof(self):
         """That this is the app: a claim signed with its key, good for a few minutes."""
-        if not self.client_id:
-            raise Refused("the factory works as a GitHub App of its own, and `client_id` under [github] in .factory/local/machine.toml doesn't name one yet. `.factory/factory apps` makes it")
         if not self.key.is_file():
             raise Refused(f"the private key of the factory's GitHub App isn't at {self.key}. INSTALL.md says how to get one")
         part = lambda data: base64.urlsafe_b64encode(data).rstrip(b"=")

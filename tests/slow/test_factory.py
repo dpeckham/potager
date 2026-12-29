@@ -301,6 +301,17 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
         with mock.patch.dict(github_app.MAY, issues="read"):
             self.assertIn("lacks permissions on GitHub: issues (write)", self.run_(code=1))
 
+    def test_a_start_goes_on_when_github_is_away(self):
+        self.env["GITHUB_API_URL"] = "http://127.0.0.1:9"  # nothing answers there
+        self.this_machine(f"[dashboard]\nport = {free_port()}\n")
+        loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(loop.stdout.close)
+        self.addCleanup(loop.wait)
+        self.addCleanup(loop.terminate)
+        self.assertIn("Ctrl-C stops it", loop.stdout.readline())
+        self.assertIn("couldn't reach GitHub", loop.stdout.readline())
+        self.assertIsNone(loop.poll())
+
     def test_a_sign_in_that_broke_off_is_done_again(self):
         script = """import sys; sys.path.insert(0, '.factory')
 from core import github

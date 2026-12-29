@@ -380,7 +380,7 @@ check = "mise exec -- make test"   # without this, the project's own
   acts as a person, so what people did and what the factory did are never confused, and it shows on whose machine something was done. Who asked for it is in the issue. Without an app it stops.
 - **The factories of several people work as one.** Each says which apps it works as, with a ref such as `refs/factory-apps/NAME`. The others take what such an app writes for the
   factory's own while GitHub says that its owner can write to the repository. An app keeps its access when its owner loses theirs, so the owner is what counts. GitHub doesn't tell
-  whose a private app is, but installs one only where its owner is, so it is the repository's owner's. Whatever opened it, a pull request from a branch of this repository keeps that branch: nobody builds over it.
+  whose a private app is, so the others don't listen to one. Whatever opened it, a pull request from a branch of this repository keeps that branch: nobody builds over it.
 - **Whoever runs a factory pays for it, so it builds and repairs only what they asked for,** until they set `builds_for = "anyone"`. What nobody asked for, such as what a
   scheduled agent found, is for whoever is there, and so are checks, reviews, merges and schedules. No label hands work to somebody, because whoever can triage could then spend their subscription.
 - **It listens to whoever can write to the repository and to their factories' apps, and to nobody else.** GitHub knows who can, so the factory has no list of its own, and

@@ -151,7 +151,7 @@ def nameless():
         return ""
     lines = "".join(f'\n  {APPS[who]} = "..."   # the {who}, whose key is {key_of(who)}' for who in found)
     return (f"nothing says which GitHub App these keys belong to. Put this under [github] in {LOCAL / 'machine.toml'}, with the client ID that the app's page on GitHub shows:"
-            f"{lines}\nOlder factories had them under [github] in .factory/factory.toml, which isn't read for this any more. To work without one of them, move its key away.")
+            f"{lines}\nOlder factories had them under [github] in .factory/factory.toml, which isn't read for this any more. To work without an approver, move its key away.")
 
 
 def needs(who, alone=False):
@@ -173,6 +173,8 @@ def the_app(who):
         raise Stuck(nameless())
     if who == "approver" and not client_id(who):
         return the_app("builder")
+    if not client_id(who):
+        raise Stuck("the factory works as a GitHub App of its own, and `client_id` under [github] in .factory/local/machine.toml doesn't name one yet. `.factory/factory apps` makes it")
     return App(client_id(who), key_of(who), repository())
 
 
@@ -181,7 +183,7 @@ def as_app(who="builder"):
     try:
         return app(who).env()
     except Refused as refused:
-        raise Stuck(str(refused))
+        raise Stuck(str(refused)) from refused
 
 
 @contextlib.contextmanager

@@ -115,7 +115,7 @@ class Apps(Case):
         self.assertEqual(self.named(), ("", ""))
 
     def test_they_are_the_persons_whoever_has_the_repository(self):
-        with mock.patch.object(github_app, "ORGANIZATIONS", {"dana"}), mock.patch.object(github_app, "INSTALLED", ()):
+        with mock.patch.object(github_app, "INSTALLED", ()):
             self.start()
             self.assertEqual(re.findall(r'<form method=post action="([^"?]+)', self.get()), [f"file://{self.at}/settings/apps/new"] * 2)
             page = self.press("builder", owner={"login": "erin"})
