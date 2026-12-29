@@ -20,11 +20,10 @@ import github_app
 
 
 def _can_confine():
-    if sys.platform == "darwin":
-        return True
-    bwrap = shutil.which("bwrap")
-    return bool(bwrap and subprocess.run([bwrap, "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+    """Inside a sandbox, such as the one that the factory runs these tests in, there may be no other one."""
+    command = (["sandbox-exec", "-p", "(version 1)(allow default)"] if sys.platform == "darwin" else
+               ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--"])
+    return bool(shutil.which(command[0]) and subprocess.run([*command, "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
 
 
 CAN_CONFINE = _can_confine()
