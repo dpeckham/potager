@@ -143,7 +143,8 @@ class Path_(Case):
         body = "\n".join(f"key-material-{n:03}" for n in range(200))
         place = self.at / "bin"
         place.mkdir()
-        (place / "mise").write_text(f"#!/bin/sh\ncat >&2 <<'E'\n-----BEGIN {label}-----\n{body}\n-----END {label}-----\nafter\nE\nexit 1\n")
+        (self.at / "says").write_text(f"-----BEGIN {label}-----\n{body}\n-----END {label}-----\nafter\n")
+        (place / "mise").write_text(f"#!/bin/sh\ncat '{self.at}/says' >&2\nexit 1\n")
         (place / "mise").chmod(0o755)
         self.env["PATH"] = f"{place}:{self.env['PATH']}"
         config = self.project / ".factory/factory.toml"
