@@ -154,8 +154,9 @@ protected, add `factory/check-pr-intel` to the checks it requires.
 1. Clone this repository again. You need three versions: the one they started from (the tag or commit in `[upstream]`), the project's `.factory` and
    skills, and the new one, which is the release or commit that `factory updates` names. Work on a branch of the project, not where the factory runs.
 2. Bring in what is new and keep what the project changed. Apply the difference between the two versions of `factory/` to `.factory`, and that of `skills/` to the
-   project's skills. In `factory.toml`, the agents that are on conflict, because they come commented out: make the same change in their blocks by hand. Agents that are on stay on, also where the new `factory.toml` has them off. New ones stay off
-   unless the person wants them. If the new version now does the same thing itself, drop the project's.
+   project's skills. In `factory.toml`, the agents that are on conflict, because they come commented out: make the same change in their blocks by hand.
+   Agents that are on stay on, also where the new `factory.toml` has them off. New ones stay off unless the person wants them. If the new version now does
+   the same thing itself, drop the project's.
 3. Older versions pushed straight to the base branch, with one app. From 0.4 everything goes through a pull request, so do step 4 again for the second app
    and the new permissions, and take the builder off the list of who may push to the base branch.
 4. The agents that come with the factory got new names after 0.4.0. The old ones go on working, so ask the person whether to change them. If so, rename the folder in

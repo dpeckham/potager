@@ -49,6 +49,34 @@ class Updates(Case):
         self.land("factory/core.py", "Released", "v0.5.0")
         self.assertIn("no newer release", self.updates(self.land("factory/core.py", "Later")))
 
+    def test_a_release_from_a_branch_of_its_own_is_not_newer_than_its_own_version(self):
+        self.sh("git", "checkout", "-qb", "release", cwd=self.upstream)
+        self.land("factory/core.py", "A repair for the release", "v0.4.0")
+        self.sh("git", "checkout", "-q", "main", cwd=self.upstream)
+        self.assertIn("no newer release", self.updates(self.land("factory/core.py", "Later")))
+
+    def test_a_release_counts_also_when_only_the_instructions_changed(self):
+        self.land("INSTALL.md", "Give the app a new permission", "v0.5.0")
+        self.assertIn("newer factory: 0.5.0.", self.updates(self.start))
+
+    def test_how_a_person_likes_lists_shown_makes_no_difference(self):
+        self.sh("git", "config", "--global", "column.ui", "always")
+        self.land("factory/core.py", "Released", "v0.5.0")
+        self.land("factory/core.py", "Released again", "v0.6.0")
+        self.assertIn("newer factory: 0.6.0.", self.updates(self.start))
+
+    def test_latest_says_so_when_it_is_a_release(self):
+        self.land("factory/core.py", "Released", "v0.5.0")
+        self.assertIn("newer factory: 0.5.0.", self.updates(self.start, 'follow = "latest"'))
+
+    def test_latest_sees_what_only_a_merge_changed(self):
+        self.sh("git", "checkout", "-qb", "side", cwd=self.upstream)
+        self.land("tests/side.py", "Side")
+        self.sh("git", "checkout", "-q", "main", cwd=self.upstream)
+        self.sh("git", "merge", "-q", "--no-ff", "--no-commit", "side", cwd=self.upstream)
+        self.land("factory/core.py", "Merged with a change")
+        self.assertIn("There is a newer factory", self.updates(self.start, 'follow = "latest"'))
+
     def test_latest_tells_of_what_a_project_gets(self):
         self.assertIn("no newer version", self.updates(self.start, 'follow = "latest"'))
         self.land("tests/test_core.py", "Only a test")

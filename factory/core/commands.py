@@ -196,7 +196,7 @@ def show_trials():
 
 
 def updates():
-    """What the project could bring in: the newest release, or with follow = "latest" the newest commit. Only what a project gets counts."""
+    """What the project could bring in: the newest release, or with follow = "latest" the newest commit, if it changed what a project gets."""
     up = settings()["upstream"]
     source, version, commit, follow = up["source"], up["version"], up["commit"], up.get("follow", "stable")
     if follow not in ("stable", "latest"):
@@ -204,23 +204,27 @@ def updates():
     has = f"This project has {version}{', from commit ' + commit[:12] if commit else ''}."
     with tempfile.TemporaryDirectory() as at:
         git = lambda *args, **how: out(["git", "--git-dir", at, *args], **how)
+        true = lambda *args: git(*args, check=False).returncode == 0
         git("init", "-q", "--bare")
         git("fetch", "-q", "--filter=blob:none", source, "+HEAD:refs/heads/latest", "+refs/tags/v*:refs/tags/v*")
         order = lambda v: [int(n) for n in v.split(".")]
-        releases = sorted((tag[1:] for tag in git("tag").splitlines() if re.fullmatch(r"v\d+(\.\d+)*", tag)), key=order)
+        tags = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/tags").splitlines()
+        releases = sorted((tag[1:] for tag in tags if re.fullmatch(r"v\d+(\.\d+)*", tag)), key=order)
         if follow == "stable" and not releases:
             print(f'There is no release of the factory yet. {has} To hear of every change instead, put follow = "latest" under [upstream] in .factory/factory.toml.')
             return
         target = f"refs/tags/v{releases[-1]}" if follow == "stable" else "refs/heads/latest"
-        name = releases[-1] if follow == "stable" else f"commit {git('rev-parse', target)[:12]}, which is not a release"
-        news = []
-        if commit and not git("rev-parse", "-q", "--verify", f"{commit}^{{commit}}", check=False).returncode:
-            news = git("log", "--no-merges", "--format=%s", f"{commit}..{target}", "--", "factory", "skills").splitlines()
-            newer = bool(news)
-        elif follow == "latest":
+        known = bool(commit) and true("rev-parse", "-q", "--verify", f"{commit}^{{commit}}")
+        if follow == "latest" and not known:
             raise Stuck(f"can't tell what is new: `commit` under [upstream] in factory.toml has to be the commit of {source} that this copy came from")
+        newer = not (known and true("merge-base", "--is-ancestor", target, commit))
+        if follow == "stable":
+            name, newer = releases[-1], newer and order(releases[-1]) > order(version)
         else:
-            newer = order(releases[-1]) > order(version)
+            newest = git("rev-parse", target)
+            name = next((v for v in reversed(releases) if git("rev-parse", f"refs/tags/v{v}^{{commit}}") == newest), f"commit {newest[:12]}, which is not a release")
+            newer = newer and not true("diff-tree", "--quiet", "-r", commit, target, "--", "factory", "skills")
+        news = git("log", "--no-merges", "--format=%s", f"{commit}..{target}", "--", "factory", "skills").splitlines() if known else []
     if not newer:
         print(f"There is no newer {'release' if follow == 'stable' else 'version'} of the factory. {has}")
         return
