@@ -4,8 +4,8 @@
 [project]
 base       = "main"   # the branch work lands in
 merge      = "merge"  # how: "merge" keeps the commits of a pull request below one merge commit. "squash" makes them one, for a repository that allows only that
-check      = "python3 -m unittest discover tests/fast"  # the fast check, before anything lands
-full_check = "python3 -m unittest discover tests"  # every test, fast and slow. The `run-all-tests` agent runs it, and nothing is released that it hasn't passed on
+check      = "python3 tests/run.py fast"  # the fast check, before anything lands
+full_check = "python3 tests/run.py"  # every test, fast and slow. The `run-all-tests` agent runs it, and nothing is released that it hasn't passed on
 try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
@@ -28,7 +28,7 @@ write = []            # {local} works here too: with "{local}/cache", and [env] 
 
 [phases]              # this project's own commands, by what they are for, so that the dashboard can say where the time went. It knows the usual ones.
 building = []         # such as "scripts/bundle *". Written as in [[deny]] below. There is also `testing`, `editing`, `reading` and `other`
-testing  = []
+testing  = ["python3 tests/run.py*", "tests/run.py*"]
 
 [env]                 # set for agents, for the checks and for the probes. {local} is .factory/local
 MISE_TRUSTED_CONFIG_PATHS = "{local}/checkouts"

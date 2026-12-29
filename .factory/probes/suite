@@ -20,7 +20,7 @@ for speed in ("fast", "slow"):  # the slow ones are only counted: running them t
     print(json.dumps({"name": f"{speed} tests", "value": count, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests"}))
 
 before = time.monotonic()
-done = subprocess.run([sys.executable, "-m", "unittest", "discover", "tests/fast"], text=True, capture_output=True)
+done = subprocess.run([sys.executable, "tests/run.py", "fast"], text=True, capture_output=True)
 seconds = round(time.monotonic() - before, 1)
 if done.returncode:
     sys.stderr.write((done.stderr or "") + (done.stdout or ""))
