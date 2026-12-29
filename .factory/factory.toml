@@ -195,4 +195,4 @@ when  = "main"
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
 commit  = "1467a6ab56574bde065ac486f87fbd581c44b49b"  # the commit it was copied from
-follow  = "stable"    # what `factory updates` tells you about: "stable" is releases, "latest" is every change, also what nobody has released yet
+follow  = "latest"    # what `factory updates` tells you about: "stable" is releases, "latest" is every change, also what nobody has released yet
