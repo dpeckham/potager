@@ -17,7 +17,7 @@ class Looks(Case):
 
     def setUp(self):
         super().setUp()
-        self.agent("sleep 12; echo two >> app; keep two")
+        self.agent(f"for _ in $(seq 600); do [ -e {self.at}/go ] && break; sleep 0.1; done; echo two >> app; keep two")
         self.only(*self.agents)
         self.port = free_port()
         self.this_machine(f"[dashboard]\nport = {self.port}")
@@ -87,22 +87,41 @@ class Looks(Case):
 
 
 class Waiting(Looks):
+    """A reload waits for a build, which goes on until the test lets it end."""
     agents = "build-feature", "check-pr", "merge-pr"
 
-    def test_a_reload_that_waits_is_called_off_when_somebody_works_in_the_checkout(self):
-        self.start()
+    def setUp(self):
+        super().setUp()
+        self.process = self.start()
         self.says("started build-feature 7")
         self.land()
         self.says("it reloads when what runs now is finished")
         self.assertTrue(self.shows("it reloads when")["waits"])
+
+    def end_the_build(self):
+        (self.at / "go").touch()
+        self.says("finished build-feature 7")
+
+    def test_it_is_called_off_when_somebody_works_in_the_checkout(self):
         self.sh("git", "switch", "-qc", "mine", "HEAD~1")
         (self.project / ".factory/core/loop.py").write_text("import no_such_module\n")
         self.shows("1 change behind main", "on the branch mine", "aren't committed")
-        self.says("finished build-feature 7")
+        self.end_the_build()
         self.shows("on the branch mine")
         self.assertNotIn("reloaded", self.log.read_text())
         self.sh("git", "checkout", "-q", ".")
         self.sh("git", "switch", "-q", "main")
+        self.says("reloaded")
+        self.clears()
+
+    def test_settings_that_are_half_written_do_not_end_the_factory(self):
+        with open(self.project / ".factory/factory.toml", "a") as f:
+            f.write("\n[half")
+        self.end_the_build()
+        self.says("factory.toml: ")
+        self.assertIsNone(self.process.poll())
+        self.assertNotIn("reloaded", self.log.read_text())
+        self.sh("git", "checkout", "-q", ".factory/factory.toml")
         self.says("reloaded")
         self.clears()
 

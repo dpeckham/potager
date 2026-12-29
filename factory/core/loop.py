@@ -219,16 +219,17 @@ class Loop:
 
     def newest(self):
         """The factory itself changes on the base branch too. This folder follows it, unless somebody is working in it."""
+        checked, self.reload = self.reload, False  # it stays off when somebody is at work here, or when that can't be told
         self.hurdles, self.unpulled = [], []
         if outdated.in_use():
-            self.reload = False  # what is here now isn't what was checked. It is looked at again afterwards
             return
         pulled = out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, as_app(), check=False)
         new = outdated.version()
         if new == self.code:
-            self.commit, self.seen, self.reload = outdated.head(), new, False
-        elif new != self.seen or not self.reload:  # one that couldn't take over is tried again, since the cause can be on this machine
-            self.seen, self.hurdles = new, self.cannot_start()
+            self.commit, self.seen = outdated.head(), new
+        else:
+            if new != self.seen or not checked:  # one that couldn't take over is tried again, since the cause can be on this machine
+                self.seen, self.hurdles = new, self.cannot_start()
             self.reload = not self.hurdles
         if pulled.returncode:
             self.unpulled = [outdated.reason(f"What is new can't be pulled: {last(pulled.stderr or pulled.stdout, 500)}", "Once that is solved, this works:", f"git pull --ff-only origin {base()}")]
@@ -249,7 +250,11 @@ class Loop:
 
     def may_reload(self):
         """Is what was checked still what is here? Somebody can have started to work in this folder since the last look."""
-        self.reload = self.reload and not outdated.in_use() and outdated.version() == self.seen
+        if self.reload:
+            try:
+                self.reload = not outdated.in_use() and outdated.version() == self.seen
+            except Stuck:  # it can't be told, such as with settings that are half written. The next look says why
+                self.reload = False
         return self.reload
 
     def become_new(self, held):
