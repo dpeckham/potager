@@ -41,9 +41,11 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      clone the factory runs from.
    - **If the repository is somebody else's,** its owner has to install both apps, or in an organization somebody who may manage its apps. The page shows the address to send
      them for each, and so does `.factory/factory check` for as long as one is missing. They choose *Only select repositories*. Installing an app lets it write to the repository, whatever becomes
-     of the person's own access. Tell them that, and that they uninstall both when the person leaves.
+     of the person's own access. Tell them that, and what to do
+     when the person leaves: uninstall both, and run `git push origin --delete refs/factory-apps/NAME` for each, or `.factory/factory check` goes on naming them.
    - **The apps have to be public** for that, and so that the factories of others can see whose they are. The ones that `factory apps` makes are. It lets others install them, and
-     gives nobody access to anything of the person's. One that was made private is made public in its settings on GitHub, under *Advanced*.
+     gives nobody access to anything of the person's. Everybody can see their names, descriptions and homepages, so none of those may name a private project. One that was made
+     private is made public in its settings on GitHub, under *Advanced*. Look at its homepage before that: older factories put the address of the project there.
    - **To make them by hand,** they need no webhook, and these repository permissions. It is under *Settings, Developer settings,
      GitHub Apps* on GitHub:
 
@@ -126,6 +128,11 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
     reviewed before it is merged rather than afterwards, such as payments, logins or changes to a database. That is `before_merge` under `[agents.review-changes]`. Changes to
     `.factory` always are.
 
+It needs `git` 2.38 or newer, `gh` (2.99 or newer, to attach pictures; put it in the project's `mise.toml` if it has one), `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
+
+If a sandboxed command fails on a Mac and you can't find the folder it needs, `confine = false` under `[reach]` in `.factory/local/machine.toml` turns the
+sandbox off for that machine. Agents can then reach everything the person can, so say so and let them decide.
+
 ## Joining a project that has the factory
 
 For a person who can write to a repository where `.factory` is already, and wants to run it on their own machine, with their own apps and subscription:
@@ -143,11 +150,6 @@ For a person who can write to a repository where `.factory` is already, and want
 5. **Look at what waits already,** with `.factory/factory status`, before you start it with `.factory/factory`: it begins at once.
 
 The factories find each other by themselves. Each says in the repository which apps it works as, and the others listen to an app for as long as its owner can write there.
-
-It needs `git` 2.38 or newer, `gh` (2.99 or newer, to attach pictures; put it in the project's `mise.toml` if it has one), `openssl`, `mise` and Python 3.11 or newer. mise gets Claude Code, Codex and Pi in the versions under `[tools]`. On Linux it also needs `bwrap` (the package is called bubblewrap). Windows isn't supported yet.
-
-If a sandboxed command fails on a Mac and you can't find the folder it needs, `confine = false` under `[reach]` in `.factory/local/machine.toml` turns the
-sandbox off for that machine. Agents can then reach everything the person can, so say so and let them decide.
 
 ## More than one machine
 
@@ -211,7 +213,8 @@ protected, add `factory/check-pr-intel` to the checks it requires.
    If there is a `docs/style-guide/AGENTS.md`, it is now called `STYLE_RULES.md`, which is where the builder looks. Rename it, and what links to it, in a pull request of
    its own: a change can't be to both the factory and the product.
 5. The apps used to be the project's, named in `factory.toml`, and now they are the person's. Where that person runs the factory, move `client_id` and `approver` with their `[github]` from there to
-   `.factory/local/machine.toml` on each machine, before the commit that takes them out of `factory.toml` gets there. If others will run one too, make the apps public.
+   `.factory/local/machine.toml` on each machine, before the commit that takes them out of `factory.toml` gets there. If others will run one too, make the apps public, but change
+   their homepage on GitHub first: it is the address of the project they were made in, and everybody can see it then. Move both names, or the factory stops and says so.
    **A factory now builds and repairs only what the person who runs it asked for.** Where one factory is for a whole team, put `builds_for = "anyone"` in its `machine.toml`, or
    what the others ask for waits. The dashboard says so. Update every machine before a second person starts one: an older factory doesn't know the apps of others, and can take over their branches.
 6. Read what changed in `DESIGN.md` and in this file too, for what a person has to do, and tell them.

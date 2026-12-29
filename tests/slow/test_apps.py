@@ -76,6 +76,8 @@ class Apps(Case):
         for t in told.values():
             self.assertRegex(t["name"], "^factory-(builder|approver)-dana$")
             self.assertEqual((t["public"], t["redirect_url"]), (True, self.address + "made"))
+            self.assertNotIn("remote", json.dumps(t))  # everybody can see what a public app says, and the project can be private
+            self.assertEqual(t["url"], f"file://{self.at}/dana")
             self.assertNotIn("hook_attributes", t)
             self.assertNotIn("workflows", t["default_permissions"])
         self.press("builder")

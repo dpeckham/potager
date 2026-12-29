@@ -94,15 +94,20 @@ def vouched(name):
     return bool(owner) and (person(owner) or owner == app().repository.split("/")[0].lower())  # an organization is nobody who can write, but the repository is its own
 
 
-@functools.lru_cache(maxsize=1000)
+OWNERS = {}  # {(name of an app, hour): whose it is}
+
+
 def owner_of(name, hour):
-    """Whose app this is, or nothing if GitHub doesn't tell, as with a private one."""
+    """Whose app this is, or nothing if GitHub doesn't tell, as with a private one. That isn't remembered, so that it counts as soon as it is public."""
+    if (name, hour) in OWNERS:
+        return OWNERS[name, hour]
     done = gh("api", f"apps/{name}", check=False)
     if done.returncode:
         if re.search(r"HTTP 40[34]", done.stderr) and "rate limit" not in done.stderr.lower():
             return ""
         raise Stuck(f"GitHub didn't say whose app {name} is: {last(done.stderr, 300)}")
-    return (json.loads(done.stdout).get("owner") or {}).get("login") or ""
+    OWNERS[name, hour] = (json.loads(done.stdout).get("owner") or {}).get("login") or ""
+    return OWNERS[name, hour]
 
 
 def builds_for():
@@ -252,7 +257,7 @@ class Item:
         led = FOR.findall(self.body) if author.get("is_bot") else []
         return led[-1] if led else author.get("login")
 
-    @property
+    @functools.cached_property
     def requested_by(self):
         """Whose request it is, in small letters: who asked for it or for what led to it, or else who answered the factory last. Nothing if nobody did
         who still can. Unlike `asker`, it stops when GitHub doesn't say who can: nobody's request would be built at anybody's cost."""
@@ -289,8 +294,9 @@ class Item:
 
     @property
     def wanted(self):
-        """Is it for the factory to do? What the factory said last is waiting for an answer, unless it is work that it filed for itself."""
-        return OURS not in self.last or WORK in self.labels and not self.said
+        """Is it for the factory to do? What the factory said last is waiting for an answer, unless it is work that it filed for itself. A label alone
+        doesn't make work of a question: whoever can triage can set one."""
+        return OURS not in self.last or WORK in self.labels and WAITING not in self.body and not self.said
 
     @property
     def held(self):
@@ -390,6 +396,8 @@ def now():
     found = everybodys("pr", "open", PULL, "--limit", "1000")
     pulls = [Pull(p) for p in without_strangers("pr", PULL, found)]
     known, branches_ = {p.number for p in pulls}, proposed(found)
+    for item in (*issues.values(), *pulls):
+        item.requested_by  # looked up here, so that who has all this needs nothing more from GitHub
     unknown = {branch: p["url"] for branch, p in branches_.items() if branch.startswith("factory/") and p["number"] not in known}
     return Now(issues, sorted(pulls, key=lambda p: p.number), merged() if reviewers() else [], claims(branches_), unknown)
 
@@ -680,7 +688,9 @@ def ask(title, text, labels=(), who=""):
     for name in labels:
         own = ["--force", "--description", about.get(name, "Used by the factory")] if name != BUG else []  # that one is the project's
         gh("label", "create", name, *own, check=False)
-    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{f'<!-- factory: for {who} -->' if who and WORK in labels else ''}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    mark = WAITING if WORK not in labels else f"<!-- factory: for {who} -->" if who else ""
+    text = FOR.sub("", hidden(text))  # one in what an agent wrote says nothing
+    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{text}\n\n{mark}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
     if WORK not in labels:
         assign(number_in(url), who or reachable(app().repository.split("/")[0]))
     return url

@@ -154,15 +154,21 @@ def needs(who, alone=False):
 
 
 def app(who="builder"):
-    """The builder writes: branches, pull requests, comments. The approver judges: results of checks, approvals, merges.
-
-    They are two because GitHub lets nobody approve their own pull request. Without an approver the builder does both, and approves nothing."""
-    return the_app("approver" if who == "approver" and client_id(who) else "builder")
+    return the_app(who)
 
 
 @functools.cache
 def the_app(who):
-    return App(client_id(who), key_of(who), repository())
+    """The builder writes: branches, pull requests, comments. The approver judges: results of checks, approvals, merges.
+
+    They are two because GitHub lets nobody approve their own pull request. Without an approver the builder does both, and approves nothing."""
+    name = client_id(who)
+    if who == "approver" and not name:
+        if key_of(who).is_file():  # it was meant to approve, so going on without it would drop that without a word
+            raise Stuck(f"the approver's key is at {key_of(who)}, and nothing names the app. Put its client id as `approver` under [github] in {LOCAL / 'machine.toml'}, "
+                        "or move the key away to work without an approver")
+        return the_app("builder")
+    return App(name, key_of(who), repository())
 
 
 def as_app(who="builder"):

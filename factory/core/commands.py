@@ -99,7 +99,7 @@ def between_factories():
     """What keeps the factories of several people from knowing each other's work. None of it stops this one."""
     for name in flow.unrecognised():
         yield (f"{name}[bot] works as a factory here too, and isn't listened to: its owner can't write to the repository, or it is a private app, of which GitHub doesn't say whose it is. "
-               "Its owner makes it public, or whoever has the repository uninstalls it")
+               f"Its owner makes it public. If it shouldn't work here any more, whoever has the repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
     for who in ("builder", "approver") if len(flow.people()) > 1 else ():
         name = app(who).name.removesuffix("[bot]")
         try:

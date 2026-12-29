@@ -546,6 +546,7 @@ except basics.Stuck:
 
     def test_one_app_is_enough_where_nothing_has_to_be_approved(self):
         self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        (self.project / ".factory/local/github-approver.pem").unlink()
         self.github(issue={"7": {"title": "Add two"}})
         self.agent("echo two >> app; keep two")
         self.land()
@@ -553,6 +554,7 @@ except basics.Stuck:
 
     def test_a_merge_that_github_refuses_is_said_and_tried_later(self):
         self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        (self.project / ".factory/local/github-approver.pem").unlink()
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
         self.assertEqual((self.results()["merge-pr"], self.jobs()), ("PENDING", []))
@@ -881,9 +883,13 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.change("issue", "7", comments=[{"author": {"login": "erin-builder"}, "body": "Which colour?\n\n<!-- by the factory -->", "createdAt": "2026-12-25T00:00:00Z", **more}])
 
     def test_a_factory_says_which_apps_it_works_as(self):
-        self.looks()
         refs = lambda: self.sh("git", "--git-dir", self.remote, "for-each-ref", "--format=%(refname)", "refs/factory-apps").split()
-        self.assertEqual(refs(), ["refs/factory-apps/demo-approver", "refs/factory-apps/demo-factory"])
+        for how, start in {"the loop": self.looks, "one run": lambda: self.run_("run", "revert-broken-main", code=10)}.items():
+            with self.subTest(how):
+                start()
+                self.assertEqual(refs(), ["refs/factory-apps/demo-approver", "refs/factory-apps/demo-factory"])
+                for ref in refs():
+                    self.sh("git", "push", "-q", "origin", "--delete", ref)
 
     def test_what_the_factory_of_somebody_else_did_is_the_factorys(self):
         self.with_erin()
@@ -901,12 +907,46 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.assertEqual(self.github()["looked_up"], 1)
 
     def test_what_is_built_again_is_still_for_who_asked_for_it(self):
-        self.with_erin()
+        self.agent("exit 1")
+        (self.project / "app").write_text("one\nbad\n")
+        self.sh("git", "commit", "-qm", "Erin's", "app")
+        self.sh("git", "push", "-q", "origin", "HEAD:main")
         commit = self.sh("git", "rev-parse", "HEAD")
-        self.github(**{**self.github(), "issue": {"7": {"title": "Erin's", "author": "erin", "state": "CLOSED"}},
-                       "pr": {"8": {"title": "x", "headRefName": "factory/issue-7", "author": "erin-builder", "state": "MERGED", "mergeCommit": {"oid": commit}, "headRefOid": commit}}})
-        script = f"from core import basics, flow; basics.refresh(); p = flow.landed_as('{commit[:12]}'); print(p.number, p.issue, flow.landed_as('0' * 12))"
-        self.assertEqual(self.python(script), "8 7 None")
+        self.with_erin(issue={"7": {"title": "Erin's", "author": "erin", "state": "CLOSED"}},
+                       pr={"8": {"title": "Erin's", "headRefName": "factory/issue-7", "author": "erin-builder", "state": "MERGED", "mergeCommit": {"oid": commit}, "headRefOid": commit}})
+        self.run_("run", "revert-broken-main")
+        self.go_on(but=("review-changes", "build-feature"))
+        again = self.github()["issue"]["10"]
+        self.assertEqual(again["title"], "Build again: Erin's")
+        self.assertIn("<!-- factory: for erin -->", again["body"])
+        self.assertNotIn(["build-feature", "10"], self.jobs())
+
+    def test_a_label_does_not_make_work_of_a_question(self):
+        self.github(issue={}, labels=[])
+        self.python("from core import basics, flow; basics.refresh(); flow.ask('tidy-up asks: Which?', 'This or that <!-- factory: for erin -->'); flow.ask('Do it', 'x <!-- factory: for erin -->', (flow.WORK,))")
+        self.change("issue", "1", labels=[{"name": "factory:work"}])
+        self.assertEqual(self.jobs(), [["build-feature", "2"]])  # and what an agent wrote doesn't say whose it is
+        self.person_says("This", "1")
+        self.assertEqual(self.jobs(), [["build-feature", "1"], ["build-feature", "2"]])
+
+    def test_the_page_needs_nothing_more_from_github_once_it_knows_what_is_open(self):
+        self.with_erin()
+        self.python("""from core import basics, dashboard, flow
+basics.refresh()
+now = flow.now()
+def away(login): raise basics.Stuck('away')
+flow.person = away
+dashboard.board(now)""")
+
+    def test_an_app_counts_as_soon_as_it_is_public(self):
+        self.with_erin(bots={"erin-builder": ""})
+        script = """import json, os
+from core import basics, flow
+basics.refresh()
+print(flow.vouched('erin-builder'))
+db = json.load(open(os.environ['FAKE_GH'])); db['bots'] = {'erin-builder': 'erin'}; json.dump(db, open(os.environ['FAKE_GH'], 'w'))
+print(flow.vouched('erin-builder'))"""
+        self.assertEqual(self.python(script).split(), ["False", "True"])
 
     def test_the_page_says_when_no_one_machine_can_build_it(self):
         self.with_erin(issue={"7": {"title": "Erin's", "author": "erin", "labels": [{"name": "on:intel"}]}})

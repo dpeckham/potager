@@ -62,9 +62,10 @@ class Making:
         return f"{SERVER}{whose}/settings/apps"
 
     def described(self, back, person):
-        """What GitHub is told. Only a public app can be installed on somebody else's repository, and only of a public one does GitHub say whose it is."""
-        called = f"factory-{self.who}-{person}"[:LONGEST].rstrip("-")  # not the project's name: the same apps serve all of the person's
-        return {"name": called, "url": f"{SERVER}/{repository()}", "redirect_url": back, "public": True, "default_events": [], "default_permissions": self.needs}
+        """What GitHub is told. Only a public app can be installed on somebody else's repository, and only of a public one does GitHub say whose it is. Everybody
+        can see its name and its address, so neither says anything about the project, which can be private."""
+        called = f"factory-{self.who}-{person or re.sub(r'[^A-Za-z0-9-]+', '-', getpass.getuser())}"[:LONGEST].rstrip("-")
+        return {"name": called, "url": f"{SERVER}/{person}", "redirect_url": back, "public": True, "default_events": [], "default_permissions": self.needs}
 
     def make(self, code):
         with self.busy:
@@ -175,11 +176,11 @@ def take(place):
 
 
 def person():
-    """Whose name new apps get. It is only asked for here, and they can change it on GitHub."""
+    """Who this is on GitHub, for the name of new apps, or nothing if they aren't signed in here."""
     try:
         return out(["gh", "api", "user", "--jq", ".login"], PROJECT)
-    except (Stuck, OSError):  # they aren't signed in there
-        return re.sub(r"[^\w-]+", "-", getpass.getuser())
+    except (Stuck, OSError):
+        return ""
 
 
 def private(path, text):

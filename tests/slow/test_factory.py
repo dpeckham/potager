@@ -281,6 +281,11 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
         (self.project / ".factory/local/github-approver.pem").unlink()
         self.assertIn("github-approver.pem", self.run_("check", code=1))
 
+    def test_an_approver_that_nothing_names_is_not_left_out(self):
+        (self.project / ".factory/local/machine.toml").write_text(f'[github]\nclient_id = "{github_app.CLIENT}"\n')  # `approver` was forgotten
+        self.assertIn("nothing names the app", self.run_("check", code=1))
+        self.assertIn("nothing names the app", self.build(code=1))
+
     def test_a_sign_in_that_broke_off_is_done_again(self):
         script = """import sys; sys.path.insert(0, '.factory')
 from core import github
