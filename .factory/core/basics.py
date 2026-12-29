@@ -84,6 +84,26 @@ def off():
     return sorted(known - {folder(name).name for name in agents()})
 
 
+def not_here():
+    """The agents that this machine doesn't start by itself, because [agents] in machine.toml says so. "*" is for each that isn't named there.
+
+    The project has them all the same: a gate that is off here still has to say yes, on another machine. And a person can run any of them here by hand."""
+    said = machine().get("agents", {})
+    if not isinstance(said, dict) or not all(isinstance(on, bool) for on in said.values()):
+        raise Stuck("[agents] in .factory/local/machine.toml is a table, in which each agent is true or false")
+    known = {"*", *agents(), *off(), *re.findall(r"^[ \t]*#[ \t]*\[agents\.([\w-]+)\]", (HERE / "factory.toml").read_text(), re.M)}  # also those that the project has off
+    unknown = sorted(name for name, on in said.items() if not on and name not in known and not was_agent(name))
+    if unknown:  # with a slip in its name, or a new one, an agent that was meant to be off would run
+        raise Stuck(f"{', '.join(unknown)} is off under [agents] in .factory/local/machine.toml, and there is no such agent. Give its right name, or take it out. Until then nothing starts here")
+    return {name for name in agents() if not said.get(name, said.get("*", True))}
+
+
+@functools.cache
+def was_agent(name):
+    """Did the project have an agent of this name once? Then a person didn't misspell it."""
+    return MIRROR.is_dir() and bool(mirror("log", "-1", "--format=%h", "-S", f"[agents.{name}]", BASE, "--", ".factory/factory.toml", check=False).stdout.strip())
+
+
 def with_setting(text, table, key, value):
     """The text of a TOML file with one setting changed, and everything a person wrote around it kept."""
     lines = text.splitlines()

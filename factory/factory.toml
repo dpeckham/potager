@@ -1,6 +1,6 @@
 # The factory for this project. This file and everything beside it is the project's own copy: change what you like.
-# Every setting for all who run it is here. What is only yours or your machine's, such as your GitHub Apps, your logins and whose requests you build,
-# goes in local/machine.toml, which git ignores.
+# Every setting for all who run it is here. What is only yours or your machine's, such as your GitHub Apps, your logins, whose requests you build and
+# which agents your machine leaves to others, goes in local/machine.toml, which git ignores.
 
 [project]
 base       = "main"   # the branch work lands in
