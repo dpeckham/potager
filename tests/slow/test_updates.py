@@ -140,6 +140,44 @@ class BringIn(Case):
         self.assertEqual(self.github()["issue"][number]["state"], "CLOSED")
         self.assertNotIn("# newer", self.main(".factory/core/measure.py"))
 
+    def test_what_an_agent_had_to_take_out_is_said(self):
+        self.write(".factory/factory.toml", lambda text: text.replace("[agents.tidy-up]", '[agents.tidy-mine]\nfolder = "tidy-up"'))
+        self.commit("An agent of its own")
+        (self.upstream / "factory/agents/tidy-up").rename(self.upstream / "factory/agents/tidy-all")
+        self.newer()
+        self.agent("sed 's/^folder = \"tidy-up\"/folder = \"tidy-all\"/' .factory/factory.toml > new; mv new .factory/factory.toml; keep repaired; say 'Your agent uses another folder now.'")
+        self.run_("updates", "--apply")
+        body = next(iter(self.github()["pr"].values()))["body"]
+        self.assertIn("Your agent uses another folder now.", body)
+        self.assertNotIn("is still there", body)
+
+    def test_a_question_counts_also_when_some_of_it_was_settled(self):
+        self.in_conflict()
+        self.agent(f"""if [ $TURN = 1 ]; then echo half > {HAD}; say 'Which? {{"decisions": [{{"name": "Line", "problem": "Both are at the end."}}]}}'; else keep all; fi""")
+        self.run_("updates", "--apply", code=1)
+        self.assertIn("Both are at the end.", self.said(*self.github()["issue"]))
+        self.assertEqual(len(self.records()[-1]["turns"]), 1)
+        self.assertIn("waits for an answer", self.run_("updates", "--apply", code=1))  # and asks no agent again
+        self.assertEqual(len(self.records()), 1)
+
+    def test_what_the_builder_may_change_is_not_about_an_update(self):
+        self.write(".factory/factory.toml", lambda text: text.replace("[agents.build-feature]", "[agents.build-feature]\nchanges = '(?!\\.factory/)'"))
+        self.commit("The builder is for the product")
+        self.newer()
+        self.run_("updates", "--apply")
+        self.go_on()
+        self.assertIn("# newer", self.main(".factory/core/measure.py"))
+
+    def test_when_another_run_has_it_the_address_is_said(self):
+        self.newer()
+        self.sh("python3", "-c", "import sys; sys.path.insert(0, '.factory'); from core import basics, updates; basics.refresh(); updates.ask(updates.look()[1])")
+        number, = self.github()["issue"]
+        claim = self.sh("git", "commit-tree", "HEAD^{tree}", "-m", 'factory claim other 1 x {"resource": "issue-%s", "mode": "write", "named": ""}' % number)
+        self.sh("git", "push", "-q", "origin", f"{claim}:refs/factory-claims/issue-{number}")
+        said = self.run_("updates", "--apply")
+        self.assertIn(f"/issues/{number}", said)
+        self.assertIn("has begun with it already", said)
+
     def test_settled_work_that_is_not_committed_goes_back_to_the_agent(self):
         self.in_conflict()
         self.agent(f'if [ $TURN = 1 ]; then echo settled > {HAD}; else keep settled; fi')

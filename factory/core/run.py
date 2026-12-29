@@ -151,7 +151,11 @@ class Run(Work):
         return self.conversation(self.pull)
 
     def scope(self):
-        """A pattern for the only files that this work may change. Nothing means: the product or the factory, and not both."""
+        """A pattern for the only files that this work may change. Nothing means: the product or the factory, and not both.
+
+        What an agent may change is about its own work, and an update is a person's."""
+        if self.item and updates.asked_for(self.item):
+            return ""
         by = self.pull.agent if self.pull else self.name
         return agents()[by].get("changes", "") if by in agents() else ""
 
@@ -208,12 +212,13 @@ class Run(Work):
             files = "\n".join(f"- `{path}`: {why}" for path, why in conflicts.items())
             self.git("read-tree", "-u", "--reset", with_it)
             self.agent(self.setup, f"{shared('settle-update')}\n\n{files}\n\n{rules}\n\n---\n\n{asked}\n")
-            if self.git("rev-parse", "HEAD") == self.start and not self.git("diff", "--name-only", with_it):
+            if self.git("rev-parse", "HEAD") == self.start and (asking.split(self.answer)[1] or not self.git("diff", "--name-only", with_it)):
                 return False  # it asks something, or a person chose to leave it as it is
         else:
             self.git("reset", "-q", "--hard", with_it)
-            self.answer = "The newer factory is in, and everything this project changed in its own is still there."
         self.finish(asked, rules)
+        if not self.turns:  # an agent that repaired something says itself what became of it
+            self.answer = "The newer factory is in, and everything this project changed in its own is still there."
         left = mirror("grep", "-lE", "^(<<<<<<<|>>>>>>>) ", self.head, "--", *conflicts, check=False).stdout.split() if conflicts else []
         if left:
             raise Stuck(f"{self.answer}\n\nBoth sides are still in these files, because the agent didn't settle them:\n\n" + "\n".join(f"- {path.split(':', 1)[1]}" for path in left))

@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from . import apps, dashboard, flow, phases, records, trials, updates
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, builder, folder, machine, mirror, not_here, off, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, TAKEN, Stuck, agents, alive, app, as_app, builder, folder, machine, mirror, not_here, off, out, refresh, settings, sha
 from .github import SERVER
 from .loop import Loop
 from .run import Run, summary
@@ -214,13 +214,24 @@ def bring_in(new):
     if issue and updates.asked_for(issue) != new["commit"]:
         raise Stuck(f"another version is being brought in already: {issue.url}. Wait until that has landed, or close it and its pull request, and run this again")
     number = issue.number if issue else flow.number_in(updates.ask(new))
+    where = f"{SERVER}/{app().repository}/issues/{number}"
     under_way = flow.proposed(flow.everybodys("pr", "open", "number,headRefName,isCrossRepository", "--head", f"factory/issue-{number}")).get(f"factory/issue-{number}")
     if under_way:
         print(f"\nIt is in a pull request already: {address}{under_way['number']}")
         return 0
+    if issue and not issue.wanted:
+        print(f"\nIt waits for an answer from a person: {where}")
+        return 1
+    print(f"\nIt is asked for in {where}", flush=True)
     run = Run(builder(), number)
-    code = run.execute()
-    print(f"\nThe pull request: {address}{run.record['pull']}" if "pull" in run.record else f"\nIt wasn't brought in. {SERVER}/{app().repository}/issues/{number} says why, and what to do.")
+    try:
+        code = run.execute()
+    except SystemExit as done:
+        if done.code != TAKEN:
+            raise
+        print("\nA factory that runs has begun with it already. The issue says how it goes on.")
+        return 0
+    print(f"\nThe pull request: {address}{run.record['pull']}" if "pull" in run.record else f"\nIt wasn't brought in. {where} says why, and what to do.")
     return code
 
 

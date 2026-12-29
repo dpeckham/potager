@@ -50,9 +50,15 @@ def look():
             return f"There is no newer {'release' if follow == 'stable' else 'version'} of the factory. {has}", None
         news = git("log", "--no-merges", "--format=%s", f"{commit}..{target}", "--", "factory", "skills").splitlines() if known else []
         between = [v for v in releases if order(v) > order(version) and true("merge-base", "--is-ancestor", f"refs/tags/v{v}", target) and not (known and true("merge-base", "--is-ancestor", f"refs/tags/v{v}", commit))]
-        notes = [(v, git("for-each-ref", "--format=%(if:equals=tag)%(objecttype)%(then)%(contents:body)%(end)", f"refs/tags/v{v}")) for v in between]
-    new = {"name": name, "commit": newest, "news": news, "notes": [(v, text) for v, text in notes if text]}
+        notes = [(v, git("for-each-ref", "--format=%(if:equals=tag)%(objecttype)%(then)%(contents)%00%(contents:signature)%(end)", f"refs/tags/v{v}")) for v in between]
+    new = {"name": name, "commit": newest, "news": news, "notes": [(v, text) for v, text in ((v, message(said)) for v, said in notes) if text]}
     return "\n\n".join([f"There is a newer factory: {name}. {has}", *told(new)]), new
+
+
+def message(tag):
+    """What a tag says below its first line, without a signature. `tag` is all of it, and then the signature again."""
+    text, _, signature = tag.partition("\0")
+    return text.removesuffix(signature).partition("\n")[2].strip() if signature else text.partition("\n")[2].strip()
 
 
 def told(new, most=20):
