@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from case import CAN_CONFINE, ROOT, Case, github_app, hang_up, takes_long
+from case import CAN_CONFINE, ROOT, Case, free_port, github_app, hang_up, takes_long
 
 
 class Path_(Case):
@@ -779,9 +779,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
 
     def dashboard(self, stderr=None, **settings):
         """Starts it, with some of its own numbers set otherwise. Returns its process and its port."""
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+        port = free_port()
         (self.project / ".factory/local/machine.toml").write_text(f"[dashboard]\nport = {port}\n")
         script = f"import sys; sys.path.insert(0, '.factory'); from core import dashboard; vars(dashboard).update({settings}); dashboard.serve('--quiet')"
         command = [sys.executable, "-c", script] if settings else [str(self.project / ".factory/factory"), "dashboard", "--quiet"]
@@ -846,7 +844,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
     def test_the_dashboard_opens_before_github_answers(self):
         self.agent("echo two >> app; keep two")
         self.land()
-        _, port = self.dashboard(RECENT=3)
+        _, port = self.dashboard(RECENT=10)
         slow = self.at / "gh.json.slow"
 
         def get(path):
@@ -871,7 +869,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
         late = json.loads(get("/api?now"))
         self.assertEqual((late["board"], late["before"]), (None, {"board": whole["board"], "at": whole["at"]}))
         self.assertEqual(given(), late)
-        time.sleep(3)
+        time.sleep(10)
         self.assertIsNone(given())  # what needs a person may be settled by now
 
     def test_the_dashboard_opens_when_nothing_was_ever_fetched(self):

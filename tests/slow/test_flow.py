@@ -3,7 +3,6 @@ import json
 import re
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -867,9 +866,8 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         places = {"arm": self.project, "intel": self.another_machine("intel", "intel")}
         self.is_a(self.project, "arm", "arm")
         for place in places.values():
-            with socket.socket() as s, open(place / ".factory/local/machine.toml", "a") as f:
-                s.bind(("127.0.0.1", 0))
-                f.write(f"[dashboard]\nport = {s.getsockname()[1]}\n")
+            with open(place / ".factory/local/machine.toml", "a") as f:
+                f.write(f"[dashboard]\nport = {case.free_port()}\n")
         loops = [subprocess.Popen([str(p / ".factory/factory")], cwd=p, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for p in places.values()]
         try:
             until = time.time() + 240

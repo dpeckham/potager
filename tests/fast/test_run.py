@@ -1,9 +1,11 @@
 """That `run.py` says so when a test fails, however it fails."""
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 RUN = Path(__file__).resolve().parents[1] / "run.py"
@@ -33,12 +35,38 @@ class Run(unittest.TestCase):
         return done.returncode, done.stdout + done.stderr
 
     def test_only_what_passes_passes(self):
-        for name, code, said in (("right", 0, "0 failed"), ("wrong", 1, "1 != 2"), ("gone", 1, "BrokenProcessPool"), ("skipped", 0, "not here"),
-                                 ("better", 1, "It should fail, and passed"), ("nothing", 1, "no such tests")):
+        for name, code, said in (("right", 0, "0 failed"), ("wrong", 1, "1 != 2"), ("gone", 1, "ended with 0"), ("skipped", 0, "not here"),
+                                 ("better", 1, "UNEXPECTED SUCCESS"), ("nothing", 1, "no such tests")):
             with self.subTest(name):
                 ended, told = self.ran(TESTS, "-k", name)
                 self.assertEqual(ended, code, told)
                 self.assertIn(said, told)
+
+    def test_one_that_ends_its_process_fails_alone(self):
+        ended, told = self.ran(TESTS, "-k", "gone", "-k", "right")
+        self.assertEqual(ended, 1, told)
+        self.assertIn("Ran 2 tests", told)
+        self.assertIn("1 failed", told)
+
+    def test_what_is_stopped_cleans_up_and_nothing_else_starts(self):
+        (self.at / "fast/test_it.py").write_text(f"""import pathlib, time, unittest
+AT = pathlib.Path({str(self.at)!r})
+class T(unittest.TestCase):
+    def go(self):
+        self.addCleanup((AT / f"{{self._testMethodName}}-ended").touch)
+        (AT / f"{{self._testMethodName}}-began").touch()
+        time.sleep(60)
+    test_a = test_b = go
+""")
+        running = subprocess.Popen([sys.executable, str(self.at / "run.py"), "-j", "1"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(running.stdout.close)
+        self.addCleanup(running.kill)
+        until = time.time() + 30
+        while not list(self.at.glob("*-began")) and time.time() < until:
+            time.sleep(0.05)
+        running.send_signal(signal.SIGINT)
+        self.assertIn("stopped", running.communicate(timeout=30)[0])
+        self.assertEqual((len(list(self.at.glob("*-began"))), len(list(self.at.glob("*-ended")))), (1, 1))
 
     def test_a_file_that_cannot_be_read_is_no_pass(self):
         ended, told = self.ran("import nothing_like_this\n")

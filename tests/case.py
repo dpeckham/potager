@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import signal
@@ -35,6 +36,18 @@ def takes_long(test):
     """Marks one of the longest tests, which `run.py` starts first, so that none of them is still going by itself at the end."""
     test.takes_long = True
     return test
+
+
+def free_port():
+    """A port for a program that is told which one to use. It isn't one of those that the system hands out, so nothing else is given it in the meantime."""
+    for port in random.sample(range(20000, 30000), 100):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise OSError("no port is free")
 
 
 def hang_up(port, asked, after=0):
