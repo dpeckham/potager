@@ -18,7 +18,7 @@ import re
 import time
 
 from . import asking, records
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, needs, settings, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, needs, not_here, settings, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -195,7 +195,7 @@ def signs_in():
         missing = app(who).lacks(needs(who, alone))
         if missing:
             return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
-    builds_for()  # stops if the setting is wrong
+    builds_for(), not_here()  # these stop if a setting is wrong
     if not alone and app().name == app("approver").name:
         return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
     return ""
@@ -641,7 +641,7 @@ def jobs(state, am):
     """Everything about issues and pull requests that this machine can start now, the most pressing first: [(job, what it depends on)].
 
     What is almost done goes first, because it takes the least and somebody is waiting. A job isn't started twice for the same reason."""
-    setups, found, whose = agents(), [], builds_for()
+    setups, found, whose, idle = agents(), [], builds_for(), not_here()
     order = {"ready": 0, "pull": 1, "merged": 1, "failed": 2}
     for pull in state.pulls:
         why = (pull.sha, tuple(sorted(pull.results.items())), len(pull.said))
@@ -654,13 +654,14 @@ def jobs(state, am):
     for issue in state.issues.values():
         if issue.wanted and not issue.held and issue.needs <= am and not issue.altered and for_us(issue, whose):
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
-    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if runs_on(setups[what[0]], am) and state.claims.blocker(job(what)) is None]
+    return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if what[0] not in idle and runs_on(setups[what[0]], am) and state.claims.blocker(job(what)) is None]
 
 
 def unreviewed(state, am):
     """What was merged and not looked at yet: like `jobs`, oldest first."""
+    idle = not_here()
     found = [((name, str(p.number)), (p.sha, tuple(sorted(p.results.items())))) for p in sorted(state.merged, key=lambda p: p.number)
-             for name, setup in reviewers().items() if not p.result(name) and runs_on(setup, am)]
+             for name, setup in reviewers().items() if name not in idle and not p.result(name) and runs_on(setup, am)]
     return [(what, why) for what, why in found if state.claims.blocker(job(what)) is None]
 
 
@@ -744,9 +745,14 @@ def merge(pull, title, text):
 
 # --- the machines
 
+def this_one():
+    """What the others are told that this machine does."""
+    return {"is": machine().get("is", []), "for": builds_for(), "off": sorted(not_here())}
+
+
 def report(running, number):
     """Says that this machine is there, and what it does. It is a ref of its own that is replaced each time, so nothing piles up."""
-    mine, ref = {"id": number, "is": machine().get("is", []), "for": builds_for(), "running": sorted(running)}, f"refs/factory-hosts/{MACHINE}"
+    mine, ref = {"id": number, **this_one(), "running": sorted(running)}, f"refs/factory-hosts/{MACHINE}"
     was = hosts().get(MACHINE)
     if was and was["id"] != number and was["old"] < AWAY:
         raise Stuck(f"another machine is called {MACHINE} too, and they would take over each other's work. Give one of them a `name` in .factory/local/machine.toml. "
