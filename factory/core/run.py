@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from . import asking, flow, phases, records, trials
+from . import asking, flow, phases, records, trials, updates
 from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
@@ -197,6 +197,28 @@ class Run(Work):
         self.finish(asked, rules)
         return bool(mirror("diff", "--name-only", f"{self.base}...{self.head}"))  # what was sent back can have been taken out altogether
 
+    def update(self, asked, rules):
+        """Brings in the version of the factory that the issue asks for. git does it, and the agent only settles what git can't."""
+        tree, conflicts = updates.merged(self.start, updates.asked_for(self.item))
+        self.texts["asked.md"], self.record["start"] = asked, self.start
+        with_it = mirror("commit-tree", tree, "-p", self.start, "-m", self.item.title)
+        self.git("fetch", "-q", str(MIRROR), with_it)
+        if conflicts:
+            self.say(f"git can't settle {', '.join(conflicts)}, so the agent does")
+            files = "\n".join(f"- {path}" for path in conflicts)
+            self.git("read-tree", "-u", "--reset", with_it)
+            self.agent(self.setup, f"{shared('settle-update')}\n\n{files}\n\n{rules}\n\n---\n\n{asked}\n")
+            if self.git("rev-parse", "HEAD") == self.start:
+                raise Stuck(self.answer or f"What is new and what this project changed can't both be kept, and the agent didn't say why. It is about:\n\n{files}")
+            left = self.git("grep", "-lE", "^(<<<<<<<|>>>>>>>) ", "HEAD", "--", *conflicts, check=False).stdout.strip()
+            if left:
+                raise Stuck(f"{self.answer}\n\nBoth sides are still in these files, because the agent didn't settle them:\n\n{left.replace('HEAD:', '- ')}")
+        else:
+            self.git("reset", "-q", "--hard", with_it)
+            self.answer = "The newer factory is in, and everything this project changed in its own is still there."
+        self.finish(asked, rules)
+        return True
+
     def unchanged(self, since):
         return self.git("rev-parse", "HEAD") == since and not self.git("status", "--porcelain")
 
@@ -242,7 +264,12 @@ class Run(Work):
         self.about(item)
         asked = self.conversation(item)
         self.checkout(BASE)
-        if not self.make(asked, shared("every-agent", "needs-human")):
+        version = updates.asked_for(item)
+        if version and updates.has(self.start, version):
+            self.tell_issue("This project has that version already.", item.number)
+            gh("issue", "close", str(item.number))
+            return self.done("nothing")
+        if not (self.update if version else self.make)(asked, shared("every-agent", "needs-human")):
             if re.match(r"\W*go on\b", self.answer, re.I) and any(OURS not in said for _, _, said in item.said):  # a person chose to leave it as it is
                 self.tell_issue("It stays as it is, as you decided.", item.number)
                 gh("issue", "close", str(item.number))

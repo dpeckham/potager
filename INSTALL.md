@@ -198,7 +198,14 @@ protected, add `factory/check-pr-intel` to the checks it requires.
 ## Updating
 
 `.factory/factory updates` says whether there is a newer one, and what is new in it. It tells of releases only, unless `follow = "latest"` is under `[upstream]` in
-`factory.toml`. When the person wants it:
+`factory.toml`.
+
+When the person wants it, **run `.factory/factory updates --apply`** where their factory runs. It shows what is new, and the notes of the releases say what the person has to
+do, so tell them that first. Then it files an issue for exactly that version, and brings it in as a pull request that is checked and reviewed like any change to the factory. What the project
+changed stays. Where git can't keep both, the agent that builds does, and if that can't either, it asks on the issue. With more than one machine, step 8 below comes before the merge.
+It needs an agent that builds to be on, `commit` under `[upstream]`, and a machine that can read the repository named there.
+
+A copy from before `--apply` existed is updated by hand once, and so is one without an agent that builds:
 
 1. Clone this repository again. You need three versions: the one they started from (the tag or commit in `[upstream]`), the project's `.factory` and
    skills, and the new one, which is the release or commit that `factory updates` names. If `commit` is empty, find the commit whose `factory/core` is closest to
