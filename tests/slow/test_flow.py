@@ -868,7 +868,8 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         for place in places.values():
             with open(place / ".factory/local/machine.toml", "a") as f:
                 f.write(f"[dashboard]\nport = {case.free_port()}\n")
-        loops = [subprocess.Popen([str(p / ".factory/factory")], cwd=p, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for p in places.values()]
+        with open(self.at / "said", "a") as file:  # not a pipe, which a dashboard that outlives its loop would keep open
+            loops = [subprocess.Popen([str(p / ".factory/factory")], cwd=p, env=self.env, stdout=file, stderr=file) for p in places.values()]
         try:
             until = time.time() + 240
             while time.time() < until and any(i.get("state") != "CLOSED" for i in self.github()["issue"].values()):
@@ -876,7 +877,9 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         finally:
             for loop in loops:
                 loop.terminate()
-            said = "\n".join(loop.communicate()[0] for loop in loops)
+            for loop in loops:
+                loop.wait()
+            said = (self.at / "said").read_text()
         runs = self.records()
         self.assertEqual(sorted(r["number"] for r in runs if r["agent"] == "build-feature"), list(range(11, 16)), said)
         self.assertEqual(sorted(r["number"] for r in runs if r["outcome"] == "landed"), list(range(11, 16)), said)
