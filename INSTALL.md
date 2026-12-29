@@ -148,11 +148,13 @@ protected, add `factory/check-pr-intel` to the checks it requires.
 
 ## Updating
 
-`.factory/factory updates` says whether there is a newer one. When the person wants it:
+`.factory/factory updates` says whether there is a newer one, and what is new in it. It tells of releases only, unless `follow = "latest"` is under `[upstream]` in
+`factory.toml`. When the person wants it:
 
 1. Clone this repository again. You need three versions: the one they started from (the tag or commit in `[upstream]`), the project's `.factory` and
-   skills, and the new one.
-2. Bring in what is new and keep what the project changed. Agents that are on stay on, also where the new `factory.toml` has them off. New ones stay off
+   skills, and the new one, which is the release or commit that `factory updates` names. Work on a branch of the project, not where the factory runs.
+2. Bring in what is new and keep what the project changed. Apply the difference between the two versions of `factory/` to `.factory`, and that of `skills/` to the
+   project's skills. In `factory.toml`, the agents that are on conflict, because they come commented out: make the same change in their blocks by hand. Agents that are on stay on, also where the new `factory.toml` has them off. New ones stay off
    unless the person wants them. If the new version now does the same thing itself, drop the project's.
 3. Older versions pushed straight to the base branch, with one app. From 0.4 everything goes through a pull request, so do step 4 again for the second app
    and the new permissions, and take the builder off the list of who may push to the base branch.
@@ -180,7 +182,11 @@ protected, add `factory/check-pr-intel` to the checks it requires.
 
    If there is a `docs/style-guide/AGENTS.md`, it is now called `STYLE_RULES.md`, which is where the builder looks. Rename it, and what links to it, in a pull request of
    its own: a change can't be to both the factory and the product.
-5. Set `version` and `commit`, run `.factory/factory check`, show the person what gets better, and commit when they agree.
+5. Read what changed in `DESIGN.md` and in this file too, for what a person has to do, and tell them.
+6. Set `version` and `commit`, and run `.factory/factory agents --names` on the branch, which reads the new settings and needs no keys. Show the person what gets
+   better, and open a pull request when they agree. `.factory/factory check` is no test of the update: it checks the base branch, and needs the keys.
+7. Once it is merged, a factory that runs brings it in and reloads itself when its running jobs are done. That works only where its clone is on the base branch, without
+   changes of its own. Have every machine updated before work goes on: an old version may not see what a new one is doing, and start the same job.
 
 ## Giving back
 

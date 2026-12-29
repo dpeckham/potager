@@ -1,0 +1,72 @@
+"""What `factory updates` says, against a factory repository of the test's own."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from case import Case
+
+
+class Updates(Case):
+    def setUp(self):
+        super().setUp()
+        self.upstream = self.at / "upstream"
+        self.sh("git", "init", "-q", self.upstream, cwd=self.at)
+        self.start = self.land("factory/core.py", "The first one")
+
+    def land(self, file, title, tag=None):
+        path = self.upstream / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(title)
+        self.sh("git", "add", "-A", cwd=self.upstream)
+        self.sh("git", "commit", "-qm", title, cwd=self.upstream)
+        if tag:
+            self.sh("git", "tag", "-a", tag, "-m", tag, cwd=self.upstream)
+        return self.sh("git", "rev-parse", "HEAD", cwd=self.upstream)
+
+    def updates(self, commit, follow='follow = "stable"', code=0):
+        config = self.project / ".factory/factory.toml"
+        text = config.read_text()
+        config.write_text(text[:text.index("[upstream]")] + f'[upstream]\nsource = "file://{self.upstream}"\nversion = "0.4.0"\ncommit = "{commit}"\n{follow}\n')
+        return self.run_("updates", code=code)
+
+    def test_without_a_release_it_says_so(self):
+        self.land("factory/core.py", "Better")
+        for follow in ('follow = "stable"', ""):  # a copy from before the setting has none
+            self.assertIn("no release of the factory yet", self.updates(self.start, follow))
+
+    def test_stable_tells_of_the_newest_release_only(self):
+        self.land("factory/core.py", "Released", "v0.9.0")
+        self.land("skills/submit.md", "Released too", "v0.10.0")
+        self.land("factory/core.py", "Not released", "v0.11.0-rc1")
+        said = self.updates(self.start)
+        self.assertIn("newer factory: 0.10.0.", said)
+        self.assertIn("- Released\n", said)
+        self.assertIn("- Released too\n", said)
+        self.assertNotIn("Not released", said)
+
+    def test_a_copy_that_is_past_the_release_has_nothing_to_bring_in(self):
+        self.land("factory/core.py", "Released", "v0.5.0")
+        self.assertIn("no newer release", self.updates(self.land("factory/core.py", "Later")))
+
+    def test_latest_tells_of_what_a_project_gets(self):
+        self.assertIn("no newer version", self.updates(self.start, 'follow = "latest"'))
+        self.land("tests/test_core.py", "Only a test")
+        self.assertIn("no newer version", self.updates(self.start, 'follow = "latest"'))
+        newest = self.land("factory/core.py", "Better")
+        said = self.updates(self.start, 'follow = "latest"')
+        self.assertIn(f"commit {newest[:12]}, which is not a release", said)
+        self.assertIn("- Better\n", said)
+        self.assertNotIn("Only a test", said)
+
+    def test_a_copy_that_does_not_know_its_commit(self):
+        self.land("factory/core.py", "Released", "v0.5.0")
+        self.assertIn("newer factory: 0.5.0.", self.updates(""))
+        self.assertIn("can't tell what is new", self.updates("", 'follow = "latest"', code=1))
+
+    def test_a_setting_that_does_not_exist(self):
+        self.assertIn("stable or latest", self.updates(self.start, 'follow = "newest"', code=1))
+
+
+if __name__ == "__main__":
+    unittest.main()
