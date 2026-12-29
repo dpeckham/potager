@@ -2,8 +2,10 @@
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -18,14 +20,33 @@ import github_app
 
 
 def _can_confine():
-    if sys.platform == "darwin":
-        return True
-    bwrap = shutil.which("bwrap")
-    return bool(bwrap and subprocess.run([bwrap, "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "true"],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+    """Inside a sandbox, such as the one that the factory runs these tests in, there may be no other one."""
+    command = (["sandbox-exec", "-p", "(version 1)(allow default)"] if sys.platform == "darwin" else
+               ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--"])
+    return bool(shutil.which(command[0]) and subprocess.run([*command, "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
 
 
 CAN_CONFINE = _can_confine()
+if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:  # a shell has what it runs in the background ignore this, and so would every program that a test starts
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
+def takes_long(test):
+    """Marks one of the longest tests, which `run.py` starts first, so that none of them is still going by itself at the end."""
+    test.takes_long = True
+    return test
+
+
+def free_port():
+    """A port for a program that is told which one to use. It isn't one of those that the system hands out, so nothing else is given it in the meantime."""
+    for port in random.sample(range(20000, 30000), 100):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
+    raise OSError("no port is free")
 
 
 def hang_up(port, asked, after=0):
