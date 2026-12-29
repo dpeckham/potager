@@ -112,8 +112,8 @@ class Run(Work):
 
     def about(self, item):
         """What the record says this run was for."""
+        item.requested_by  # looked up now: once the work is paid for, not getting an answer would lose it. Without it this run hasn't begun
         self.item = item
-        item.requested_by  # looked up now: once the work is paid for, not getting an answer would lose it
         self.record.update(number=item.number, title=item.words[0], url=item.url)  # other agents are told what was done
         if not self.pull or not self.pull.agent or self.pull.issue:  # what an agent does by itself, nobody asked for
             self.record["asked"] = item.data["createdAt"]

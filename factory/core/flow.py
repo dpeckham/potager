@@ -25,7 +25,7 @@ FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer 
 BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug"  # labels. The first is on what the factory asks of itself. The others are for people too
-FOR = re.compile(r"<!-- factory: for ([\w-]+) -->")  # on work that the factory asks of itself: who asked for what led to it
+FOR = re.compile(rf"<!-- factory: for ([\w-]+) -->{re.escape(OURS)}\s*\Z")  # on work that the factory asks of itself: who asked for what led to it. Only at the end, where no agent writes
 EDITS = """query($id: ID!) {node(id: $id) {
   ... on Comment {lastEditedAt editor {__typename login}}
   ... on Issue {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}
@@ -254,8 +254,8 @@ class Item:
     @property
     def asked_by(self):
         author = self.data.get("author") or {}
-        led = FOR.findall(self.body) if author.get("is_bot") else []
-        return led[-1] if led else author.get("login")
+        led = FOR.search(self.body) if author.get("is_bot") else None
+        return led[1] if led else author.get("login")
 
     @functools.cached_property
     def requested_by(self):
@@ -689,8 +689,7 @@ def ask(title, text, labels=(), who=""):
         own = ["--force", "--description", about.get(name, "Used by the factory")] if name != BUG else []  # that one is the project's
         gh("label", "create", name, *own, check=False)
     mark = WAITING if WORK not in labels else f"<!-- factory: for {who} -->" if who else ""
-    text = FOR.sub("", hidden(text))  # one in what an agent wrote says nothing
-    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{text}\n\n{mark}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{mark}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
     if WORK not in labels:
         assign(number_in(url), who or reachable(app().repository.split("/")[0]))
     return url

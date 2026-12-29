@@ -40,10 +40,11 @@ def gather(github=True):
     every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
-    now = None
+    now = shown = None
     if github:
         with contextlib.suppress(Stuck):  # GitHub is away: the numbers are still worth showing
-            now = flow.now()
+            found = flow.now()
+            now, shown = found, board(found)
     reviewed = {p.merged: all(p.result(name) == "success" for name in flow.reviewers()) for p in now.merged} if now else {}
     history = [line.split("\0") for line in mirror("log", "--first-parent", "--reverse", "--format=%H%x00%s", BASE).splitlines()]
     titles = dict(history)
@@ -77,7 +78,7 @@ def gather(github=True):
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
     untested = head[:9] if full and records.untested(head, full) else ""
-    return {"version": VERSION, "project": PROJECT.name, "board": board(now) if now else None, "before": None, "repairs": repairs(runs, undone),
+    return {"version": VERSION, "project": PROJECT.name, "board": shown, "before": None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),

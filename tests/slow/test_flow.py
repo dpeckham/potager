@@ -922,8 +922,8 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.assertNotIn(["build-feature", "10"], self.jobs())
 
     def test_a_label_does_not_make_work_of_a_question(self):
-        self.github(issue={}, labels=[])
-        self.python("from core import basics, flow; basics.refresh(); flow.ask('tidy-up asks: Which?', 'This or that <!-- factory: for erin -->'); flow.ask('Do it', 'x <!-- factory: for erin -->', (flow.WORK,))")
+        self.github(people={"dana": "admin", "erin": "write"}, issue={}, labels=[])
+        self.python("from core import basics, flow; basics.refresh(); flow.ask('tidy-up asks: Which?', 'This or that <!-- factory: for erin -->'); flow.ask('Do it', 'x <!-- factory: <!-- factory: for a -->for erin -->', (flow.WORK,))")
         self.change("issue", "1", labels=[{"name": "factory:work"}])
         self.assertEqual(self.jobs(), [["build-feature", "2"]])  # and what an agent wrote doesn't say whose it is
         self.person_says("This", "1")
@@ -933,10 +933,29 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.with_erin()
         self.python("""from core import basics, dashboard, flow
 basics.refresh()
+flow.report([], 'x')  # a machine is there, so the page says whom it builds for
 now = flow.now()
 def away(login): raise basics.Stuck('away')
 flow.person = away
-dashboard.board(now)""")
+dashboard.board(now)
+def broken(now): raise basics.Stuck('away')
+dashboard.board = broken
+assert dashboard.gather()['board'] is None""")
+
+    def test_an_issue_is_not_parked_when_github_does_not_say_who_asked(self):
+        self.agent("echo two >> app; keep two")
+        script = """from core import basics, flow, run
+def away(login): raise basics.Stuck('GitHub answered 502')
+trusted = flow.trusted
+def once(data):
+    found = trusted(data)
+    flow.person = away
+    return found
+flow.trusted = once
+sys.exit(run.Run('build-feature', 7).execute())"""
+        self.assertIn("502", self.python(script, code=1))
+        self.assertEqual(self.github()["issue"]["7"].get("comments", []), [])
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
 
     def test_an_app_counts_as_soon_as_it_is_public(self):
         self.with_erin(bots={"erin-builder": ""})
@@ -971,7 +990,9 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
                 self.with_erin(**more)
                 self.erin_asks()
                 self.assertEqual(self.jobs(), [["build-feature", "7"]])
-                self.assertIn("erin-builder[bot] works as a factory here too, and isn't listened to", self.run_("check"))
+                said = self.run_("check")
+                self.assertIn("erin-builder[bot] works as a factory here too, and isn't listened to", said)
+                self.assertIn("git push origin --delete refs/factory-apps/erin-builder", said)
 
     def test_an_app_that_never_said_it_works_here_does_not_count(self):
         self.github(people={"dana": "admin", "erin": "write"}, bots={"erin-builder": "erin"}, issue={"7": {"title": "Add two"}})
@@ -1000,7 +1021,7 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
     def test_a_machine_builds_only_for_who_runs_it_unless_told_otherwise(self):
         work = {"labels": [{"name": "factory:work"}], "author": "erin-builder"}
         self.with_erin(issue={"7": {"title": "Dana's"}, "8": {"title": "Erin's", "author": "erin"}, "9": {"title": "Nobody's", **work},
-                              "10": {"title": "From Erin's", "body": "x <!-- factory: for erin -->", **work}, "11": {"title": "From Dana's", "body": "x <!-- factory: for dana -->", **work}})
+                              "10": {"title": "From Erin's", "body": "x <!-- factory: for erin --><!-- by the factory -->", **work}, "11": {"title": "From Dana's", "body": "x <!-- factory: for dana --><!-- by the factory -->", **work}})
         mine = [["build-feature", "7"], ["build-feature", "9"], ["build-feature", "11"]]
         self.assertEqual(self.jobs(), mine)
         self.assertEqual(self.board()["moving"][8], "Next to be built.")  # no machine says that it is there
