@@ -14,7 +14,7 @@ import sys
 import time
 import uuid
 
-from . import flow, records
+from . import flow, outdated, records
 from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, not_here, out, refresh, sha, tell, working
 from .github import Away
 
@@ -92,8 +92,9 @@ class Loop:
             LOCAL.mkdir(exist_ok=True)
             mine.write_text(uuid.uuid4().hex)
         self.id = mine.read_text()
-        self.code = self.seen = self.version()  # of the factory in memory, and the newest one that was looked at
-        self.reload = False
+        self.code, self.commit = outdated.version(), outdated.head()  # of the factory in memory
+        self.seen, self.reload, self.told = self.code, False, None  # the newest one that was looked at
+        self.hurdles, self.unpulled = [], []  # why that one can't take over, and why what is new can't be pulled
 
     def start(self, *what):
         log = LOCAL / "loop" / f"{'-'.join(what)}.log"
@@ -102,10 +103,14 @@ class Loop:
             self.running[what] = subprocess.Popen(["nice", sys.executable, str(HERE / "factory"), "run", *what], cwd=PROJECT, stdout=f, stderr=f, start_new_session=True)
         print(f"{time.strftime('%H:%M')} started {' '.join(what)}; follow it in {log}", flush=True)
 
+    def state(self):
+        return {"pid": os.getpid(), "running": [what[0] for what in self.running], "started": self.started, "commit": self.commit, "reload": self.reload,
+                "hurdles": self.hurdles, "unpulled": self.unpulled}
+
     def save(self):
         """For the dashboard, which is a process of its own."""
         new = STATE.with_suffix(".new")
-        new.write_text(json.dumps({"pid": os.getpid(), "running": [what[0] for what in self.running], "started": self.started}))
+        new.write_text(json.dumps(self.state()))
         new.replace(STATE)
 
     def finished(self):
@@ -154,6 +159,8 @@ class Loop:
     def look(self):
         refresh()
         self.newest()
+        self.save()  # what comes next can fail, and the dashboard has to know this all the same
+        self.say_outdated()
         flow.announce()
         flow.report([" ".join(what) for what in self.running], self.id)
         known, am, most = agents(), {*machine().get("is", [])}, machine().get("at_once", 2)
@@ -204,32 +211,40 @@ class Loop:
             self.page.wait()
         self.page = subprocess.Popen([sys.executable, str(HERE / "factory"), "dashboard", "--quiet"], cwd=PROJECT, start_new_session=True)
 
-    def version(self):
-        return out(["git", "rev-parse", "HEAD:.factory"], PROJECT, check=False).stdout.strip()
+    def say_outdated(self):
+        said = outdated.notice(self.state())
+        if said and said != self.told:
+            print(outdated.as_text(said), flush=True)
+        self.told = said
 
     def newest(self):
         """The factory itself changes on the base branch too. This folder follows it, unless somebody is working in it."""
-        if out(["git", "branch", "--show-current"], PROJECT) != base() or out(["git", "status", "--porcelain", "--untracked-files=no"], PROJECT):
+        self.hurdles, self.unpulled = [], []
+        if outdated.in_use():
             return
-        out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, as_app(), check=False)
-        new = self.version()
-        if new == self.seen:
-            return
-        self.seen, self.reload = new, False
-        if new == self.code:  # it changed back before there was a reload
-            return
+        pulled = out(["git", "pull", "-q", "--ff-only", "origin", base()], PROJECT, as_app(), check=False)
+        new = outdated.version()
+        if new == self.code:
+            self.commit, self.seen, self.reload = outdated.head(), new, False
+        elif new != self.seen or not self.reload:  # one that couldn't take over is tried again, since the cause can be on this machine
+            self.seen, self.hurdles = new, self.cannot_start()
+            self.reload = not self.hurdles
+        if pulled.returncode:
+            self.unpulled = [outdated.reason(f"What is new can't be pulled: {last(pulled.stderr or pulled.stdout, 500)}", "Once that is solved, this works:", f"git pull --ff-only origin {base()}")]
+
+    def cannot_start(self):
+        """Why the factory in this folder can't take over from this one. Nothing, when it can."""
         # One that can't even start would leave nothing running, and nothing to take the change out again.
         tried = out([sys.executable, HERE / "factory", "agents", "--names"], PROJECT, check=False)
         if tried.returncode:
-            print(f"the factory changed, but the new one doesn't start, so this one goes on: {last(tried.stderr or tried.stdout, 1500)}", flush=True)
+            return [outdated.reason(f"Each run uses the new one already, but as the factory that starts them the new one doesn't start, so the old one goes on: {last(tried.stderr or tried.stdout, 1500)}",
+                                    f"Repair it on {base()}. This shows whether it starts:", ".factory/factory agents --names")]
         # An older loop, as going back can bring, has its queue in a folder that a build may have for itself. It deletes the files
         # there, and stops at a folder. What it runs is the new code all the same, since each run is a process of its own.
-        elif re.search(r'^STATE, ASKED = .*LOCAL / "asked"', (HERE / "core" / "loop.py").read_text(), re.M):
-            print("the factory changed, but the new loop would delete what is in .factory/local/asked, so this one goes on. "
-                  "Move that folder away before you start the factory again", flush=True)
-        else:
-            self.reload = True
-            print("the factory changed; it reloads when what runs now is finished", flush=True)
+        if (LOCAL / "asked").exists() and re.search(r'^STATE, ASKED = .*LOCAL / "asked"', (HERE / "core" / "loop.py").read_text(), re.M):
+            return [outdated.reason("Each run uses the new one already, but it can't take over, because it would delete what is in .factory/local/asked.", "Move that folder away:",
+                                    "mv .factory/local/asked .factory/local/asked-before")]
+        return []
 
     def become_new(self, held):
         """Replaces this process with one that runs the new code. The number stays, and so does the lock, so no other factory can start in between."""

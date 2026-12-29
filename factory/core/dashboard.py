@@ -14,7 +14,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from . import asking, flow, loop, phases, records, trials
+from . import asking, flow, loop, outdated, phases, records, trials
 from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
 from .server import Server
 
@@ -30,10 +30,11 @@ WHEN = {"issue": ("when asked", "On new issue"), "pull": ("every pull request", 
         "ready": ("when every check passed", "On checks passed"), "merged": ("after merge", "After merge"), "main": ("when something lands", "On land")}
 
 
-def gather(github=True):
+def gather(github=True, fetched=True):
     """`month` in a graph is every value of the last 30 days as it was seen. `day` and `week` are averages.
 
-    Without `github` it is only what this machine knows already, and nothing waits for the network. Then there is no board."""
+    Without `github` it is only what this machine knows already, and nothing waits for the network. Then there is no board.
+    `fetched` says whether the mirror has what is on GitHub now."""
     month = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(records.FULL)).strftime("%Y-%m-%dT%H:%M:%SZ")
     wanted = {p.name for p in loop.asked()}  # before what runs: one that starts in between is in the second
     state = loop.live()
@@ -83,7 +84,7 @@ def gather(github=True):
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
-            "live": bool(state), "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
+            "live": bool(state), "outdated": outdated.notice(state) if github and fetched else None, "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
             "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), "idle": idle.get(name, ""), **schedule(name, setup, every, state, wanted, now, idle.get(name, ""))} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
@@ -408,12 +409,14 @@ def serve(*args):
         """What the page shows, worked out once for all who look at about the same time."""
         with one:
             if time.time() - kept["at"] > oldest:
+                fetched = True
                 try:
                     refresh()
                 except Stuck:  # GitHub is away: what is known here is still worth showing
                     if not sha(BASE):  # nothing is, and this says why
                         raise
-                clicks, data = kept["clicks"], gather()
+                    fetched = False
+                clicks, data = kept["clicks"], gather(fetched=fetched)
                 if data["board"] is None:
                     data["before"] = kept["before"]
                 else:
