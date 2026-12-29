@@ -205,19 +205,19 @@ class Run(Work):
         self.git("fetch", "-q", str(MIRROR), with_it)
         if conflicts:
             self.say(f"git can't settle {', '.join(conflicts)}, so the agent does")
-            files = "\n".join(f"- {path}" for path in conflicts)
+            files = "\n".join(f"- `{path}`: {why}" for path, why in conflicts.items())
             self.git("read-tree", "-u", "--reset", with_it)
             self.agent(self.setup, f"{shared('settle-update')}\n\n{files}\n\n{rules}\n\n---\n\n{asked}\n")
-            if self.git("rev-parse", "HEAD") == self.start:
-                raise Stuck(self.answer or f"What is new and what this project changed can't both be kept, and the agent didn't say why. It is about:\n\n{files}")
-            left = self.git("grep", "-lE", "^(<<<<<<<|>>>>>>>) ", "HEAD", "--", *conflicts, check=False).stdout.strip()
-            if left:
-                raise Stuck(f"{self.answer}\n\nBoth sides are still in these files, because the agent didn't settle them:\n\n{left.replace('HEAD:', '- ')}")
+            if self.git("rev-parse", "HEAD") == self.start and not self.git("diff", "--name-only", with_it):
+                return False  # it asks something, or a person chose to leave it as it is
         else:
             self.git("reset", "-q", "--hard", with_it)
             self.answer = "The newer factory is in, and everything this project changed in its own is still there."
         self.finish(asked, rules)
-        return True
+        left = mirror("grep", "-lE", "^(<<<<<<<|>>>>>>>) ", self.head, "--", *conflicts, check=False).stdout.split() if conflicts else []
+        if left:
+            raise Stuck(f"{self.answer}\n\nBoth sides are still in these files, because the agent didn't settle them:\n\n" + "\n".join(f"- {path.split(':', 1)[1]}" for path in left))
+        return bool(mirror("diff", "--name-only", f"{self.base}...{self.head}"))
 
     def unchanged(self, since):
         return self.git("rev-parse", "HEAD") == since and not self.git("status", "--porcelain")

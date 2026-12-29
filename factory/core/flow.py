@@ -35,6 +35,7 @@ FIRST = "-first"  # after a reviewer's name: it looks before merging, not after
 CANT_UPDATE = re.compile(r"Couldn't update (?P<name>\S.*?) from (?P<old>\S+) to (?P<new>\S+)")  # the title of an issue about a dependency that breaks the product
 LATER = 1800  # seconds before something that went wrong by itself, not because of the work, is tried again
 AWAY = 900  # seconds without a word from a machine before it counts as off
+UPDATE = re.compile(rf"<!-- factory: update ([0-9a-f]{{40,64}}) -->\s*(?:<!-- factory: for [\w-]+ -->)?{re.escape(OURS)}\s*\Z")  # on the issue that asks for a newer factory: the commit. Only at the end, as FOR
 MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
 PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
 FIELDS = "id,number,title,body,url,author,createdAt,updatedAt,comments,labels"
@@ -699,14 +700,16 @@ def assign(number, login):
         gh("api", "-X", "POST", f"repos/{app().repository}/issues/{number}/assignees", "-f", f"assignees[]={login}", check=False)
 
 
-def ask(title, text, labels=(), who=""):
+def ask(title, text, labels=(), who="", update=""):
     """Files an issue. With WORK among the labels the factory does it, and remembers that it is for `who`. Without it a person is being asked: `who`, or else
-    the repository's owner. An organization is nobody who can answer, so there it is assigned to nobody."""
+    the repository's owner. An organization is nobody who can answer, so there it is assigned to nobody. `update` is the version of the factory that it asks to bring in."""
+    text = re.sub(r"<!--(?=\s*factory: update)", "&lt;!--", text)  # an agent can have written it, and only `update` may ask for a version
     about = {WORK: "Filed by the factory, for the factory to do", URGENT: "Goes before everything else"}
     for name in labels:
         own = ["--force", "--description", about.get(name, "Used by the factory")] if name != BUG else []  # that one is the project's
         gh("label", "create", name, *own, check=False)
     mark = WAITING if WORK not in labels else f"<!-- factory: for {who} -->" if who else ""
+    mark = f"<!-- factory: update {update} -->{mark}" if update else mark
     url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{mark}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
     if WORK not in labels:
         assign(number_in(url), who or reachable(app().repository.split("/")[0]))

@@ -214,7 +214,7 @@ def bring_in(new):
     if issue and updates.asked_for(issue) != new["commit"]:
         raise Stuck(f"another version is being brought in already: {issue.url}. Wait until that has landed, or close it and its pull request, and run this again")
     number = issue.number if issue else flow.number_in(updates.ask(new))
-    under_way = flow.proposed(flow.everybodys("pr", "open", "number,headRefName,isCrossRepository")).get(f"factory/issue-{number}")
+    under_way = flow.proposed(flow.everybodys("pr", "open", "number,headRefName,isCrossRepository", "--head", f"factory/issue-{number}")).get(f"factory/issue-{number}")
     if under_way:
         print(f"\nIt is in a pull request already: {address}{under_way['number']}")
         return 0

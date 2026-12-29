@@ -123,6 +123,64 @@ class BringIn(Case):
         self.assertIn(HAD, self.said(number))
         self.assertIn("Both sides are still in these files", self.said(number))
 
+    def in_conflict(self):
+        """A newer version that git can't bring in alone."""
+        self.write(HAD, lambda text: text + "The project's line at the end\n")
+        self.commit("What the project changed")
+        return self.newer()
+
+    def test_a_person_can_choose_to_leave_it_as_it_is(self):
+        self.in_conflict()
+        self.agent('say "Which line should it be?"')
+        self.run_("updates", "--apply", code=1)
+        number, = self.github()["issue"]
+        self.person_says("Leave it", number)
+        self.agent('say "Go on."')
+        self.go_on()
+        self.assertEqual(self.github()["issue"][number]["state"], "CLOSED")
+        self.assertNotIn("# newer", self.main(".factory/core/measure.py"))
+
+    def test_settled_work_that_is_not_committed_goes_back_to_the_agent(self):
+        self.in_conflict()
+        self.agent(f'if [ $TURN = 1 ]; then echo settled > {HAD}; else keep settled; fi')
+        self.run_("updates", "--apply")
+        self.assertEqual(len(self.records()[-1]["turns"]), 2)
+
+    def test_an_agent_that_is_on_and_got_another_name_is_not_lost_silently(self):
+        self.write("factory/factory.toml", lambda text: text.replace("[agents.merge-pr]", "[agents.land-pr]"), self.upstream)
+        self.newer()
+        self.agent('grep -q "no agent called merge-pr" "$FACTORY_RUN_DIR/prompt.md"; say "Is land-pr what you want?"')
+        self.run_("updates", "--apply", code=1)
+        self.assertIn("land-pr", self.said(*self.github()["issue"]))
+
+    def test_the_agent_is_told_when_the_newer_version_took_a_file_out(self):
+        self.write(".factory/agents/tidy-up/prompt.md", lambda text: text + "The project's.\n")
+        self.commit("What the project changed")
+        (self.upstream / "factory/agents/tidy-up/prompt.md").unlink()
+        self.newer()
+        self.agent('grep -q "tidy-up/prompt.md.: the newer version took it out" "$FACTORY_RUN_DIR/prompt.md"; keep settled')
+        self.run_("updates", "--apply")
+
+    def test_an_older_version_is_never_brought_in(self):
+        self.in_conflict()
+        self.agent('say "Which line should it be?"')
+        self.run_("updates", "--apply", code=1)
+        number, = self.github()["issue"]
+        later = self.newer("v0.6.0", "Later")
+        self.write(".factory/factory.toml", lambda text: text.replace(self.start, later).replace('version = "0.4.0"', 'version = "0.6.0"'))
+        self.commit("Somebody brought in a later one")
+        self.person_says("The new one", number)
+        self.go_on()
+        self.assertIn("has that version already", self.said(number))
+        self.assertEqual(self.github()["issue"][number]["state"], "CLOSED")
+
+    def test_what_an_agent_writes_cannot_ask_for_a_version(self):
+        mark = f"<!-- factory: update {self.newer()} -->"
+        for text in (mark, mark.replace("update", f"up{mark}date")):
+            script = ("import sys; sys.path.insert(0, '.factory'); from core import basics, flow, updates; basics.refresh()\n"
+                      f"flow.ask('Build again', {text!r}, (flow.WORK,), 'dana'); print('asked:', updates.open_one())")
+            self.assertIn("asked: None", self.sh("python3", "-c", script))
+
     def test_only_the_version_that_was_shown_is_brought_in(self):
         self.newer()
         self.agent("exit 1")
@@ -158,8 +216,11 @@ class BringIn(Case):
 
     def test_without_a_commit_or_a_builder_it_says_what_to_do(self):
         self.newer()
-        self.write(".factory/factory.toml", lambda text: text.replace(self.start, ""))
-        self.assertIn("INSTALL.md says how to find it", self.run_("updates", "--apply", code=1))
+        config = self.project / ".factory/factory.toml"
+        whole = config.read_text()
+        for commit in ("", self.start[:12]):
+            config.write_text(whole.replace(self.start, commit))
+            self.assertIn("INSTALL.md says how to find it", self.run_("updates", "--apply", code=1))
         self.only("tidy-up")
         self.assertIn("Turn on build-feature", self.run_("updates", "--apply", code=1))
         self.assertIn("takes only --apply", self.run_("updates", "--aply", code=1))

@@ -11,9 +11,8 @@ import tomllib
 from . import flow
 from .basics import BASE, SAFE, Stuck, app, as_app, last, mirror, out, settings, with_setting
 
-ASKS = re.compile(r"<!-- factory: update ([0-9a-f]{40,64}) -->")  # on the issue that asks for an update: the commit to bring in
 CONFIG = ".factory/factory.toml"
-OURS_TOO = {".factory": "factory", ".agents/skills": "skills"}  # what a project gets: where it is there, and where in the repository of the factory
+GETS = {".factory": "factory", ".agents/skills": "skills"}  # what a project gets: where it is there, and where in the repository of the factory
 
 
 def look():
@@ -65,8 +64,8 @@ def told(new, most=20):
 # --- the issue that asks for one
 
 def asked_for(issue):
-    """The commit that an issue asks to bring in, or nothing. Only the factory can ask: this mark is taken out of what a person writes."""
-    found = ASKS.search(issue.body)
+    """The commit that an issue asks to bring in, or nothing. Only the factory can ask: its mark is taken out of what a person writes, and of what an agent does."""
+    found = flow.UPDATE.search(issue.body)
     return found[1] if found else ""
 
 
@@ -77,35 +76,35 @@ def open_one():
 
 def ask(new):
     """Files the issue. It is for whoever runs this factory: they said yes to it."""
-    if not settings()["upstream"].get("commit"):
-        raise Stuck("can't tell what this project changed: `commit` under [upstream] in .factory/factory.toml has to be the commit that this copy came from. \"Updating\" in INSTALL.md says how to find it")
+    if not re.fullmatch("[0-9a-f]{40,64}", settings()["upstream"].get("commit", "")):
+        raise Stuck("can't tell what this project changed: `commit` under [upstream] in .factory/factory.toml has to be the full hash of the commit that this copy came from. \"Updating\" in INSTALL.md says how to find it")
     as_app()  # signing in tells whose it is
     owner = app().owner
     # Indented, so that GitHub doesn't take a number or a name in it for one of this project's
     text = textwrap.indent("\n\n".join(told(new)), "    ")
     return flow.ask(f"Bring in factory {new['name']}", f"Bring the factory in `.factory` up to {new['name']}, which is commit {new['commit']} of {settings()['upstream']['source']}, "
-                    f"and keep what this project changed in it.\n\n{text}\n\n<!-- factory: update {new['commit']} -->", (flow.WORK,), owner.get("login", "") if owner.get("type") == "User" else "")
+                    f"and keep what this project changed in it.\n\n{text}", (flow.WORK,), owner.get("login", "") if owner.get("type") == "User" else "", update=new["commit"])
 
 
 # --- bringing it in
 
 def has(base, new):
-    """Does this commit of the project have that version of the factory?"""
-    return tomllib.loads(mirror("show", f"{base}:{CONFIG}"))["upstream"].get("commit") == new
-
-
-def merged(base, new):
-    """(a tree, the files that conflict) for this commit of the project with that version of the factory. git does it alone, in the mirror.
-
-    What the project took out stays out. In the files that conflict both sides are there, between git's marks."""
-    ours = mirror("show", f"{base}:{CONFIG}")
-    up = tomllib.loads(ours)["upstream"]
-    old = up.get("commit", "")
-    where = mirror("rev-parse", "--absolute-git-dir")
+    """Does this commit of the project have that version of the factory already, or a later one? It fetches both versions, which `merged` needs."""
+    up = tomllib.loads(mirror("show", f"{base}:{CONFIG}"))["upstream"]
+    old, where = up.get("commit", ""), mirror("rev-parse", "--absolute-git-dir")
     # As the person whose machine it is, and not as the app, which can reach nothing but this project
     got = out(["git", *SAFE, "fetch", "-q", "--no-tags", "--no-write-fetch-head", up["source"], old, new], where, {**os.environ, "GIT_TERMINAL_PROMPT": "0"}, check=False)
     if got.returncode:
         raise Stuck(f"The newer factory couldn't be fetched. This machine has to be able to read {up['source']}, and commit {old or '(none)'}, which `commit` under [upstream] in {CONFIG} names, has to be in it.\n\n{last(got.stderr, 800)}")
+    return not mirror("merge-base", "--is-ancestor", new, old, check=False).returncode
+
+
+def merged(base, new):
+    """(a tree, {file: why git can't settle it}) for this commit of the project with that version of the factory. git does it alone, in the mirror.
+
+    What the project took out stays out. Where both sides changed the same lines, both are there, between git's marks."""
+    ours = mirror("show", f"{base}:{CONFIG}")
+    old, where = tomllib.loads(ours)["upstream"]["commit"], mirror("rev-parse", "--absolute-git-dir")
     with tempfile.TemporaryDirectory() as at:
         # An index beside the mirror, which has none. git changes one only where there is a work tree, so it gets a folder that stays empty
         apart = {"GIT_INDEX_FILE": f"{at}/index", "GIT_DIR": where, "GIT_WORK_TREE": at}
@@ -115,8 +114,8 @@ def merged(base, new):
 
         def with_factory(version, config):
             git("read-tree", base)
-            without(path for path in git("ls-tree", "-r", "-z", "--name-only", base, "--", *OURS_TOO).split("\0") if path)
-            for there, here in OURS_TOO.items():
+            without(path for path in git("ls-tree", "-r", "-z", "--name-only", base, "--", *GETS).split("\0") if path)
+            for there, here in GETS.items():
                 git("read-tree", f"--prefix={there}/", f"{version}:{here}")
             git("update-index", "--cacheinfo", f"100644,{git('hash-object', '-w', '--stdin', feed=config)},{CONFIG}")
             return git("write-tree")
@@ -140,14 +139,25 @@ def merged(base, new):
             git("read-tree", tree)
             without(gone)
             tree = git("write-tree")
-    return tree, [path for path in sides if path not in gone]
+    why = {path: "the newer version took it out or moved it, and the project had changed it. There are no marks in it" if stages == {"1", "2"} else
+           "both changed the same lines" if {"2", "3"} <= stages else "one side moved it, so look at where it belongs now" for path, stages in sides.items() if path not in gone}
+    # Without a conflict, an agent that is on would be off afterwards, and nobody would know
+    lost = turned_on(ours) & turned_on(before) - turned_on(after)
+    if lost:
+        why[CONFIG] = "; ".join([*filter(None, [why.get(CONFIG)]), f"the newer version has no agent called {' or '.join(sorted(lost))}, and that is on here. If it has another name now, turn that one on with the project's "
+                                 "settings. If not, a person has to say whether the project can do without it"])
+    return tree, why
+
+
+def turned_on(config):
+    return {*tomllib.loads(config).get("agents", {})}
 
 
 def as_here(text, ours):
     """The settings that come with a version of the factory, as they would be here: the agents that are on in `ours` are on, and [upstream] is this project's.
 
     Otherwise each agent that somebody turned on would conflict, because it comes commented out."""
-    on = "|".join(map(re.escape, tomllib.loads(ours).get("agents", {}))) or "(?!)"
+    on = "|".join(map(re.escape, turned_on(ours))) or "(?!)"
     text = re.sub(rf"^# \[agents\.(?:{on})\].*?(?=^\s*$|\Z)", lambda block: re.sub("^# ", "", block[0], flags=re.M), text + "\n", flags=re.S | re.M)
     section = re.compile(r"^\[upstream\].*?(?=^\[|\Z)", re.S | re.M)
     mine = section.search(ours)

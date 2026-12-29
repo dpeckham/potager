@@ -1,6 +1,6 @@
-This project has its own copy of the factory that builds it, in `.factory`, and its skills in `.agents/skills`. A newer version of the factory was merged into it. That is in your checkout, not committed yet. In the files listed below, the project and the newer version changed the same lines.
+This project has its own copy of the factory that builds it, in `.factory`, and its skills in `.agents/skills`. A newer version of the factory was merged into it. That is in your checkout, not committed yet. The files listed below need you, each for the reason beside it.
 
-In each, git's marks show three versions: first the project's, then the one it started from, then the newer one. Keep what both sides meant to do, and take the marks out. If the newer version now does by itself what the project had added, drop the project's. Leave everything else as it was merged. Then commit all of it.
+Where both changed the same lines, git's marks show three versions: first the project's, then the one it started from, then the newer one. Keep what both sides meant to do, and take the marks out. If the newer version now does by itself what the project had added, drop the project's. Leave everything else as it was merged. Then commit all of it.
 
 If both can't be kept, commit nothing, and say what a person has to choose between.
 
