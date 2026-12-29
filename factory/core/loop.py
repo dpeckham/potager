@@ -241,9 +241,9 @@ class Loop:
                                     f"Repair it on {base()}. This shows whether it starts:", ".factory/factory agents --names")]
         # An older loop, as going back can bring, has its queue in a folder that a build may have for itself. It deletes the files
         # there, and stops at a folder. What it runs is the new code all the same, since each run is a process of its own.
-        if (LOCAL / "asked").exists() and re.search(r'^STATE, ASKED = .*LOCAL / "asked"', (HERE / "core" / "loop.py").read_text(), re.M):
-            return [outdated.reason("Each run uses the new one already, but it can't take over, because it would delete what is in .factory/local/asked.", "Move that folder away:",
-                                    "mv .factory/local/asked .factory/local/asked-before")]
+        if re.search(r'^STATE, ASKED = .*LOCAL / "asked"', (HERE / "core" / "loop.py").read_text(), re.M):
+            return [outdated.reason("Each run uses the new one already, but it can't take over, because it is an older one that would delete what is in .factory/local/asked.",
+                                    "It catches up when a newer one lands. To run this one all the same, stop the factory, move that folder away if it is there, and start it again.")]
         return []
 
     def become_new(self, held):

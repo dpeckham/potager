@@ -1,7 +1,6 @@
 """What a factory says when it isn't the newest one on the base branch: where it runs, and on the dashboard."""
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import time
@@ -125,16 +124,17 @@ class Outdated(Case):
         self.says("reloaded")
         self.clears()
 
-    def test_a_new_version_that_cannot_take_over_does_once_the_folder_is_gone(self):
-        kept = self.project / ".factory/local/asked"
-        kept.mkdir()
+    def test_a_new_version_that_cannot_take_over(self):
+        """It is refused also when the folder it would empty isn't there: a build can make that one later."""
         self.start()
         self.says("Ctrl-C stops it")
-        self.land(".factory/core/loop.py", replace=('"loop.json", LOCAL / "loop" / "asked"', '"loop.json", LOCAL / "asked"'))
+        mine, old = '"loop.json", LOCAL / "loop" / "asked"', '"loop.json", LOCAL / "asked"'
+        self.land(".factory/core/loop.py", replace=(mine, old))
         self.says("would delete")
-        self.shows("it can't take over", "mv .factory/local/asked")
-        shutil.move(kept, kept.with_name("asked-before"))
+        self.shows("1 change behind main", "it can't take over", "move that folder away")
+        self.land(".factory/core/loop.py", replace=(old, mine + "  # newer"))
         self.says("reloaded")
+        self.clears()
 
     def test_a_dashboard_by_itself_says_it_and_pulls_nothing(self):
         before = self.sh("git", "rev-parse", "HEAD")

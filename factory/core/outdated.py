@@ -15,7 +15,7 @@ def version():
     return out(["git", "rev-parse", "HEAD:.factory"], PROJECT, check=False).stdout.strip()
 
 
-def reason(why, do, run=""):
+def reason(why, do="", run=""):
     """Why it is behind, what a person does about it, and the command for that, if there is one."""
     return {"why": why, "do": do, "run": run}
 
@@ -71,7 +71,7 @@ def notice(state):
         behind = max(here, missing(state["commit"]) if state and state.get("commit") else [], key=len)  # the loop in memory can be older than the checkout, which each run uses
         found = (reasons(state, bool(here)) if behind else []) + (state or {}).get("hurdles", [])
     except Stuck as stuck:  # no reason to stop: the factory works as it did
-        return {"waits": False, "say": f"It isn't known whether the factory on {MACHINE} is the newest one.", "reasons": [reason(str(stuck), "")]}
+        return {"waits": False, "say": f"It isn't known whether the factory on {MACHINE} is the newest one.", "reasons": [reason(str(stuck))]}
     if not found:  # nothing is new, or the next look pulls it
         return None
     if not behind:  # somebody committed a factory here that isn't on the base branch
