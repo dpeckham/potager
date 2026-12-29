@@ -1,4 +1,5 @@
 #!/bin/sh
 # `ps -p NUMBER -o command=`, for tests in a Mac's sandbox. The real one runs as root, and nothing in there may.
 [ "$1 $3 $4" = "-p -o command=" ] || { echo "this ps knows only -p NUMBER -o command=" >&2; exit 2; }
+export LC_ALL=C  # what other programs were given needn't be text
 pgrep -a -fl . | sed -n "s/^$2 //p" | grep .
