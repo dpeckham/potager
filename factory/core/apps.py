@@ -18,7 +18,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from .basics import APPS, LOCAL, PROJECT, Stuck, client_id, key_of, lock, needs, out, repository, with_setting
+from .basics import APPS, LOCAL, PROJECT, Stuck, client_id, key_of, lock, nameless, needs, out, repository, with_setting
 from .github import SERVER, App, Missing, Refused, ask, install_page
 from .server import Server
 
@@ -40,7 +40,7 @@ class Making:
         elif client_id(who) and not self.key.is_file():
             raise Stuck(f"machine.toml names the {who} already, but its private key isn't at {self.key}. Generate one on the app's page on GitHub, and put it there")
         elif not client_id(who) and self.key.exists():
-            raise Stuck(f"{self.key} is there already, and nothing names the {who} it belongs to. Fill in `{APPS[who]}` under [github] in {LOCAL / 'machine.toml'}, or move the key away")
+            raise Stuck(nameless())
         elif client_id(who):
             try:
                 this = self.app().ask("/app", self.app().proof())
@@ -163,7 +163,7 @@ def take(place):
     """Uses the apps that the person's factory in another project on this machine has. Its keys are copied, so that neither project needs the other."""
     there = Path(place).expanduser().resolve() / ".factory"
     if not client_id("builder", there):
-        raise Stuck(f"{there} doesn't name an app of yours")
+        raise Stuck(f"{there / 'local/machine.toml'} names no app under [github]")
     found = {who: (client_id(who, there), key_of(who, there)) for who in APPS if client_id(who, there)}
     for who, (id, key) in found.items():
         if not key.is_file():

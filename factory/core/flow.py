@@ -18,7 +18,7 @@ import re
 import time
 
 from . import asking, records
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, settings, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, needs, settings, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -98,15 +98,16 @@ OWNERS = {}  # {(name of an app, hour): whose it is}
 
 
 def owner_of(name, hour):
-    """Whose app this is, or nothing if GitHub doesn't tell, as with a private one. That isn't remembered, so that it counts as soon as it is public."""
+    """Whose app this is. GitHub doesn't tell of a private one, but that can only be installed where its owner is, so one that works here belongs to who has the
+    repository. This isn't remembered, because it can be made public."""
     if (name, hour) in OWNERS:
         return OWNERS[name, hour]
     done = gh("api", f"apps/{name}", check=False)
     if done.returncode:
         if re.search(r"HTTP 40[34]", done.stderr) and "rate limit" not in done.stderr.lower():
-            return ""
+            return app().repository.split("/")[0]
         raise Stuck(f"GitHub didn't say whose app {name} is: {last(done.stderr, 300)}")
-    OWNERS[name, hour] = (json.loads(done.stdout).get("owner") or {}).get("login") or ""
+    OWNERS[name, hour] = (json.loads(done.stdout).get("owner") or {}).get("login") or ""  # an enterprise has none
     return OWNERS[name, hour]
 
 
@@ -182,6 +183,20 @@ def said_by_person(said):
     repository that they do, but not of a member who keeps that private, so then it counts only if no app has that name."""
     login = (said.get("author") or {}).get("login")
     return person(login) and (said.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR") or not app_called(login))
+
+
+def signs_in():
+    """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job."""
+    alone = app("approver") is app()
+    for who in ("builder",) if alone else ("builder", "approver"):
+        as_app(who)
+        missing = app(who).lacks(needs(who, alone))
+        if missing:
+            return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
+    builds_for()  # stops if the setting is wrong
+    if not alone and app().name == app("approver").name:
+        return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
+    return ""
 
 
 BY_APP = {}  # {id of a comment: did an app say it?}. That never changes

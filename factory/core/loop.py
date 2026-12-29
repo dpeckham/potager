@@ -259,6 +259,9 @@ class Loop:
                 self.started = (live() or {}).get("started", {})
                 print("reloaded; the new factory runs now", flush=True)
             else:
+                wrong = flow.signs_in()  # somebody just started it, so they can do something about it. A reload has nobody there, and goes on trying
+                if wrong:
+                    raise Stuck(wrong)
                 for old in asked():  # a click was for the factory that ran then
                     old.unlink(missing_ok=True)
             print(f"{PROJECT.name}: {', '.join(agents())}. Ctrl-C stops it.", flush=True)

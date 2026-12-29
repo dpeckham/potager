@@ -267,7 +267,8 @@ def nobody_for(item, machines, kinds):
         return ""
     if ours:
         return f"It needs one machine that is {' and '.join(f'“{kind}”' for kind in sorted(kinds))}" + (f" and builds for {item.requested_by}" if item.requested_by else "") + ", and none is there"
-    return f"It is for {item.requested_by}'s factory, which isn't running. The others build only for who runs them, unless `builds_for` in their machine.toml is \"anyone\""
+    return (f"{item.requested_by} asked for it, and each factory that runs builds only for the person who runs it. It starts when {item.requested_by}'s runs, or when another one has "
+            'builds_for = "anyone" at the top of its .factory/local/machine.toml')
 
 
 def away(kind, machines):

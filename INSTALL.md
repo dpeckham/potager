@@ -43,9 +43,9 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      them for each, and so does `.factory/factory check` for as long as one is missing. They choose *Only select repositories*. Installing an app lets it write to the repository, whatever becomes
      of the person's own access. Tell them that, and what to do
      when the person leaves: uninstall both, and run `git push origin --delete refs/factory-apps/NAME` for each, or `.factory/factory check` goes on naming them.
-   - **The apps have to be public** for that, and so that the factories of others can see whose they are. The ones that `factory apps` makes are. It lets others install them, and
-     gives nobody access to anything of the person's. Everybody can see their names, descriptions and homepages, so none of those may name a private project. One that was made
-     private is made public in its settings on GitHub, under *Advanced*. Look at its homepage before that: older factories put the address of the project there.
+   - **The apps have to be public** for that, as the ones that `factory apps` makes are. Everybody can then see their names, descriptions and homepages, and others can install
+     them, which gives nobody access to anything of the person's. For a person's own repositories a private one will do. It is made public in its settings on GitHub, under
+     *Advanced*. Look at its homepage before that: older factories put the address of the project there.
    - **To make them by hand,** they need no webhook, and these repository permissions. It is under *Settings, Developer settings,
      GitHub Apps* on GitHub:
 
@@ -212,11 +212,10 @@ protected, add `factory/check-pr-intel` to the checks it requires.
 
    If there is a `docs/style-guide/AGENTS.md`, it is now called `STYLE_RULES.md`, which is where the builder looks. Rename it, and what links to it, in a pull request of
    its own: a change can't be to both the factory and the product.
-5. The apps used to be the project's, named in `factory.toml`, and now they are the person's. Where that person runs the factory, move `client_id` and `approver` with their `[github]` from there to
-   `.factory/local/machine.toml` on each machine, before the commit that takes them out of `factory.toml` gets there. If others will run one too, make the apps public, but change
-   their homepage on GitHub first: it is the address of the project they were made in, and everybody can see it then. Move both names, or the factory stops and says so.
-   **A factory now builds and repairs only what the person who runs it asked for.** Where one factory is for a whole team, put `builds_for = "anyone"` in its `machine.toml`, or
-   what the others ask for waits. The dashboard says so. Update every machine before a second person starts one: an older factory doesn't know the apps of others, and can take over their branches.
+5. The apps used to be the project's, named in `factory.toml`, and now they are the person's. Take `[github]` out of `factory.toml`, and put its `client_id` and `approver` in
+   `.factory/local/machine.toml` on each of the person's machines. The factory doesn't start without them, and says what to put there.
+   **A factory now builds and repairs only what the person who runs it asked for.** Where one is for a whole team, put `builds_for = "anyone"` at the top of its `machine.toml`. The
+   dashboard says when something waits for this. Update every machine before a second person starts one: an older factory doesn't know the apps of others, and can take over their branches.
 6. Read what changed in `DESIGN.md` and in this file too, for what a person has to do, and tell them.
 7. Under `[upstream]`, set `version` to the one in the new `factory.toml`, and `commit` to the full hash of what you brought in. Then run
    `.factory/factory agents --names` on the branch, which reads the new settings and needs no keys. Show the person what gets better, and open a pull request

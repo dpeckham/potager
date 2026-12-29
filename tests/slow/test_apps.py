@@ -31,7 +31,7 @@ class Apps(Case):
         self.keys = {"builder": self.local / "github-app.pem", "approver": self.local / "github-approver.pem"}
         for key in self.keys.values():
             key.unlink()
-        self.config.write_text(self.config.read_text().replace(github_app.CLIENT, "").replace(github_app.APPROVER, ""))
+        (self.local / "machine.toml").unlink()
         self.addCleanup(github_app.CODES.clear)
         self.addCleanup(github_app.TROUBLE.clear)
 
@@ -139,16 +139,11 @@ class Apps(Case):
         self.assertEqual({(p.stat().st_mode & 0o777) for p in (*self.keys.values(), self.local / "machine.toml")}, {0o600})
         (self.at / "kept.pem").unlink()
         self.assertIn("the private key of the builder there isn't at", self.run_("apps", "--quiet", "--from", there, code=1))
-        self.assertIn("doesn't name an app of yours", self.run_("apps", "--quiet", "--from", self.at, code=1))
-
-    def test_an_app_that_everybody_has_the_name_of_is_only_theirs_who_have_its_key(self):
-        self.config.write_text(self.config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"'))
-        self.start()
-        self.assertEqual({*self.forms()}, {"builder", "approver"})
+        self.assertIn("names no app under [github]", self.run_("apps", "--quiet", "--from", self.at, code=1))
 
     def test_a_key_is_never_written_over(self):
         self.keys["approver"].write_text("mine")
-        self.assertIn("is there already", self.run_("apps", "--quiet", code=1))
+        self.assertIn("nothing says which GitHub App", self.run_("apps", "--quiet", code=1))
         self.assertEqual(self.keys["approver"].read_text(), "mine")
 
     def test_an_app_without_its_key_is_not_made_again(self):
@@ -237,7 +232,7 @@ class Apps(Case):
     def test_it_says_what_an_app_lacks(self):
         for key in self.keys.values():
             key.write_text(github_app.KEY.read_text())
-        self.config.write_text(self.config.read_text().replace('client_id = ""', f'client_id = "{github_app.CLIENT}"').replace('approver  = ""', f'approver  = "{github_app.APPROVER}"'))
+        self.this_machine()
         self.start("--workflows")
         page = self.get()
         self.assertIn("It lacks permissions: workflows (write)", page)

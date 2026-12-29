@@ -51,8 +51,7 @@ class Case(unittest.TestCase):
         for key in ("github-app.pem", "github-approver.pem"):
             shutil.copy(github_app.KEY, self.project / ".factory/local" / key)
         config = self.project / ".factory/factory.toml"
-        # Where older factories name the apps, so that a test can write machine.toml anew. `test_apps.py` has them where they are now.
-        config.write_text(config.read_text().replace("[numbers]", f'[github]\nclient_id = "{github_app.CLIENT}"\napprover  = "{github_app.APPROVER}"\n\n[numbers]', 1))
+        self.this_machine()
         config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
         self.turn_on()
         if not CAN_CONFINE:
@@ -61,6 +60,10 @@ class Case(unittest.TestCase):
         (self.project / "app").write_text("one\n")
         self.commit("start")
         self.github(issue={"7": {"title": "Add two"}}, protected=True)
+
+    def this_machine(self, settings="", where=None, approver=True):
+        """Writes machine.toml: these settings, and the apps."""
+        ((where or self.project) / ".factory/local/machine.toml").write_text(f'{settings}\n[github]\nclient_id = "{github_app.CLIENT}"\n' + f'approver = "{github_app.APPROVER}"\n' * approver)
 
     def turn_on(self, *names):
         """Takes the comment marks off these agents, or off all but `keep-it-on-brand`. They come switched off."""

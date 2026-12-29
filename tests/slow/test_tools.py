@@ -56,7 +56,7 @@ class Tools(case.Case):
         for file, text in login.items():
             (self.home / file).write_text(text)
         values = ", ".join(f"{k} = {json.dumps(v)}" for k, v in (env or {}).items())
-        (self.project / ".factory/local/machine.toml").write_text(f"[{tool}]\nenv = {{ {values} }}\n")
+        self.this_machine(f"[{tool}]\nenv = {{ {values} }}\n")
 
     def installed(self, tool):
         """The version mise has, so that a test never downloads one, or "" for one that is only on the PATH."""

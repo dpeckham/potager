@@ -39,10 +39,10 @@ class Flow(case.Case):
         return place
 
     def is_a(self, place, name, *kinds):
-        (place / ".factory/local/machine.toml").write_text(f'name = "{name}"\nis = {json.dumps(kinds)}\n')
+        self.this_machine(f'name = "{name}"\nis = {json.dumps(kinds)}\n', place)
 
     def builds_for_anyone(self):
-        (self.project / ".factory/local/machine.toml").write_text('builds_for = "anyone"\n')
+        self.this_machine('builds_for = "anyone"\n')
 
     def python(self, script, where=None, code=0):
         return self.sh("python3", "-c", "import sys; sys.path.insert(0, '.factory')\n" + script, cwd=where, code=code)
@@ -545,7 +545,7 @@ except basics.Stuck:
         self.assertEqual(self.python(script), "[('build-feature', '7')]")
 
     def test_one_app_is_enough_where_nothing_has_to_be_approved(self):
-        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        self.this_machine(approver=False)
         (self.project / ".factory/local/github-approver.pem").unlink()
         self.github(issue={"7": {"title": "Add two"}})
         self.agent("echo two >> app; keep two")
@@ -553,7 +553,7 @@ except basics.Stuck:
         self.assertEqual((self.pull()["mergedBy"], self.pull().get("reviews")), ("demo-factory", None))
 
     def test_a_merge_that_github_refuses_is_said_and_tried_later(self):
-        self.setting((f'approver  = "{case.github_app.APPROVER}"', 'approver  = ""'))
+        self.this_machine(approver=False)
         (self.project / ".factory/local/github-approver.pem").unlink()
         self.agent("echo two >> app; keep two")
         self.assertIn("approving review is required", self.land())
@@ -957,16 +957,6 @@ sys.exit(run.Run('build-feature', 7).execute())"""
         self.assertEqual(self.github()["issue"]["7"].get("comments", []), [])
         self.assertEqual(self.jobs(), [["build-feature", "7"]])
 
-    def test_an_app_counts_as_soon_as_it_is_public(self):
-        self.with_erin(bots={"erin-builder": ""})
-        script = """import json, os
-from core import basics, flow
-basics.refresh()
-print(flow.vouched('erin-builder'))
-db = json.load(open(os.environ['FAKE_GH'])); db['bots'] = {'erin-builder': 'erin'}; json.dump(db, open(os.environ['FAKE_GH'], 'w'))
-print(flow.vouched('erin-builder'))"""
-        self.assertEqual(self.python(script).split(), ["False", "True"])
-
     def test_the_page_says_when_no_one_machine_can_build_it(self):
         self.with_erin(issue={"7": {"title": "Erin's", "author": "erin", "labels": [{"name": "on:intel"}]}})
         hosts = lambda **m: self.python(f"""import json
@@ -984,15 +974,19 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         self.assertEqual(self.jobs(), [["build-feature", "7"]])
 
     def test_an_app_counts_only_while_its_owner_can_write(self):
-        lost = {"people": {"dana": "admin"}}
-        for name, more in {"gone": lost, "private": {"bots": {"erin-builder": ""}}}.items():
-            with self.subTest(name):
-                self.with_erin(**more)
-                self.erin_asks()
-                self.assertEqual(self.jobs(), [["build-feature", "7"]])
-                said = self.run_("check")
-                self.assertIn("erin-builder[bot] works as a factory here too, and isn't listened to", said)
-                self.assertIn("git push origin --delete refs/factory-apps/erin-builder", said)
+        self.with_erin(people={"dana": "admin"})
+        self.erin_asks()
+        self.assertEqual(self.jobs(), [["build-feature", "7"]])
+        said = self.run_("check")
+        self.assertIn("erin-builder[bot] works as a factory here too, and isn't listened to", said)
+        self.assertIn("git push origin --delete refs/factory-apps/erin-builder", said)
+
+    def test_a_private_app_that_works_here_is_the_owners(self):
+        """GitHub installs one only where its owner is, and says nothing else about it."""
+        self.with_erin(bots={"erin-builder": ""})
+        self.erin_asks()
+        self.assertEqual(self.jobs(), [])
+        self.assertNotIn("isn't listened to", self.run_("check"))
 
     def test_an_app_that_never_said_it_works_here_does_not_count(self):
         self.github(people={"dana": "admin", "erin": "write"}, bots={"erin-builder": "erin"}, issue={"7": {"title": "Add two"}})
@@ -1026,10 +1020,10 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         self.assertEqual(self.jobs(), mine)
         self.assertEqual(self.board()["moving"][8], "Next to be built.")  # no machine says that it is there
         self.python("from core import basics, flow; basics.refresh(); flow.report([], 'x')")
-        self.assertIn("It is for erin's factory, which isn't running", self.board()["waiting"][8])
+        self.assertIn('or when another one has builds_for = "anyone"', self.board()["waiting"][8])
         self.builds_for_anyone()
         self.assertEqual(len(self.jobs()), 5)
-        (self.project / ".factory/local/machine.toml").write_text('builds_for = "erin"\n')
+        self.this_machine('builds_for = "erin"\n')
         self.assertIn('is "me" or "anyone"', self.run_("check", code=1))
 
     def test_the_app_of_an_organization_builds_for_everybody(self):
@@ -1047,12 +1041,6 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         self.assertEqual(self.jobs(), [])
         self.builds_for_anyone()
         self.assertEqual(self.jobs(), [["revise-pr", "8"]])
-
-    def test_a_private_app_is_said_where_others_work_too(self):
-        with mock.patch.object(case.github_app, "PRIVATE", {"demo-factory"}):
-            self.assertNotIn("is a private app", self.run_("check"))
-            self.with_erin()
-            self.assertIn("demo-factory[bot] is a private app", self.run_("check"))
 
     # --- several machines
 

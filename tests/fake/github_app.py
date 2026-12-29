@@ -16,7 +16,6 @@ CLIENT, TOKEN, WHO = "Iv-test", "app-token", "demo-factory[bot] <42+demo-factory
 INSTALLED = ("remote", "my.fork")  # the repositories it is on
 ORGANIZATIONS = set()  # the owners of repositories that are one
 OWNER = {"login": "dana", "type": "User"}  # whose apps they are
-PRIVATE = set()  # apps that GitHub shows only to their owner
 TROUBLE = []  # what goes wrong when a code is traded: "502", or seconds that it takes
 CODES = {}  # what a code is worth, once: {code: the app that was made}
 FOLDER = Path(tempfile.mkdtemp())
@@ -59,8 +58,6 @@ class Handler(BaseHTTPRequestHandler):
             code, answer = (200, {"id": 42}) if login == TOKEN else (401, {})
         elif parts[1] == "users" and "%5B" not in self.path:  # anybody can ask what an account is
             code, answer = 200, {"login": parts[2], "type": "Organization" if parts[2] in ORGANIZATIONS else "User"}
-        elif parts[1] == "apps":
-            code, answer = (404, {}) if parts[2] in PRIVATE else (200, {"slug": parts[2]})
         elif not who:
             code, answer = 401, {}
         elif self.path == "/app":

@@ -5,8 +5,7 @@ import sys
 import tempfile
 
 from . import apps, dashboard, flow, phases, records, trials
-from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, app, as_app, folder, machine, mirror, needs, off, out, refresh, settings, sha
-from .github import Missing, Refused, ask
+from .basics import BASE, HERE, LOCAL, PROJECT, Stuck, agents, alive, as_app, folder, machine, mirror, off, out, refresh, settings, sha
 from .loop import Loop
 from .run import Run, summary
 from .work import Work
@@ -81,39 +80,10 @@ def status():
         print(f"{r['at']}  {r['outcome']:<8} {summary(r)}  {r.get('title') or r.get('said', '').split(chr(10))[0][:80]}")
 
 
-def signs_in():
-    """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job."""
-    alone = app("approver") is app()
-    for who in ("builder",) if alone else ("builder", "approver"):
-        as_app(who)
-        missing = app(who).lacks(needs(who, alone))
-        if missing:
-            return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
-    flow.builds_for()  # stops if the setting is wrong
-    if not alone and app().name == app("approver").name:
-        return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
-    return ""
-
-
-def between_factories():
-    """What keeps the factories of several people from knowing each other's work. None of it stops this one."""
-    for name in flow.unrecognised():
-        yield (f"{name}[bot] works as a factory here too, and isn't listened to: its owner can't write to the repository, or it is a private app, of which GitHub doesn't say whose it is. "
-               f"Its owner makes it public. If it shouldn't work here any more, whoever has the repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
-    for who in ("builder", "approver") if len(flow.people()) > 1 else ():
-        name = app(who).name.removesuffix("[bot]")
-        try:
-            ask(f"/apps/{name}")  # as nobody, who sees only what is public
-        except Missing:
-            yield f"{name}[bot] is a private app, so the factories of others here can't know that it is yours. Make it public in its settings on GitHub, under Advanced"
-        except Refused:  # GitHub doesn't say now
-            pass
-
-
 def check():
     work = Work("check")
     try:
-        wrong = signs_in()
+        wrong = flow.signs_in()
         if wrong:
             work.say(wrong)
             return 1
@@ -121,8 +91,9 @@ def check():
             work.say("GitHub names nobody who can write to the repository, so nobody can ask for work. INSTALL.md says who counts")
             return 1
         refresh()
-        for note in between_factories():
-            work.say(note)
+        for name in flow.unrecognised():
+            work.say(f"{name}[bot] works as a factory here too, and isn't listened to, because its owner can't write to the repository. If it shouldn't work here any more, whoever has the "
+                     f"repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
         work.checkout(BASE)
         wrong = work.fast_check()
         work.say(wrong or "the check passes here")
