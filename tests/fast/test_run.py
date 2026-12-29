@@ -9,12 +9,13 @@ import time
 import unittest
 
 RUN = Path(__file__).resolve().parents[1] / "run.py"
-TESTS = """import os, unittest
+TESTS = """import atexit, os, unittest
 class T(unittest.TestCase):
     def test_right(self): pass
     def test_wrong(self): self.assertEqual(1, 2)
     def test_gone(self): os._exit(0)
-    @unittest.skip("not here")
+    def test_late(self): atexit.register(os._exit, 3)
+    @unittest.skip("not\\nhere")
     def test_skipped(self): pass
     @unittest.expectedFailure
     def test_better(self): pass
@@ -35,7 +36,7 @@ class Run(unittest.TestCase):
         return done.returncode, done.stdout + done.stderr
 
     def test_only_what_passes_passes(self):
-        for name, code, said in (("right", 0, "0 failed"), ("wrong", 1, "1 != 2"), ("gone", 1, "ended with 0"), ("skipped", 0, "not here"),
+        for name, code, said in (("right", 0, "0 failed"), ("wrong", 1, "1 != 2"), ("gone", 1, "ended with 0"), ("late", 1, "ended with 3"), ("skipped", 0, "not here"),
                                  ("better", 1, "UNEXPECTED SUCCESS"), ("nothing", 1, "no such tests")):
             with self.subTest(name):
                 ended, told = self.ran(TESTS, "-k", name)

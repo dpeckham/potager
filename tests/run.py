@@ -19,7 +19,7 @@ import time
 import unittest
 
 TESTS = Path(__file__).resolve().parent
-PASSED, SKIPPED = "run.py: passed", "run.py: skipped: "  # a test's last line. Without one it failed, also when its process ended with 0
+PASSED, SKIPPED = "run.py: passed", "run.py: skipped: "  # a test's last line. Without one, or if its process doesn't end with 0, it failed
 GRACE = 20  # seconds that a stopped test has to end what it started
 
 
@@ -44,7 +44,7 @@ def one(name):
     signal.signal(signal.SIGTERM, stop)
     result = unittest.TextTestRunner(stream=sys.stdout).run(unittest.defaultTestLoader.loadTestsFromName(name))
     if result.wasSuccessful():
-        print(f"\n{SKIPPED}{result.skipped[0][1]}" if result.skipped else f"\n{PASSED}")
+        print(f"\n{SKIPPED}{' '.join(result.skipped[0][1].split())}" if result.skipped else f"\n{PASSED}")
 
 
 class Tests:
@@ -54,12 +54,12 @@ class Tests:
         self.running, self.lock, self.stopped = set(), threading.Lock(), False
 
     def run(self, name):
-        """Runs a test beside the others: (what it said, seconds)."""
+        """Runs a test beside the others: (what it said, its last line if that counts, seconds)."""
         start = time.monotonic()
         with tempfile.TemporaryFile("w+", errors="replace") as said:  # not a pipe, which would stay open for as long as anything that the test started
             with self.lock:
                 if self.stopped:
-                    return "stopped", 0
+                    return "stopped", "", 0
                 child = subprocess.Popen([sys.executable, __file__, "--one", name], stdout=said, stderr=subprocess.STDOUT, start_new_session=True)
                 self.running.add(child)
             code = child.wait()
@@ -67,9 +67,10 @@ class Tests:
                 self.running.discard(child)
             said.seek(0)
             text = said.read().strip()
-        if not (text.splitlines() or [""])[-1].startswith((PASSED, SKIPPED)):
-            text += f"\n(its process ended with {code})"
-        return text, time.monotonic() - start
+        end = (text.splitlines() or [""])[-1]
+        if code or not end.startswith((PASSED, SKIPPED)):
+            text, end = f"{text}\n(its process ended with {code})", ""
+        return text, end, time.monotonic() - start
 
     def stop(self):
         with self.lock:
@@ -81,7 +82,7 @@ class Tests:
             try:
                 child.wait(max(0, until - time.monotonic()))
             except subprocess.TimeoutExpired:
-                child.kill()
+                os.killpg(child.pid, signal.SIGKILL)  # with what it started
 
 
 def main():
@@ -107,16 +108,15 @@ def main():
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, stop)
     with ThreadPoolExecutor(asked.j) as pool:
-        running = {pool.submit(tests.run, test.id()): test.id() for test in found}
         try:
+            running = {pool.submit(tests.run, test.id()): test.id() for test in found}
             for done in as_completed(running):
-                name, (text, seconds) = running[done], done.result()
+                name, (text, end, seconds) = running[done], done.result()
                 times.append((seconds, name))
-                end = (text.splitlines() or [""])[-1]
                 if end.startswith(SKIPPED):
                     skipped.append(name)
                     print(f"skipped: {name}: {end.removeprefix(SKIPPED)}", flush=True)
-                elif end != PASSED:
+                elif not end:
                     failed.append(name)
                     print(f"FAIL: {name}\n{text}\n", flush=True)
         except Stopped:
