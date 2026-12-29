@@ -135,6 +135,8 @@ class Apps(Case):
         self.assertEqual(self.named(), (github_app.CLIENT, github_app.APPROVER))
         self.assertIn('name = "mini"  # mine\n', (self.local / "machine.toml").read_text())
         self.assertEqual({(p.stat().st_mode & 0o777) for p in (*self.keys.values(), self.local / "machine.toml")}, {0o600})
+        (self.at / "kept.pem").unlink()
+        self.assertIn("the private key of the builder there isn't at", self.run_("apps", "--quiet", "--from", there, code=1))
         self.assertIn("doesn't name an app of yours", self.run_("apps", "--quiet", "--from", self.at, code=1))
 
     def test_an_app_that_everybody_has_the_name_of_is_only_theirs_who_have_its_key(self):

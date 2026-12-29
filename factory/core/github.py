@@ -81,12 +81,12 @@ class App:
         except Missing:
             raise Missing(f"{this['slug']} isn't installed on {self.repository}. {self.repository.split('/')[0]} installs it at {install_page(this['slug'])}") from None
         given = self.ask(f"/app/installations/{place}/access_tokens", proof, {"repositories": [self.repository.split("/")[1]]})
-        self.token, self.until = given["token"], datetime.datetime.fromisoformat(given["expires_at"]).timestamp()
-        self.may = given.get("permissions", {})
         if not self.name:
             name = f"{this['slug']}[bot]"
-            number = self.ask(f"/users/{urllib.parse.quote(name)}", self.token)["id"]
+            number = self.ask(f"/users/{urllib.parse.quote(name)}", given["token"])["id"]
             self.name, self.email = name, f"{number}+{name}@users.noreply.github.com"  # how GitHub knows whose commit it is
+        self.token, self.until = given["token"], datetime.datetime.fromisoformat(given["expires_at"]).timestamp()  # last: with these it counts as signed in
+        self.may = given.get("permissions", {})
 
     def lacks(self, needs):
         """Which of these permissions it wasn't given: {name: "read" or "write"}."""

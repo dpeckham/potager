@@ -165,6 +165,8 @@ def take(place):
         raise Stuck(f"{there} doesn't name an app of yours")
     found = {who: (client_id(who, there), key_of(who, there)) for who in APPS if client_id(who, there)}
     for who, (id, key) in found.items():
+        if not key.is_file():
+            raise Stuck(f"the private key of the {who} there isn't at {key}. Put it there first")
         if client_id(who) not in ("", id) or key_of(who).exists() and key_of(who).read_text() != key.read_text():
             raise Stuck(f"another {who} is here already. Take it out of {LOCAL / 'machine.toml'}, and move {key_of(who)} away")
     for who, (id, key) in found.items():

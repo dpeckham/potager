@@ -108,13 +108,13 @@ def owner_of(name, hour):
 def builds_for():
     """Whose requests this machine builds and repairs: the name of one person, in small letters, or nothing for everybody's.
 
-    That uses the subscription of whoever runs it, so it is only theirs until they say otherwise. An app of an organization is nobody's own."""
+    That uses the subscription of whoever runs it, so it is only theirs until they say otherwise. An app of an organization or an enterprise is nobody's own."""
     said = machine().get("builds_for", "me")
     if said not in ("me", "anyone"):
         raise Stuck('`builds_for` in .factory/local/machine.toml is "me" or "anyone"')
     as_app()  # signing in tells whose it is
     owner = app().owner
-    return "" if said == "anyone" or owner.get("type") == "Organization" else owner["login"].lower()
+    return "" if said == "anyone" or owner.get("type") == "Organization" else owner.get("login", "").lower()  # an enterprise has no login
 
 
 def every(address):
@@ -179,16 +179,29 @@ def said_by_person(said):
     return person(login) and (said.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR") or not app_called(login))
 
 
-@functools.lru_cache(maxsize=10000)
-def by_app(id):
-    """Did an app say this? gh gives only the bare name of who did, which can be a person's too."""
-    found = json.loads(gh("api", "graphql", "-f", "query=query($id: ID!) {node(id: $id) {... on Comment {author {__typename}}}}", "-f", f"id={id}"))["data"]["node"]
-    return (found.get("author") or {}).get("__typename") == "Bot"
+BY_APP = {}  # {id of a comment: did an app say it?}. That never changes
+
+
+def named_as_factory(said):
+    """Has who said this the name of one of the factory's apps? gh gives only the bare name, which can be a person's too."""
+    return f"{(said.get('author') or {}).get('login')}[bot]" in bots()
+
+
+def look_up_authors(comments):
+    """Asks GitHub about many comments at once, because each question takes time and some of its quota."""
+    ids = [c["id"] for c in comments if not c.get("viewerDidAuthor") and c.get("id") not in BY_APP and named_as_factory(c)]
+    for at in range(0, len(ids), PAGE):
+        found = json.loads(gh("api", "graphql", "-f", "query=query($ids: [ID!]!) {nodes(ids: $ids) {id ... on Comment {author {__typename}}}}",
+                              *(part for id in ids[at:at + PAGE] for part in ("-f", f"ids[]={id}"))))["data"]["nodes"]
+        BY_APP.update({one["id"]: (one.get("author") or {}).get("__typename") == "Bot" for one in found if one})
 
 
 def said_by_factory(said):
     """Is this comment by one of the factory's apps, whoever runs it? A name or a mark in the text could be anybody's."""
-    return bool(said.get("viewerDidAuthor")) or f"{(said.get('author') or {}).get('login')}[bot]" in bots() and by_app(said["id"])
+    if said.get("viewerDidAuthor"):
+        return True
+    look_up_authors([said])
+    return named_as_factory(said) and BY_APP.get(said["id"], False)
 
 
 def trusted(data):
@@ -366,7 +379,9 @@ def everybodys(kind, state, fields, *more):
 def without_strangers(kind, fields, found):
     found = [d for d in found if trusted(d)]
     # A list stops after a page, and then comments by strangers could push what counts out of sight.
-    return [json.loads(gh(kind, "view", str(d["number"]), "--json", fields)) if any(len(d.get(k) or []) >= PAGE for k in ("comments", "reviews")) else d for d in found]
+    found = [json.loads(gh(kind, "view", str(d["number"]), "--json", fields)) if any(len(d.get(k) or []) >= PAGE for k in ("comments", "reviews")) else d for d in found]
+    look_up_authors([c for d in found for c in d.get("comments") or []])
+    return found
 
 
 def now():
@@ -388,6 +403,12 @@ def merged():
     """What was merged lately and went through the factory. GitHub knows nothing about its older ones to review, and they are left alone."""
     found = [Pull(p) for p in listed("pr", "merged", PULL, "--search", "sort:updated-desc", "--limit", "100")]
     return [p for p in found if p.results and not p.draft]
+
+
+def landed_as(commit):
+    """The pull request that was merged as this commit, of which the start is enough, or nothing if it isn't among the last ones."""
+    found = listed("pr", "merged", PULL, "--search", "sort:updated-desc", "--limit", "100")
+    return next((Pull(p) for p in found if ((p.get("mergeCommit") or {}).get("oid") or "").startswith(commit)), None)
 
 
 def one(number):

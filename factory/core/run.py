@@ -463,8 +463,10 @@ class Run(Work):
             gh("issue", "close", str(self.asked_in.number))
         if pull.branch.startswith("factory/take-out-"):  # not before now, or it would be built on top of what is broken
             title, body = pull.words
+            broke = flow.landed_as(pull.branch.removeprefix("factory/take-out-"))
+            wanted = broke and (broke.issue and self.issue(broke.issue) or broke)
             flow.ask(f"Build again: {title.split('out: ', 1)[-1]}", f"This broke `{base()}`, so it was taken out. Build it again, so that the check passes with it. `git show` still has the commit.\n\n"
-                     f"{body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT))
+                     f"{body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT), wanted.requested_by if wanted else "")
 
     # --- reviews
 
@@ -503,7 +505,7 @@ class Run(Work):
         title, body = story.words
         text = (f"{what}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
                 f"That was for #{story.number}, {hidden(title)}:\n\n{quoted(hidden(plain(body)))}\n\n<!-- factory: found {depth} -->")
-        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.asker)
+        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.requested_by)
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url

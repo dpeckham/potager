@@ -277,6 +277,28 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
         self.assertIn("private key of the factory's GitHub App isn't at", self.build(code=1))
         self.assertEqual((self.main("app"), self.branches()), ("one", ["main"]))
 
+    def test_an_approver_without_its_key_is_not_left_out(self):
+        (self.project / ".factory/local/github-approver.pem").unlink()
+        self.assertIn("github-approver.pem", self.run_("check", code=1))
+
+    def test_a_sign_in_that_broke_off_is_done_again(self):
+        script = """import sys; sys.path.insert(0, '.factory')
+from core import github
+from core.basics import app
+real, broken = github.ask, [1]
+def ask(path, *more):
+    if path.startswith('/users/') and broken:
+        broken.pop()
+        raise github.Refused('away')
+    return real(path, *more)
+github.ask = ask
+try:
+    app().sign_in()
+except github.Refused:
+    app().sign_in()
+print(app().name)"""
+        self.assertEqual(self.sh("python3", "-c", script), "demo-factory[bot]")
+
     @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_what_an_agent_sets_up_in_git_stays_in_the_sandbox(self):
         """git starts the programs that a checkout's own setup names."""

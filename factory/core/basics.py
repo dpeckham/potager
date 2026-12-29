@@ -140,9 +140,11 @@ def key_of(who, here=HERE):
 
 
 def client_id(who, here=HERE):
-    """The app of whoever runs the factory here. An older factory names it in factory.toml, which everybody has, so there it is only theirs who have its key."""
-    named = lambda file: read_toml(here / file).get("github", {}).get(APPS[who], "")
-    return named("local/machine.toml") or (named("factory.toml") if key_of(who, here).is_file() else "")
+    """The app of whoever runs the factory here. An older factory names both in factory.toml, which everybody has, so there they are only theirs who have the
+    builder's key. An approver without a key is still named then: signing in says what is missing, and nothing is merged without it."""
+    mine, everybodys = (read_toml(here / file).get("github", {}) for file in ("local/machine.toml", "factory.toml"))
+    theirs = not mine.get(APPS["builder"]) and key_of("builder", here).is_file()
+    return mine.get(APPS[who]) or (everybodys.get(APPS[who], "") if theirs else "")
 
 
 def needs(who, alone=False):

@@ -894,6 +894,31 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
         self.assertEqual(self.jobs(), [["check-pr", "8"]])
         self.assertNotIn(7, self.board()["moving"])
 
+    def test_who_said_what_is_asked_once_for_everything(self):
+        said = [{"author": {"login": "erin-builder"}, "body": "Noted <!-- by the factory -->", "createdAt": "2026-12-25T00:00:00Z"}]
+        self.with_erin(issue={str(n): {"title": "Add two", "comments": said * 3} for n in range(20, 30)})
+        self.assertEqual(self.jobs(), [])
+        self.assertEqual(self.github()["looked_up"], 1)
+
+    def test_what_is_built_again_is_still_for_who_asked_for_it(self):
+        self.with_erin()
+        commit = self.sh("git", "rev-parse", "HEAD")
+        self.github(**{**self.github(), "issue": {"7": {"title": "Erin's", "author": "erin", "state": "CLOSED"}},
+                       "pr": {"8": {"title": "x", "headRefName": "factory/issue-7", "author": "erin-builder", "state": "MERGED", "mergeCommit": {"oid": commit}, "headRefOid": commit}}})
+        script = f"from core import basics, flow; basics.refresh(); p = flow.landed_as('{commit[:12]}'); print(p.number, p.issue, flow.landed_as('0' * 12))"
+        self.assertEqual(self.python(script), "8 7 None")
+
+    def test_the_page_says_when_no_one_machine_can_build_it(self):
+        self.with_erin(issue={"7": {"title": "Erin's", "author": "erin", "labels": [{"name": "on:intel"}]}})
+        hosts = lambda **m: self.python(f"""import json
+from core import basics, dashboard, flow
+basics.refresh()
+flow.hosts = lambda: {m!r}
+print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) for i in g['items']}}))""")
+        dana = {"is": ["intel"], "for": "dana", "old": 1, "running": []}
+        self.assertIn("one machine that is “intel” and builds for erin, and none is there", json.loads(hosts(a=dana, b={**dana, "is": ["arm"], "for": "erin"}))["7"])
+        self.assertEqual(json.loads(hosts(a=dana, b={**dana, "for": "erin"}))["7"], "Next to be built.")
+
     def test_a_person_with_the_name_of_an_app_is_not_the_factory(self):
         self.with_erin()
         self.erin_asks(person=True)
@@ -949,6 +974,8 @@ elif grep -q "about to be merged" "$FACTORY_RUN_DIR/prompt.md"; then sed s/twoo/
     def test_the_app_of_an_organization_builds_for_everybody(self):
         self.with_erin(issue={"8": {"title": "Erin's", "author": "erin"}})
         with mock.patch.dict(case.github_app.OWNER, type="Organization"):
+            self.assertEqual(self.jobs(), [["build-feature", "8"]])
+        with mock.patch.object(case.github_app, "OWNER", {"slug": "an-enterprise"}):
             self.assertEqual(self.jobs(), [["build-feature", "8"]])
 
     def test_a_machine_repairs_only_for_who_runs_it_and_checks_for_everybody(self):

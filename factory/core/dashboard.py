@@ -209,7 +209,7 @@ def board(now):
         silent = [name for name in held if gone(at[name])]
         busy = ", ".join(sorted({at[name] for name in at if at[name]}))
         absent = [f"{name} needs {missing}" for name in stage.jobs if not at[name] and (missing := away(need(name), machines))]
-        absent += [missing for name in stage.jobs if agents()[name]["when"] == "failed" and not at[name] and (missing := nobody_for(now.issues.get(pull.issue) or pull, machines))]
+        absent = absent or [missing for name in stage.jobs if agents()[name]["when"] == "failed" and not at[name] and (missing := nobody_for(now.issues.get(pull.issue) or pull, machines, {need(name)} - {None}))]
         if silent and silent == held:
             by, branch = at[silent[0]], keys[silent[0]]
             add("waiting", pull, f"{silent[0]} was at work on {'it' if silent[0] in working else 'one of these'} on {by}, last seen {ago(machines[by]['old'])}. {release(branch)}", by, stuck=True, stage=stage)
@@ -244,9 +244,10 @@ def board(now):
         elif not flow.of_kind("issue"):
             add("waiting", item, "No agent that builds is turned on.", stuck=True, pending=True)
         else:
-            absent = [a for a in (away(kind, machines) for kind in sorted({*item.needs, *(need(b) for b in flow.builders(item) if need(b))})) if a]
-            nobody = nobody_for(item, machines)
-            say = f"{nobody}." if nobody else f"Building it needs {', and '.join(absent)}." if absent else "Next to be built."
+            kinds = [{*item.needs, *({need(b)} - {None})} for b in flow.builders(item)]  # one of these is enough
+            absent = [a for a in (away(kind, machines) for kind in sorted(set().union(*kinds))) if a]
+            nobody = not absent and min((nobody_for(item, machines, each) for each in kinds), key=len)
+            say = f"Building it needs {', and '.join(absent)}." if absent else f"{nobody}." if nobody else "Next to be built."
             add("waiting" if nobody or absent else "moving", item, say, stuck=bool(nobody or absent), pending=True)
     names = {"you": "Needs you", "moving": "Moving", "waiting": "Waiting"}
     return [{"key": key, "name": names[key], "items": items} for key, items in groups.items()]
@@ -257,11 +258,14 @@ def ago(seconds):
     return f"{hours / 24:.0f} days ago" if hours >= 48 else f"{hours:.0f} hours ago" if hours >= 2 else f"{hours * 60:.0f} minutes ago"
 
 
-def nobody_for(item, machines):
-    """Why no machine that is there takes this, when each builds only for somebody else. An older factory doesn't say for whom, and builds for everybody."""
+def nobody_for(item, machines, kinds):
+    """Why no machine that is there takes this, when none is all of these kinds and builds for who asked. An older factory doesn't say for whom, and builds for everybody."""
     there = [m for m in machines.values() if m["old"] < flow.AWAY]
-    if not there or any(flow.for_us(item, m.get("for", "")) for m in there):
+    ours = [m for m in there if flow.for_us(item, m.get("for", ""))]
+    if not there or any(kinds <= {*m["is"]} for m in ours):
         return ""
+    if ours:
+        return f"It needs one machine that is {' and '.join(f'“{kind}”' for kind in sorted(kinds))}" + (f" and builds for {item.requested_by}" if item.requested_by else "") + ", and none is there"
     return f"It is for {item.requested_by}'s factory, which isn't running. The others build only for who runs them, unless `builds_for` in their machine.toml is \"anyone\""
 
 
