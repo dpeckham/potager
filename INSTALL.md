@@ -148,6 +148,23 @@ For a person who can write to a repository where `.factory` is already, and want
    ```
    This is for building and for repairs. Everybody whose factory runs shares the checks, the reviews, the merges and what runs on a schedule. Where one of those uses an agent, it is on
    the subscription of whoever's factory gets there first. `.factory/factory run build-feature NUMBER` builds one issue of somebody else's.
+   **Ask which agents may run on their machine too.** What `factory.toml` turns on runs on any machine, unless its `machine.toml` says otherwise:
+   ```toml
+   [agents]
+   update-docs = false      # left to the machines of others
+   ```
+   Or all are off but the ones named, so that one the project adds later doesn't use their subscription either:
+   ```toml
+   [agents]
+   "*"           = false
+   build-feature = true
+   fix-bug       = true
+   revise-pr     = true
+   check-pr      = true
+   merge-pr      = true
+   ```
+   Off means "not on this machine", and not "not needed": a pull request still waits until another machine did a check that is off here, and the dashboard says so when none does it.
+   It can't turn on what `factory.toml` leaves off. A person can still run any agent by hand, with `.factory/factory run NAME` or **Run now**.
 4. **Do steps 8 and 9.** If the person runs another factory on this machine, give this one its own page, as `port = 8701` under `[dashboard]` in `machine.toml`.
 5. **Look at what waits already,** with `.factory/factory status`, before you start it with `.factory/factory`: it begins at once.
 

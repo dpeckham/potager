@@ -84,6 +84,16 @@ def off():
     return sorted(known - {folder(name).name for name in agents()})
 
 
+def not_here():
+    """The agents that this machine doesn't start by itself, because [agents] in machine.toml says so. "*" is for each that isn't named there.
+
+    The project has them all the same: a gate that is off here still has to say yes, on another machine. And a person can run any of them here by hand."""
+    said = machine().get("agents", {})
+    if not all(isinstance(on, bool) for on in said.values()):
+        raise Stuck("under [agents] in .factory/local/machine.toml, each agent is true or false")
+    return {name for name in agents() if not said.get(name, said.get("*", True))}
+
+
 def with_setting(text, table, key, value):
     """The text of a TOML file with one setting changed, and everything a person wrote around it kept."""
     lines = text.splitlines()

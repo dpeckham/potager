@@ -126,7 +126,7 @@ function agentList(){const all=soonest(),clock=all.filter(a=>a.scheduled),rows=a
     el("h3",{textContent:"Agents"}),el("div",{className:"filter",role:"group","aria-label":"Which agents"},Object.keys(SHOW).map(k=>el("button",{textContent:k,"aria-pressed":k==show,onclick:()=>{show=k;try{sessionStorage.setItem("agents",k)}catch{}redraw()}}))),
     problem?el("p",{role:"alert",textContent:problem}):"",
     el("div",{className:"agents"},table(["Agent","Schedule","Last run","Next run",...button?[""]:[]],rows.map(a=>[
-      el("div",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about}),el("div",{className:"soft",textContent:[a.tool?`${a.tool} ${a.model}`.trim():"script",a.alone?"alone":"",a.on?`only on ${a.on}`:""].filter(Boolean).join(" · ")})),
+      el("div",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about}),el("div",{className:"soft",textContent:[a.tool?`${a.tool} ${a.model}`.trim():"script",a.alone?"alone":"",a.on?`only on ${a.on}`:"",a.idle].filter(Boolean).join(" · ")})),
       a.schedule,when(a.last)||"never",nextCell(a),...button?[runButton(a)]:[]])))]}
 const section=(title,note,...kids)=>[el("h2",{textContent:title}),note?el("p",{className:"soft",textContent:note}):"",...kids];
 

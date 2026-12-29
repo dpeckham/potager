@@ -1098,6 +1098,44 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         self.sh("git", "pull", "-q", "origin", "main", cwd=intel)
         self.assertEqual((self.jobs(), self.jobs(intel)), ([["build-feature", "7"]], []))
 
+    def reports(self, where=None):
+        """A machine says that it is there."""
+        self.python("from core import basics, flow; basics.refresh(); flow.report([], basics.MACHINE)", where)
+
+    def test_an_agent_can_be_off_on_one_machine(self):
+        self.setting(('when  = "pull"', 'when  = "pull"\ncheck = "true"'))  # another check than the builder's, which would count for this one
+        self.agent("echo two >> app; keep two")
+        self.build()
+        other = self.another_machine("other")
+        self.this_machine('name = "mine"\n[agents]\ncheck-pr = false\n')
+        self.assertEqual((self.jobs(), self.jobs(other)), ([], [["check-pr", "8"]]))
+        self.reports()
+        self.assertIn("check-pr is turned off on every machine that could do it", self.board()["waiting"][8])
+        self.reports(other)
+        self.assertEqual(self.board()["moving"][8], "Waiting for check-pr.")  # and isn't merged without it
+        self.run_("run", "check-pr", "8")  # by hand it runs here too
+        self.assertEqual(self.jobs(), [["merge-pr", "8"]])
+
+    def test_all_agents_but_some_can_be_off_on_a_machine(self):
+        self.only("build-feature", "review-changes", "update-docs", "measure-it")
+        self.commit("fewer agents")
+        self.github(issue={"7": {"title": "Add two"}})
+        self.this_machine('[agents]\n"*" = false\nbuild-feature = true\n')
+        self.assertEqual(self.looks(), [["build-feature", "7"]])
+        self.assertIn("Off on this machine only, in .factory/local/machine.toml: measure-it, review-changes, update-docs", self.run_("agents", "--names"))
+        self.this_machine("[agents]\nbuild-feature = false\nmeasure-it = false\n")
+        self.assertEqual(self.looks(), [["update-docs"]])
+        self.assertIn("build-feature is turned off on every machine that could do it", self.board()["waiting"][7])
+
+    def test_what_a_machine_says_about_agents_is_checked(self):
+        for said, wrong in {"update-doc = false": "names what isn't an agent here: update-doc", 'update-docs = "off"': "each agent is true or false"}.items():
+            with self.subTest(said):
+                self.this_machine(f"[agents]\n{said}\n")
+                self.assertIn(wrong, self.run_(code=1))
+                self.assertIn(wrong, self.run_("check", code=1))
+        self.this_machine("[agents]\nkeep-it-on-brand = true\n")  # the tests leave that one off
+        self.assertIn("keep-it-on-brand is on in .factory/local/machine.toml, and does nothing", self.run_("check"))
+
     def test_an_issue_on_hold_is_left_alone_until_the_label_is_off(self):
         hold, held = "On hold. Take the label factory:hold off to go on with it.", {"title": "Later", "labels": [{"name": "factory:hold"}, {"name": "factory:urgent"}]}
         self.github(issue={"7": held, "8": {"title": "Now"}})

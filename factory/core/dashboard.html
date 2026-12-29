@@ -175,7 +175,7 @@ function runButton(a){if(!live||!D.live||!a.scheduled)return"";const busy=a.next
 function agentList(){const button=live&&D.live&&D.agents.some(a=>a.scheduled),ran=D.agents.some(a=>a.runs);
   return[problem?el("p",{role:"alert",textContent:problem}):"",
     el("div",{className:"agents"},table(["Agent","Starts","Last run","Now or next",...button?[""]:[]],D.agents.map(a=>{const[main,more]=upNext(a);return[
-      el("div",{},el("b",{textContent:a.name}),el("div",{className:"note",textContent:a.about}),el("div",{className:"note",textContent:[a.tool?`Uses ${a.tool} ${a.model}`.trim():"A script",a.alone?"runs alone":"",a.on?`only on ${a.on}`:"",a.behind?`${plural(a.behind,"change")} not looked at yet`:""].filter(Boolean).join(", ")})),
+      el("div",{},el("b",{textContent:a.name}),el("div",{className:"note",textContent:a.about}),el("div",{className:"note",textContent:[a.tool?`Uses ${a.tool} ${a.model}`.trim():"A script",a.alone?"runs alone":"",a.on?`only on ${a.on}`:"",a.idle,a.behind?`${plural(a.behind,"change")} not looked at yet`:""].filter(Boolean).join(", ")})),
       starts(a),a.last?ago(a.last):"Never",el("div",{},main,more?el("div",{className:"note",textContent:more}):""),...button?[runButton(a)]:[]]}))),
     D.off.length?el("p",{className:"note",textContent:`Off: ${D.off.join(", ")}. Turn them on in .factory/factory.toml.`}):"",
     ran?[el("h3",{textContent:"What they did, last 30 days"}),table(["Agent","#Runs","#Merged","#Found nothing","#Stuck","#Taken out again","#Time","#Cost"],D.agents.filter(a=>a.runs).map(a=>[a.name,a.runs,a.landed,a.nothing,a.stuck,a.undone,time(Math.round(a.seconds)),money(a.cost)]))]:""]}

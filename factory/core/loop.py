@@ -15,7 +15,7 @@ import time
 import uuid
 
 from . import flow, records
-from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, out, refresh, sha, tell, working
+from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, not_here, out, refresh, sha, tell, working
 from .github import Away
 
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
@@ -170,8 +170,9 @@ class Loop:
                 wanted.append(((path.name,), None))
             else:  # the settings changed since
                 path.unlink(missing_ok=True)
+        idle = not_here()
         for name, setup in sorted(known.items(), key=lambda a: not a[1].get("alone")):
-            if setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and ((name,), None) not in wanted and is_due(name, setup["when"], self.started):
+            if name not in idle and setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and ((name,), None) not in wanted and is_due(name, setup["when"], self.started):
                 if not setup.get("alone"):  # reviews go between measuring and the agents that look after something
                     waiting, afterwards = waiting + afterwards, []
                 waiting.append(((name,), None))
