@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import asking, flow, phases, records, trials
-from .basics import BASE, HERE, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
 
@@ -112,6 +112,7 @@ class Run(Work):
 
     def about(self, item):
         """What the record says this run was for."""
+        item.requested_by  # looked up now: once the work is paid for, not getting an answer would lose it. Without it this run hasn't begun
         self.item = item
         self.record.update(number=item.number, title=item.words[0], url=item.url)  # other agents are told what was done
         if not self.pull or not self.pull.agent or self.pull.issue:  # what an agent does by itself, nobody asked for
@@ -173,12 +174,13 @@ class Run(Work):
 
     def work(self):
         refresh()
+        flow.announce()
         kind = self.setup["when"]
         if self.again:
             return self.compare()
         if kind in ("issue", "pull", "failed", "ready", "merged") and not self.number:
             raise SystemExit(f"which one? `factory run {self.name} NUMBER`")
-        self.claim(flow.lock((self.name, *([str(self.number)] if self.number else []))))
+        self.claim(flow.job((self.name, str(self.number))))
         {"issue": self.build, "pull": self.gate, "failed": self.fix, "ready": self.merge, "merged": self.review}.get(kind, self.look_after)()
 
     def make(self, asked, rules):
@@ -217,10 +219,13 @@ class Run(Work):
         """A finished build once more, with a trial's setup."""
         self.item = flow.Item({"number": self.again["number"], "title": self.again["title"], "url": self.again.get("url", ""), "body": "", "comments": []})
         self.record.update({k: self.again[k] for k in ("number", "title", "url") if k in self.again}, trial=self.trial, again=self.again["run"])
-        self.claim(f"trial-{self.trial}-{self.again['number']}")
+        self.claim(flow.Job(f"trial-{self.trial}-{self.again['number']}"))
         self.say(f"#{self.item.number}: {self.item.title}")
         self.checkout(self.again["start"], alone=True)
-        if not self.make(self.again["asked_text"], shared("every-agent", "needs-human")):
+        seen, pictures = LOCAL / "runs" / self.again["run"] / "pictures", self.dir / "pictures"  # an agent can open only its own run's
+        if seen.is_dir():
+            shutil.copytree(seen, pictures, dirs_exist_ok=True)
+        if not self.make(self.again["asked_text"].replace(str(seen), str(pictures)), shared("every-agent", "needs-human")):
             raise Stuck(self.answer or "the agent changed nothing, and didn't say why")
         self.done("compared")
 
@@ -268,10 +273,10 @@ class Run(Work):
         self.open(f"{self.name}: {line}", asking.split(self.answer)[0])  # what it asks a person goes into an issue
 
     def open(self, title, text):
-        """The work takes the place of the claim on its branch, and a pull request is opened from there."""
-        branch, claim = self.claimed
-        commit = self.deliver(branch, claim)
-        self.claimed = (branch, commit)  # so that it goes away again if there is no pull request for it
+        """Publish the branch and give back the job in the same push."""
+        branch = self.branch
+        commit = self.deliver(branch, self.previous, release=True)
+        self.claimed = (f"refs/heads/{branch}", commit)  # so that it goes away again if there is no pull request for it
         self.vouch(commit)
         if self.item:  # before there is a pull request, or this issue would seem to have something new to say about it
             self.tell_issue(f"{self.plainly()}\n\nIt is built. It goes into `{base()}` once it has passed the checks.\n\n{flow.BUILT}", self.item.number)
@@ -340,7 +345,7 @@ class Run(Work):
         asked, rules = self.whole_story(), shared("every-agent", "needs-human")
         if spoke:
             beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
-            wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + "\n".join(beside) if beside else "")) if w)
+            wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + with_pictures("\n".join(beside), self.dir / "pictures") if beside else "")) if w)
         self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
         self.checkout(pull.sha)
         self.record["start"] = self.start
@@ -393,6 +398,7 @@ class Run(Work):
         pull = self.pull
         if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
             return self.catch_up()
+        again_for = self.whose_was_taken_out()  # before it is merged, because after that nothing would do this again
         flow.approve(pull)
         title, body = pull.words
         told = "" if body == flow.LEFT_OUT else plain(body.split("<sub>")[0])
@@ -414,7 +420,14 @@ class Run(Work):
             self.say(f"GitHub didn't merge it: {why}")
             raise SystemExit(NOTHING)
         refresh()
-        self.landed(commit)
+        self.landed(commit, again_for)
+
+    def whose_was_taken_out(self):
+        """Who asked for what this pull request takes out, if it takes something out."""
+        commit = self.pull.branch.removeprefix("factory/take-out-")
+        broke = flow.landed_as(commit) if commit != self.pull.branch else None
+        wanted = broke and (broke.issue and self.issue(broke.issue) or broke)
+        return wanted.requested_by if wanted else ""
 
     def catch_up(self):
         """Merges the newest base into the pull request. git does it alone, in the mirror, so nothing in the work can run. The gates then look at the result."""
@@ -436,7 +449,7 @@ class Run(Work):
         self.say(f"{base()} moved on meanwhile, so it is checked again together with that")
         raise SystemExit(NOTHING)
 
-    def landed(self, commit):
+    def landed(self, commit, again_for):
         """The end of the way. The record is of all the work on it, not only of this last step."""
         pull = self.pull
         mine = [r for r in records.runs() if r.get("pull") == pull.number and not r.get("trial")]
@@ -460,7 +473,7 @@ class Run(Work):
         if pull.branch.startswith("factory/take-out-"):  # not before now, or it would be built on top of what is broken
             title, body = pull.words
             flow.ask(f"Build again: {title.split('out: ', 1)[-1]}", f"This broke `{base()}`, so it was taken out. Build it again, so that the check passes with it. `git show` still has the commit.\n\n"
-                     f"{body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT))
+                     f"{body.replace(OURS, '').replace('<details><summary>', '').replace('</summary>', '').replace('</details>', '')}", (flow.WORK, flow.URGENT), again_for)
 
     # --- reviews
 
@@ -499,7 +512,7 @@ class Run(Work):
         title, body = story.words
         text = (f"{what}\n\n{'It is better taken out again than repaired.' if problem.get('take_out') else ''}\n\nFound in the review of #{pull.number}, which was merged as {pull.merged}. "
                 f"That was for #{story.number}, {hidden(title)}:\n\n{quoted(hidden(plain(body)))}\n\n<!-- factory: found {depth} -->")
-        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.asker)
+        url = flow.ask(problem["title"], text, () if asks else (flow.WORK, *([] if problem.get("take_out") else [flow.BUG]), *([flow.URGENT] if problem.get("serious") else [])), story.requested_by)
         if asks:
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url

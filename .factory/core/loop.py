@@ -16,6 +16,7 @@ import uuid
 
 from . import flow, records
 from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, out, refresh, sha, tell, working
+from .github import Away
 
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
@@ -153,6 +154,7 @@ class Loop:
     def look(self):
         refresh()
         self.newest()
+        flow.announce()
         flow.report([" ".join(what) for what in self.running], self.id)
         known, am, most = agents(), {*machine().get("is", [])}, machine().get("at_once", 2)
         if self.reload or any(known.get(what[0], {}).get("alone") for what in self.running):
@@ -177,7 +179,8 @@ class Loop:
             # What only checks or merges is almost done and somebody waits for it, so there is always room for one of those beside long builds.
             if len(self.running) >= most + quick(what) or quick(what) and len(self.running) >= most and any(quick(w) for w in self.running):
                 continue
-            if what in self.running or flow.lock(what) in now.claims or flow.lock(what) in map(flow.lock, self.running):
+            job = flow.job(what)
+            if now.claims.blocker(job) or any(job.conflicts(flow.job(other)) for other in self.running):
                 continue
             tried = self.tried.get(what)
             if why is not None and tried and tried[0] == why and time.time() - tried[1] < AGAIN:
@@ -257,6 +260,14 @@ class Loop:
                 self.started = (live() or {}).get("started", {})
                 print("reloaded; the new factory runs now", flush=True)
             else:
+                try:  # somebody just started it, so they can do something about what is wrong. A reload has nobody there, and goes on trying
+                    wrong = flow.signs_in()
+                except Stuck as stuck:
+                    if not isinstance(stuck.__cause__, Away):
+                        raise
+                    wrong = ""  # that passes, and the first look says it
+                if wrong:
+                    raise Stuck(wrong)
                 for old in asked():  # a click was for the factory that ran then
                     old.unlink(missing_ok=True)
             print(f"{PROJECT.name}: {', '.join(agents())}. Ctrl-C stops it.", flush=True)

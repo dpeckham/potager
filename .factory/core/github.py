@@ -1,7 +1,7 @@
 """Who the factory is on GitHub: its own app, never the person whose machine this is.
 
-The app's client id is under [github] in factory.toml. Its private key stays on the machine, where agents can't see it. With those it gets a
-token for this repository alone, which is good for an hour and is never written down.
+The app belongs to the person who runs the factory here. Its client id and its private key stay on the machine, where agents can't see them. With those
+it gets a token for this repository alone, which is good for an hour and is never written down.
 """
 import base64
 import datetime
@@ -26,6 +26,10 @@ class Missing(Refused):
     """GitHub doesn't know it, or not yet."""
 
 
+class Away(Refused):
+    """GitHub doesn't answer, or not now. It isn't for a person to mend."""
+
+
 def ask(path, bearer="", body=None, why=None):
     """One question to GitHub. `why` says what an error means here: {code: message}."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "factory", "Content-Type": "application/json"}
@@ -36,23 +40,25 @@ def ask(path, bearer="", body=None, why=None):
         with urllib.request.urlopen(request, timeout=30) as answer:
             return json.load(answer)
     except urllib.error.HTTPError as error:
-        raise (Missing if error.code == 404 else Refused)((why or {}).get(error.code, f"GitHub answered {error.code} to {path}")) from None
+        raise (Missing if error.code == 404 else Away if error.code == 429 or error.code >= 500 else Refused)((why or {}).get(error.code, f"GitHub answered {error.code} to {path}")) from None
     except (OSError, ValueError) as error:
-        raise Refused(f"couldn't reach GitHub: {error}") from None
+        raise Away(f"couldn't reach GitHub: {error}") from None
+
+
+def install_page(slug):
+    return f"{SERVER}/apps/{urllib.parse.quote(slug)}/installations/new"
 
 
 class App:
     def __init__(self, client_id, key, repository):
         self.client_id, self.key, self.repository = client_id, Path(key).expanduser(), repository
-        self.token, self.until, self.name, self.email, self.may = "", 0, "", "", {}
+        self.token, self.until, self.name, self.email, self.may, self.owner = "", 0, "", "", {}, {}
 
     def ask(self, path, bearer, body=None):
         return ask(path, bearer, body, {401: "GitHub doesn't accept the app's key or client id", 404: f"the app isn't installed on {self.repository}"})
 
     def proof(self):
         """That this is the app: a claim signed with its key, good for a few minutes."""
-        if not self.client_id:
-            raise Refused("the factory works as a GitHub App of its own, and `client_id` under [github] in factory.toml doesn't name one yet. `.factory/factory apps` makes it")
         if not self.key.is_file():
             raise Refused(f"the private key of the factory's GitHub App isn't at {self.key}. INSTALL.md says how to get one")
         part = lambda data: base64.urlsafe_b64encode(data).rstrip(b"=")
@@ -70,14 +76,19 @@ class App:
         if time.time() < self.until - 600:
             return
         proof = self.proof()
-        place = self.ask(f"/repos/{self.repository}/installation", proof)["id"]
+        this = self.ask("/app", proof)
+        self.owner = this.get("owner") or {}
+        try:
+            place = self.ask(f"/repos/{self.repository}/installation", proof)["id"]
+        except Missing:
+            raise Missing(f"{this['slug']} isn't installed on {self.repository}. {self.repository.split('/')[0]} installs it at {install_page(this['slug'])}") from None
         given = self.ask(f"/app/installations/{place}/access_tokens", proof, {"repositories": [self.repository.split("/")[1]]})
-        self.token, self.until = given["token"], datetime.datetime.fromisoformat(given["expires_at"]).timestamp()
-        self.may = given.get("permissions", {})
         if not self.name:
-            name = f"{self.ask('/app', proof)['slug']}[bot]"
-            number = self.ask(f"/users/{urllib.parse.quote(name)}", self.token)["id"]
+            name = f"{this['slug']}[bot]"
+            number = self.ask(f"/users/{urllib.parse.quote(name)}", given["token"])["id"]
             self.name, self.email = name, f"{number}+{name}@users.noreply.github.com"  # how GitHub knows whose commit it is
+        self.token, self.until = given["token"], datetime.datetime.fromisoformat(given["expires_at"]).timestamp()  # last: with these it counts as signed in
+        self.may = given.get("permissions", {})
 
     def lacks(self, needs):
         """Which of these permissions it wasn't given: {name: "read" or "write"}."""
