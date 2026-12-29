@@ -196,8 +196,9 @@ def refresh():
         if not MIRROR.is_dir():
             out(["git", "init", "-q", "--bare", MIRROR])
         mirror("config", "remote.origin.url", f"{SERVER}/{app().repository}.git")
-        mirror("fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*",
-               "+refs/factory-hosts/*:refs/factory-hosts/*")
+        mirror("fetch", "-q", "--atomic", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*",
+               "+refs/factory-hosts/*:refs/factory-hosts/*", "+refs/factory-claims/*:refs/factory-claims/*",
+               "+refs/factory-locks/*:refs/factory-locks/*")
     if mirror("rev-parse", "-q", "--verify", BASE, check=False).returncode:
         raise Stuck(f"there is no branch `{base()}` on GitHub; `base` in factory.toml should name the one work lands in")
 

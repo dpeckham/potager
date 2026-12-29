@@ -177,7 +177,8 @@ class Loop:
             # What only checks or merges is almost done and somebody waits for it, so there is always room for one of those beside long builds.
             if len(self.running) >= most + quick(what) or quick(what) and len(self.running) >= most and any(quick(w) for w in self.running):
                 continue
-            if what in self.running or flow.lock(what) in now.claims or flow.lock(what) in map(flow.lock, self.running):
+            job = flow.job(what)
+            if now.claims.blocker(job) or any(job.conflicts(flow.job(other)) for other in self.running):
                 continue
             tried = self.tried.get(what)
             if why is not None and tried and tried[0] == why and time.time() - tried[1] < AGAIN:

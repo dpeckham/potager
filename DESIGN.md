@@ -401,11 +401,17 @@ sandbox for it yet.
 - **Each machine says what it is** in a small private file that isn't committed, which also holds its logins: `is = ["mac", "intel"]`.
 - **Any machine can take any job, unless the job says otherwise:** `on = "intel"`.
 - **An issue can ask for a kind of machine too,** with a label: `on:intel`.
-- **Two machines never do the same job.** A machine claims a job before it starts, by pushing a branch named after it, such as `factory/issue-123`. Git lets only one of
-  them succeed. The finished work takes the claim's place on that branch, and the pull request comes from there. The machines don't need to know about each other, so
-  adding one is starting `factory` on it.
+- **Two machines never do the same job.** A machine claims a job by pushing a hidden Git ref such as `refs/factory-claims/issue-123`.
+  Each claim says which locks it holds. The same atomic push advances `refs/factory-locks/version` from the value the machine saw. If another machine
+  got there first, it checks the locks again. Once the work is ready, one push publishes `factory/issue-123` and takes the claim away.
+- **Readers can share an issue or pull request.** Set `lock = "read"` for independent checks. The default, `"write"`, gives the agent the issue or pull
+  request to itself. Use it for repairs, including reviews that can push a fix. Merging also takes `named_lock = "merge"` so only one merge changes the base at a time.
+- **Agents without an input share** `named_lock = "caretaking"`. Give two agents `named_lock = "documentation"` to let one of them work alongside
+  other caretakers. A lock name can be any nonempty string. It has no effect on the branch name. Separately, `alone = true` keeps the local machine free of other jobs.
 - **Each machine says that it is there,** so the dashboard can tell "waiting for intel, last seen 3 hours ago" from "being built". What a machine was
-  building when it went away is started again when it is back. To let another one start again, delete the branch.
+  building when it went away is started again when it is back. If that run has stopped, another machine can take over once you run
+  `git push origin --delete refs/factory-claims/issue-123` for that job. Update all machines together. New versions respect older branch claims,
+  but older versions cannot see hidden claims.
 - **Numbers are compared only with numbers from the same machine.** Otherwise the product would seem to get slower whenever the older one measured
   it. Both sides of a trial run on the same machine too.
 
