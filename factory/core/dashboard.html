@@ -19,7 +19,8 @@ header{display:flex;justify-content:space-between;align-items:center;gap:24px;ma
 .counting #pie{animation:drain var(--every) linear forwards}.asking #pie{stroke-dashoffset:26.7}.asking #arrow{animation:turn .8s linear infinite}.away #arrow{stroke:var(--warn)}
 @keyframes drain{to{stroke-dashoffset:26.7}}@keyframes turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.counting #pie{animation-timing-function:steps(6)}.asking #arrow{animation:none;opacity:.5}}
-.banner{background:#ffc55c;color:#1b2433;border-radius:8px;padding:18px 24px;margin-bottom:28px}.banner p{max-width:none}.banner code{display:block;margin-top:8px;user-select:all}
+.banner{background:#ffc55c;color:#1b2433;border-radius:8px;padding:18px 24px;margin-bottom:28px}.banner p{max-width:none}.banner code,.newer code{display:block;margin-top:8px;user-select:all}
+.newer{padding:20px 24px;margin-bottom:28px}.newer h2{font-size:18px}.newer details{margin:8px 0}.newer ul{margin:4px 0;padding-left:20px}.newer .go{border:0}.newer .go:disabled{background:var(--wait);color:var(--ink)}
 .ask{background:var(--card);border:2px solid var(--warn);border-radius:12px;padding:24px;margin-bottom:28px}.ask h2{font-size:22px;line-height:1.3}.ask .options~h2{margin-top:20px}
 .from{color:var(--warn-ink)}.options{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
 .options button{flex:1 1 260px;text-align:left;border-width:2px;padding:14px 18px}.options button[aria-pressed=true]{border-color:var(--warn);background:var(--sel)}.options span{display:block;font-size:14px;color:var(--soft)}
@@ -114,7 +115,8 @@ const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.
 const ago=t=>{const s=(Date.now()-new Date(t))/1000;return s<60?"just now":s<3600?`${Math.floor(s/60)} min ago`:s<172800?`${Math.floor(s/3600)} h ago`:when(t)};
 // What a person opened, picked or asked to see stays as it is when the page is drawn again.
 const opened=new Set,picked=new Map;let allDone=false,loading=!D,lost=false,silent="",old=false,shownAt; // `loading`: nothing from GitHub yet, so D is nothing or only what is known without it. `lost`: the factory gave no answer. `silent`: why it can’t tell anything. `old`: GitHub gave none, and what is shown is from `shownAt`
-function take(d){const last=d.board?d:d.before||(D&&D.board?{board:D.board,at:shownAt}:null);old=!d.board;if(last){d.board=last.board;shownAt=last.at}D=d;loading=false;silent=""}
+let posting=false,sent="",refusal=""; // `sent`: the version of the factory that was asked for with a click. `refusal`: why that didn’t work
+function take(d){const last=d.board?d:d.before||(D&&D.board?{board:D.board,at:shownAt}:null);old=!d.board;if(!posting)sent="";if(last){d.board=last.board;shownAt=last.at}D=d;loading=false;silent=""}
 if(D)take(D);
 const fold=(id,title,note,...kids)=>el("details",{id,className:"fold",open:opened.has(id),ontoggle:e=>opened[e.target.open?"add":"delete"](id)},el("summary",{},el("b",{textContent:title}),el("span",{},note)),el("div",{},...kids));
 const items=key=>(D&&D.board||[]).find(g=>g.key==key)?.items||[],everything=()=>["you","moving","waiting"].flatMap(items);
@@ -135,6 +137,21 @@ function banner(){const start=[`To start it, run this ${D?`on ${D.machine}, `:""
 // Why the factory here isn’t the newest one on the base branch, and what to do. Without an answer from GitHub, nobody knows.
 function outdated(){const o=D.outdated;if(!o||loading||lost||silent||old)return"";if(o.waits)return el("p",{className:"note",textContent:o.say});
   return el("section",{className:"banner"},el("p",{},el("b",{textContent:o.say})),o.reasons.map(r=>el("p",{},`${r.why} ${r.do}`,r.run?el("code",{textContent:r.run}):"")))}
+
+// A newer factory: what is new in it, and a button that brings in exactly that one. What needs a person before that is in the notes, so they aren’t folded away.
+function newer(){const u=D.update;if(!u||loading||lost||silent||old)return"";const n=u.new,plainly=s=>s.replaceAll("`","");
+  if(u.coming)return el("p",{className:"note"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` There is an even newer one, ${n.name}. It can be brought in after that.`:"");
+  const command=el("code",{textContent:".factory/factory updates --apply"}),id="news "+n.commit;
+  const how=u.cannot?el("p",{textContent:`It can’t be brought in yet: ${plainly(u.cannot)}.`}):!live||!D.live?el("p",{},`No factory runs on ${D.machine}. To bring it in, run this there in the project’s folder:`,command)
+    :!D.may_update?el("p",{},`Only somebody at ${D.machine} can start this here. To allow it to everybody who can open this page, put others_may_update = true under [dashboard] in .factory/local/machine.toml there. Or run this there in the project’s folder:`,command)
+    :el("button",{className:"go",textContent:sent?"Asking for it…":`Update to ${n.name}`,disabled:!!sent,onclick:()=>bringIn(n)});
+  return el("section",{className:"card newer"},el("h2",{textContent:`There is a newer factory: ${n.name}`}),el("p",{className:"note",textContent:`This project has ${D.factory.version}. What you changed in it stays, and it is checked like any change to the factory.`}),
+    n.notes.map(r=>[el("h3",{textContent:`The notes of ${r.version}`}),el("pre",{textContent:r.text})]),
+    n.news.length?el("details",{id,open:opened.has(id),ontoggle:e=>opened[e.target.open?"add":"delete"](id)},el("summary",{textContent:`What is new: ${plural(n.news.length,"change")}`}),el("ul",{},n.news.map(s=>el("li",{textContent:s})))):"",
+    u.by_hand&&!u.cannot?el("p",{textContent:u.by_hand}):"",refusal?el("p",{role:"alert",textContent:`It couldn’t be asked for: ${plainly(refusal)}.`}):"",how)}
+async function bringIn(n){clicks++;posting=true;sent=n.commit;refusal="";draw();
+  try{const r=await fetch("/api/update/"+n.commit,{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(await r.text()||r.statusText);posting=false;clicks++;refresh()}
+  catch(e){posting=false;sent="";refusal=e.message.replace(/\.$/,"");draw()}}
 
 // What needs a person, with the choices, so that a word is a complete answer.
 function question(i){const choose=i.decisions.filter(d=>d.options.length),key=d=>i.url+JSON.stringify(d),reply=choose.map(d=>d.n+(picked.get(key(d))||"A")).join(", ");
@@ -181,6 +198,7 @@ function agentList(){const button=live&&D.live&&D.agents.some(a=>a.scheduled),ra
     el("div",{className:"agents"},table(["Agent","Starts","Last run","Now or next",...button?[""]:[]],D.agents.map(a=>{const[main,more]=upNext(a);return[
       el("div",{},el("b",{textContent:a.name}),el("div",{className:"note",textContent:a.about}),el("div",{className:"note",textContent:[a.tool?`Uses ${a.tool} ${a.model}`.trim():"A script",a.alone?"runs alone":"",a.on?`only on ${a.on}`:"",{here:"turned off on this machine",everywhere:"turned off, so no machine starts it now"}[a.idle],a.behind?`${plural(a.behind,"change")} not looked at yet`:""].filter(Boolean).join(", ")})),
       starts(a),a.last?ago(a.last):"Never",el("div",{},main,more?el("div",{className:"note",textContent:more}):""),...button?[runButton(a)]:[]]}))),
+    D.factory.version?el("p",{className:"note",textContent:`${D.live?"The factory that runs here is":"The factory here is"} version ${D.factory.version}${D.factory.commit?`, from commit ${D.factory.commit.slice(0,12)}`:""}.${D.factory.unknown?` It isn’t known whether there is a newer one: ${D.factory.unknown.replaceAll("`","")}`:""}`}):"",
     D.off.length?el("p",{className:"note",textContent:`Off: ${D.off.join(", ")}. Turn them on in .factory/factory.toml.`}):"",
     ran?[el("h3",{textContent:"What they did, last 30 days"}),table(["Agent","#Runs","#Merged","#Found nothing","#Stuck","#Taken out again","#Time","#Cost"],D.agents.filter(a=>a.runs).map(a=>[a.name,a.runs,a.landed,a.nothing,a.stuck,a.undone,time(Math.round(a.seconds)),money(a.cost)]))]:""]}
 
@@ -221,7 +239,7 @@ const past=()=>fold("history","History",D.runs.length?plural(D.runs.length,"run"
     el("summary",{},`${r.agent}${r.trial?` (trial ${r.trial})`:""} ${OUTCOME[r.outcome]||r.outcome}: ${r.title||(r.said||"").split("\n")[0].slice(0,110)}`,el("div",{className:"note",textContent:`${when(r.at)}, ${time(Math.round(r.seconds))}${r.cost_usd?", "+money(r.cost_usd):""}`})),
     el("pre",{textContent:r.said||""}),detail(r),el("p",{},r.commit?[commit(r.commit,"The change"),", "]:"",link("What it was told and answered",D.web&&`${D.web}/tree/factory-records/${r.folder}`)))}));
 
-const page=()=>!D?[banner(),lanes()]:[banner(),outdated(),D.board?items("you").map(question):"",lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
+const page=()=>!D?[banner(),lanes()]:[banner(),outdated(),D.board?items("you").map(question):"",newer(),lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
   fold("agents","Agents",`${D.agents.length} on, up to ${D.at_once} at work at once on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
 function draw(){if(D){document.title=D.project+" factory";document.getElementById("name").textContent=D.project+" factory"+(live?"":", as of "+when(D.at))}
   const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.localName=="summary"&&e.parentNode.id||e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;

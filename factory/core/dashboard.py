@@ -1,7 +1,7 @@
 """The page that says what needs a person, what is being worked on and what is done, with the numbers behind it. It keeps nothing: everything is worked out
 from GitHub, git and the records, again and again while somebody looks.
 
-The one thing a person can do on it is press Run now, which leaves a request for the factory that runs here."""
+A person can do two things on it: press Run now, which leaves a request for the factory that runs here, and Update, which asks for a newer factory."""
 import contextlib
 import datetime
 import hashlib
@@ -14,7 +14,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from . import asking, flow, loop, outdated, phases, records, trials
+from . import asking, flow, loop, outdated, phases, records, trials, updates
 from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
 from .server import Server
 
@@ -28,6 +28,7 @@ RECENT = 60  # seconds that the page still opens with the last answer. What need
 
 WHEN = {"issue": ("when asked", "On new issue"), "pull": ("every pull request", "On pull request"), "failed": ("when one is sent back", "On sent back"),
         "ready": ("when every check passed", "On checks passed"), "merged": ("after merge", "After merge"), "main": ("when something lands", "On land")}
+newest = updates.Watch()
 
 
 def gather(github=True, fetched=True):
@@ -84,13 +85,31 @@ def gather(github=True, fetched=True):
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
-            "live": bool(state), "outdated": outdated.notice(state) if github and fetched else None, "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
+            "live": bool(state), "outdated": outdated.notice(state) if github and fetched else None, "factory": factory(state), "update": update(now) if now and fetched else None, "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
             "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), "idle": idle.get(name, ""), **schedule(name, setup, every, state, wanted, now, idle.get(name, ""))} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
             "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
                       "turns": [{k: t.get(k) for k in ("seconds", "phases", "tokens_in", "tokens_cached", "tokens_out", "cost_usd")} for t in r.get("turns", [])]}
                      for r in runs[::-1]]}
+
+
+def factory(state):
+    """Which version runs here, and why it isn't known whether there is a newer one."""
+    up = updates.running(state)
+    return {"version": up.get("version", ""), "commit": up.get("commit", ""), "unknown": newest.wrong}
+
+
+def update(now):
+    """The newer factory that a person can bring in, and the one that is on its way."""
+    issue, (new, _) = updates.open_one(now.issues.values()) if now.issues else None, newest.now()
+    if updates.on_base() != settings().get("upstream", {}).get("commit", ""):  # one just landed, or somebody works on it here, so what is offered isn't about what the project has
+        new = None
+    if not new and not issue:
+        return None
+    return {"new": new and {"name": new["name"], "commit": new["commit"], "news": new["news"], "notes": [{"version": v, "text": text} for v, text in new["notes"]]},
+            "coming": issue and {"number": issue.number, "title": issue.title, "url": issue.url, "commit": updates.asked_for(issue)},
+            "cannot": updates.cannot(), "by_hand": updates.by_hand()}
 
 
 def advise(worse, changes, seen, untested="", unheard=False):
@@ -378,6 +397,20 @@ def run_now(name):
     return 202, "queued"
 
 
+def bring_in(commit):
+    """Asks for the version that a page showed. Returns why not, or nothing."""
+    new = newest.offered.get(commit)
+    if not new:
+        return 409, "the factory started again since this page showed that version. Look at what it shows now, and try again"
+    if not loop.live():
+        return 409, f"no factory runs on {MACHINE}, so nobody would bring it in"
+    try:
+        updates.start(new)
+    except Stuck as stuck:
+        return 409, str(stuck)
+    return 202, "asked for"
+
+
 def page(data, path="/"):
     # "<" is written another way, so that nothing in the records can end the script it sits in
     return PAGES[path].replace("/*VERSION*/", VERSION).replace("/*DATA*/null", json.dumps(data).replace("<", "\\u003c"))
@@ -396,6 +429,7 @@ def answer(path, data):
 def serve(*args):
     if args[:1] == ("--file",):
         refresh()
+        newest.look()
         path = Path(args[1] if len(args) > 1 else "factory-dashboard.html").resolve()
         path.write_text(page({**gather(), "live": False}))  # a file can't ask for anything
         print(path)
@@ -403,6 +437,7 @@ def serve(*args):
     mine = machine().get("dashboard", {})  # `host` is the address others reach this machine at. Without it, only this machine can look
     host, port = mine.get("host", "127.0.0.1"), mine.get("port", 8700)
     names = {"localhost", "127.0.0.1", host, *mine.get("names", [])}
+    own = {"localhost", "127.0.0.1", host} - {*mine.get("names", [])}  # what this machine calls itself. A name under `names` can be a proxy's, which passes on what others ask
     kept, one = {"at": 0.0, "data": None, "clicks": 0, "before": None}, threading.Lock()  # `before` is the last board there was, for when GitHub is away
 
     def latest(oldest):
@@ -438,6 +473,15 @@ def serve(*args):
                 return True
             self.send_error(403, "add this name to `names` under [dashboard] in .factory/local/machine.toml")
 
+        def may_update(self):
+            """Is this somebody at this machine, or may others do it too? A new factory is code that runs here, so not everybody who can look may bring one in.
+
+            Behind a proxy every address is this machine's, so the name and what a proxy adds count too."""
+            if mine.get("others_may_update") is True:
+                return True
+            passed_on = any(self.headers.get(name) for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via"))
+            return self.client_address[0] == self.connection.getsockname()[0] and self.headers.get("Host", "").rsplit(":", 1)[0] in own and not passed_on
+
         def do_POST(self):
             if not self.known():
                 return
@@ -445,9 +489,15 @@ def serve(*args):
             if self.headers.get("X-Factory") != "run":
                 return self.send_error(403)
             parts = self.path.strip("/").split("/")
-            code, why = run_now(urllib.parse.unquote(parts[2])) if len(parts) == 3 and parts[:2] == ["api", "run"] else (404, "nothing is there")
-            if code != 202:
-                return self.send_error(code, why)
+            what = parts[1] if len(parts) == 3 and parts[0] == "api" else ""
+            if what == "update":
+                code, why = bring_in(parts[2]) if self.may_update() else (403, f"only somebody at {MACHINE} itself can do this")
+                if code != 202:
+                    return self.give(code, "text/plain", why)  # it can be long, which has no place in the first line of an answer
+            else:
+                code, why = run_now(urllib.parse.unquote(parts[2])) if what == "run" else (404, "nothing is there")
+                if code != 202:
+                    return self.send_error(code, why)
             kept["clicks"] += 1
             kept["at"] = 0.0  # so that the next look has it
             self.send_response(code)
@@ -467,7 +517,7 @@ def serve(*args):
                     if path in PAGES:
                         return self.give(503, "text/plain", f"What needs you isn't known. Load this page again to try once more. {stuck}")
                     return self.give(503, "application/json", json.dumps({"stuck": str(stuck)}))
-            found = answer(path, data)
+            found = answer(path, data and {**data, "may_update": self.may_update()})  # about who looks, so it isn't kept with the rest
             if not found:
                 return self.send_error(404)
             self.give(200, *found)

@@ -346,7 +346,7 @@ check = "mise exec -- make test"   # without this, the project's own
 | `factory` | Start what is turned on, and keep going. With nothing on, it says so and stops |
 | `factory agents` | Every agent: which are on, when they run and what they last did, and which are off |
 | `factory run NAME` | Run one agent now. With a number, on that issue or pull request |
-| `factory dashboard` | A web page with what needs a person and where everything else is, step by step, the numbers as graphs, what is in the next release, and what each agent is doing and when it runs next. A scheduled agent can be run now from it: it is queued, and starts when there is room. Its data is at `/api`, for other dashboards and agents |
+| `factory dashboard` | A web page with what needs a person and where everything else is, step by step, the numbers as graphs, what is in the next release, and what each agent is doing and when it runs next. A scheduled agent can be run now from it: it is queued, and starts when there is room. A newer factory can be brought in from it. Its data is at `/api`, for other dashboards and agents |
 | `factory release` | What would be released. With a version, release it |
 | `factory try` | Run the product |
 | `factory check` | Run the fast check on `main` as it is, to see that this machine can do the work |
@@ -438,12 +438,16 @@ the license travels with every copy.
 **To update it:**
 
 1. `factory updates` says whether there is a newer release. With `follow = "latest"` under `[upstream]` it tells of every change, released or not.
-2. When a person says yes, with `factory updates --apply`, the factory files an issue for exactly the version they saw. Whoever builds issues brings it in: git merges the
+   The dashboard says so too, with what is new and the notes of the releases, which say what a person has to do. It looks once an hour.
+2. When a person says yes, with **Update** on the dashboard or `factory updates --apply`, the factory files an issue for exactly the version they saw. Whoever builds issues brings it in: git merges the
    version they started from, their copy and the new one, so what they changed is kept, and that takes no agent.
 3. The agent only settles what git can't. A change that won its trial here is kept, unless the new version does the same thing itself. If both can't be kept, it asks.
 4. The result gets the same check as any other change to the factory.
 
-Nothing updates by itself.
+Only somebody at the machine can press **Update**, unless `others_may_update` under `[dashboard]` in its `machine.toml` is true: a newer factory is code that runs there.
+
+Nothing updates by itself, unless somebody turns on `update-factory`. It does the same without a click, once a day, with a `follow` of its own. A version with notes is left to a
+person, because a script can't tell whether they ask for something. So is one that was asked for before and didn't stay.
 
 ## Out of scope
 

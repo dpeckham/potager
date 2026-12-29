@@ -206,6 +206,22 @@ def as_app(who="builder"):
         raise Stuck(str(refused)) from refused
 
 
+PERSONS = "FACTORY_PERSON"  # how an agent's script, which works as the app, still knows the git setup of whoever runs the factory
+
+
+def persons_git():
+    """That setup, to hand on."""
+    return dumps({k: v for k, v in os.environ.items() if k.startswith(("GIT_", "GH_", "GITHUB_"))})
+
+
+def as_person():
+    """The environment for reading what isn't this project's, where the factory's app has no business. It never waits for a password."""
+    env = dict(os.environ)
+    if PERSONS in env:
+        env = {**{k: v for k, v in env.items() if not k.startswith(("GIT_", "GH_", "GITHUB_"))}, **json.loads(env[PERSONS])}
+    return {**env, "GIT_TERMINAL_PROMPT": "0"}
+
+
 @contextlib.contextmanager
 def lock(name):
     LOCAL.mkdir(exist_ok=True)

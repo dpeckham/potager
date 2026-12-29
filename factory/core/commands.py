@@ -203,17 +203,8 @@ def find_updates(how=""):
 
 def bring_in(new):
     """From the issue to the pull request, here and now. The gates do the rest, on whichever machine."""
-    if not flow.of_kind("issue"):
-        raise Stuck("no agent that builds is on, and that is who brings it in. Turn on build-feature in .factory/factory.toml, commit and push that, and run this again")
-    wrong = flow.signs_in()
-    if wrong:
-        raise Stuck(wrong)
-    refresh()
-    flow.announce()
-    issue, address = updates.open_one(), f"{SERVER}/{app().repository}/pull/"
-    if issue and updates.asked_for(issue) != new["commit"]:
-        raise Stuck(f"another version is being brought in already: {issue.url}. Wait until that has landed, or close it and its pull request, and run this again")
-    number = issue.number if issue else flow.number_in(updates.ask(new))
+    number, issue = updates.start(new)
+    address = f"{SERVER}/{app().repository}/pull/"
     where = f"{SERVER}/{app().repository}/issues/{number}"
     under_way = flow.proposed(flow.everybodys("pr", "open", "number,headRefName,isCrossRepository", "--head", f"factory/issue-{number}")).get(f"factory/issue-{number}")
     if under_way:

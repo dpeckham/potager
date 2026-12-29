@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import asking, flow, phases, records, trials, updates
-from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, refresh, settings, sha, tell
+from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PERSONS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, persons_git, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
 
@@ -77,7 +77,7 @@ class Run(Work):
         if not path.is_file():
             return None
         env = {**as_app(), "FACTORY_RUN_DIR": str(self.dir), "FACTORY_PLACE": str(getattr(self, "place", "")), "FACTORY_AGENT": self.name,
-               "FACTORY_START": getattr(self, "start", "")}
+               "FACTORY_START": getattr(self, "start", ""), PERSONS: persons_git()}
         if self.pull:
             env.update(FACTORY_PULL=str(self.pull.number), FACTORY_COMMIT=self.pull.sha)
         self.child = subprocess.Popen([str(path), *args], cwd=PROJECT, env=env, text=True, stdout=subprocess.PIPE,
