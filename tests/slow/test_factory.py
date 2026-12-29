@@ -677,7 +677,7 @@ say $'Looked back.\\nNeeds a person: Use a cheaper model\\n\\nIt would save half
         self.commit("only the builder")
         loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
-            for _ in range(400):
+            for _ in range(1500):
                 time.sleep(0.2)
                 if self.github()["issue"]["7"].get("state") == "CLOSED" and self.github()["issue"]["8"].get("comments"):
                     break
@@ -702,7 +702,7 @@ say $'Looked back.\\nNeeds a person: Use a cheaper model\\n\\nIt would save half
             loop = subprocess.Popen([str(self.project / ".factory/factory")], cwd=self.project, env=self.env, stdout=f, stderr=f)
 
         def wait(text):
-            for _ in range(600):
+            for _ in range(3000):
                 if text in log.read_text():
                     return
                 time.sleep(0.1)

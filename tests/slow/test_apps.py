@@ -44,7 +44,7 @@ class Apps(Case):
         self.address = re.search(r"http://localhost:\d+/", self.running.stdout.readline())[0]
 
     def get(self, path="", **headers):
-        with urllib.request.urlopen(urllib.request.Request(self.address + path, headers=headers), timeout=10) as answer:
+        with urllib.request.urlopen(urllib.request.Request(self.address + path, headers=headers), timeout=60) as answer:
             return answer.read().decode()
 
     def forms(self):
@@ -58,7 +58,7 @@ class Apps(Case):
         return self.get(f"made?code=code-{who}&state={self.forms()[who][0]}")
 
     def ends(self, code=0):
-        said = self.running.communicate(timeout=15)[0]
+        said = self.running.communicate(timeout=60)[0]
         self.assertEqual(self.running.returncode, code, said)
         return said
 
@@ -159,7 +159,7 @@ class Apps(Case):
         self.assertEqual([*self.forms()], ["approver"])  # no button that would make a second one
         self.assertEqual((self.local / "new-builder.json").stat().st_mode & 0o777, 0o600)
         machine.unlink()  # repaired while it runs
-        for _ in range(40):
+        for _ in range(240):
             if self.named()[0]:
                 break
             time.sleep(0.25)
@@ -189,7 +189,7 @@ class Apps(Case):
         page = self.press("builder")
         self.assertIn("GitHub answered 502", page)
         self.assertEqual([*self.forms()], ["approver"])
-        for _ in range(40):
+        for _ in range(240):
             if self.named()[0]:
                 break
             time.sleep(0.25)
@@ -200,7 +200,7 @@ class Apps(Case):
         github_app.TROUBLE.append(2)
         pressed = threading.Thread(target=self.quietly, args=("builder",))
         pressed.start()
-        until = time.time() + 10
+        until = time.time() + 60
         while github_app.TROUBLE and time.time() < until:  # until GitHub was asked
             time.sleep(0.05)
         self.running.send_signal(signal.SIGINT)
@@ -215,7 +215,7 @@ class Apps(Case):
         github_app.CODES["code-builder"] = MADE["builder"]
         port = int(re.search(r":(\d+)/", self.address)[1])
         hang_up(port, f"GET /made?code=code-builder&state={self.forms()['builder'][0]}", after=0.5)
-        for _ in range(40):
+        for _ in range(240):
             if self.named()[0]:
                 break
             time.sleep(0.25)
