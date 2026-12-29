@@ -15,7 +15,7 @@ import urllib.parse
 import webbrowser
 
 from . import asking, flow, loop, phases, records, trials
-from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, off, refresh, settings, sha, web
+from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
 from .server import Server
 
 # Read when the factory starts, so that they fit this code also after a newer one landed. The second is the page as it was before, for who prefers it.
@@ -78,12 +78,13 @@ def gather(github=True):
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
     untested = head[:9] if full and records.untested(head, full) else ""
+    idle = turned_off()
     return {"version": VERSION, "project": PROJECT.name, "board": shown, "before": None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
             "live": bool(state), "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
-            "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), **schedule(name, setup, every, state, wanted, now)} for name, setup in agents().items()],
+            "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), "idle": idle.get(name, ""), **schedule(name, setup, every, state, wanted, now, idle.get(name, ""))} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
             "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
@@ -176,6 +177,8 @@ def board(now):
     machines, need, claimed = flow.hosts(), lambda name: agents()[name].get("on"), flow.branches()
     hidden = flow.branches(flow.CLAIMS)
     claimed.update(hidden)
+    if all(m["old"] >= flow.AWAY for m in machines.values()):  # before any runs, it says how it would be with this one
+        machines[MACHINE] = {**flow.this_one(), "old": 0}
 
     def release(name):
         if name in hidden:
@@ -209,8 +212,11 @@ def board(now):
         working = [name for name in held if not (several and keys[name] == name)]
         silent = [name for name in held if gone(at[name])]
         busy = ", ".join(sorted({at[name] for name in at if at[name]}))
-        absent = [f"{name} needs {missing}" for name in stage.jobs if not at[name] and (missing := away(need(name), machines))]
-        absent = absent or [missing for name in stage.jobs if agents()[name]["when"] == "failed" and not at[name] and (missing := nobody_for(now.issues.get(pull.issue) or pull, machines, {need(name)} - {None}))]
+        asked = lambda name: (now.issues.get(pull.issue) or pull) if agents()[name]["when"] == "failed" else None  # the rest is done for everybody
+        reasons = [f"{name} needs {missing}" if (missing := away(need(name), machines)) else nobody_for(asked(name), machines, {need(name)} - {None}, name) for name in stage.jobs if not at[name]]
+        absent = [reason for reason in reasons if reason]
+        if len(absent) < len(reasons) and agents()[stage.jobs[0]]["when"] in ("failed", "ready"):  # every gate is needed, but only one of these
+            absent = []
         if silent and silent == held:
             by, branch = at[silent[0]], keys[silent[0]]
             add("waiting", pull, f"{silent[0]} was at work on {'it' if silent[0] in working else 'one of these'} on {by}, last seen {ago(machines[by]['old'])}. {release(branch)}", by, stuck=True, stage=stage)
@@ -245,9 +251,9 @@ def board(now):
         elif not flow.of_kind("issue"):
             add("waiting", item, "No agent that builds is turned on.", stuck=True, pending=True)
         else:
-            kinds = [{*item.needs, *({need(b)} - {None})} for b in flow.builders(item)]  # one of these is enough
-            absent = [a for a in (away(kind, machines) for kind in sorted(set().union(*kinds))) if a]
-            nobody = not absent and min((nobody_for(item, machines, each) for each in kinds), key=len)
+            kinds = {b: {*item.needs, *({need(b)} - {None})} for b in flow.builders(item)}  # one of these is enough
+            absent = [a for a in (away(kind, machines) for kind in sorted(set().union(*kinds.values()))) if a]
+            nobody = not absent and min((nobody_for(item, machines, each, name) for name, each in kinds.items()), key=len)
             say = f"Building it needs {', and '.join(absent)}." if absent else f"{nobody}." if nobody else "Next to be built."
             add("waiting" if nobody or absent else "moving", item, say, stuck=bool(nobody or absent), pending=True)
     names = {"you": "Needs you", "moving": "Moving", "waiting": "Waiting"}
@@ -259,12 +265,16 @@ def ago(seconds):
     return f"{hours / 24:.0f} days ago" if hours >= 48 else f"{hours:.0f} hours ago" if hours >= 2 else f"{hours * 60:.0f} minutes ago"
 
 
-def nobody_for(item, machines, kinds):
-    """Why no machine that is there takes this, when none is all of these kinds and builds for who asked. An older factory doesn't say for whom, and builds for everybody."""
+def nobody_for(item, machines, kinds, name):
+    """Why no machine that is there takes this, when none is all of these kinds, builds for who asked and has the agent on. Without an `item` it is done for everybody.
+    An older factory doesn't say for whom it builds or what is off, and does it all for everybody."""
     there = [m for m in machines.values() if m["old"] < flow.AWAY]
-    ours = [m for m in there if flow.for_us(item, m.get("for", ""))]
-    if not there or any(kinds <= {*m["is"]} for m in ours):
+    ours = [m for m in there if not item or flow.for_us(item, m.get("for", ""))]
+    able = [m for m in ours if kinds <= {*m["is"]}]
+    if any(name not in m.get("off", []) for m in able):
         return ""
+    if able:
+        return f"{name} is turned off on every machine that could do it. To have one do it, turn it on under [agents] in the .factory/local/machine.toml there"
     if ours:
         return f"It needs one machine that is {' and '.join(f'“{kind}”' for kind in sorted(kinds))}" + (f" and builds for {item.requested_by}" if item.requested_by else "") + ", and none is there"
     return (f"{item.requested_by} asked for it, and each factory that runs builds only for the person who runs it. It starts when {item.requested_by}'s runs, or when another one has "
@@ -312,7 +322,19 @@ def about(name, setup, runs, undone):
             "timed": len(timed), "phases": {kind: round(sum(p.get(kind, 0) for p in timed), 1) for kind in phases.PHASES} if timed else None}
 
 
-def schedule(name, setup, every, state, wanted, now):
+def turned_off():
+    """{agent: where it doesn't start by itself}: "here", or "everywhere" if that is so on each machine that is there and that it can run on. Without any, it is about this one."""
+    idle = not_here()
+    there = [m for m in flow.hosts().values() if m["old"] < flow.AWAY] or [{"is": machine().get("is", []), "off": idle}]
+    found = dict.fromkeys(idle, "here")
+    for name, setup in agents().items():
+        fit = [name in m.get("off", []) for m in there if flow.runs_on(setup, {*m["is"]})]
+        if fit and all(fit):
+            found[name] = "everywhere"
+    return found
+
+
+def schedule(name, setup, every, state, wanted, now, idle=""):
     """When an agent runs, and for one that runs by the clock, when next. `state` is what the factory here says, if one runs."""
     when, started = setup["when"], (state or {}).get("started", {})
     words, trigger = WHEN.get(when, (f"every {when}", ""))
@@ -331,6 +353,8 @@ def schedule(name, setup, every, state, wanted, now):
             found["next"] = {"state": "running"}
         elif state and name in wanted:
             found["next"] = {"state": "queued"}
+        elif idle == "everywhere":
+            found["next"] = {"state": "off"}
         elif time.time() >= due:
             found["next"] = {"state": "due", "overdue": round(time.time() - due) if before else None}
         else:

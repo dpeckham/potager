@@ -36,6 +36,10 @@ class NextJob(unittest.TestCase):
         self.assertTrue(self.picked(factory="3dcc7cb"))
         self.assertFalse(self.picked(factory="3dcc7cb", touched_factory=True))
 
+    def test_a_builder_that_is_off_on_this_machine_does_nothing_again(self):
+        with mock.patch.object(trials, "not_here", return_value={"build-feature"}):
+            self.assertFalse(self.picked())
+
     def test_records_with_true_or_false_for_a_version_are_judged_by_their_files(self):
         self.assertTrue(self.picked(factory=False))
         self.assertFalse(self.picked(factory=True, touched_factory=True))
