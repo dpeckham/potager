@@ -18,7 +18,7 @@ import re
 import time
 
 from . import asking, records
-from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, needs, not_here, off, settings, sha, working
+from .basics import BASE, MACHINE, OURS, Stuck, agents, app, as_app, base, builder, gh, hidden, last, machine, mirror, needs, not_here, settings, sha, working
 
 WAITING = "<!-- factory: waits for a person -->"
 FIXED, TIDIED = "<!-- factory: fixed -->", "<!-- factory: fixed by the reviewer -->"  # each time work on a pull request was sent back, and by whom it was fixed
@@ -196,9 +196,6 @@ def signs_in():
         if missing:
             return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
     builds_for(), not_here()  # these stop if a setting is wrong
-    unknown = {*machine().get("agents", {})} - {"*", *agents(), *off()}
-    if unknown:  # with a slip in its name, one that was meant to be off would run
-        return f"[agents] in .factory/local/machine.toml names what isn't an agent here: {', '.join(sorted(unknown))}"
     if not alone and app().name == app("approver").name:
         return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
     return ""

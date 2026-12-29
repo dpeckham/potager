@@ -1122,19 +1122,45 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         self.github(issue={"7": {"title": "Add two"}})
         self.this_machine('[agents]\n"*" = false\nbuild-feature = true\n')
         self.assertEqual(self.looks(), [["build-feature", "7"]])
-        self.assertIn("Off on this machine only, in .factory/local/machine.toml: measure-it, review-changes, update-docs", self.run_("agents", "--names"))
+        self.assertIn("Off on this machine only, in .factory/local/machine.toml: measure-it, review-changes, update-docs", self.run_("agents"))
         self.this_machine("[agents]\nbuild-feature = false\nmeasure-it = false\n")
         self.assertEqual(self.looks(), [["update-docs"]])
         self.assertIn("build-feature is turned off on every machine that could do it", self.board()["waiting"][7])
 
     def test_what_a_machine_says_about_agents_is_checked(self):
-        for said, wrong in {"update-doc = false": "names what isn't an agent here: update-doc", 'update-docs = "off"': "each agent is true or false"}.items():
+        for said, wrong in {"update-doc = false": "update-doc is off under [agents] in .factory/local/machine.toml, and there is no such agent", 'update-docs = "off"': "each agent is true or false"}.items():
             with self.subTest(said):
                 self.this_machine(f"[agents]\n{said}\n")
                 self.assertIn(wrong, self.run_(code=1))
                 self.assertIn(wrong, self.run_("check", code=1))
+                self.assertIn(wrong, self.python("from core.loop import Loop; Loop().look()", code=1))  # also when it was written while the factory runs
+                self.run_("agents", "--names")  # which says whether a new factory starts, and that isn't about this
         self.this_machine("[agents]\nkeep-it-on-brand = true\n")  # the tests leave that one off
         self.assertIn("keep-it-on-brand is on in .factory/local/machine.toml, and does nothing", self.run_("check"))
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text() + '\n# [agents.check-pr-intel]\n# when = "pull"\n')
+        self.this_machine("[agents]\ncheck-pr-intel = false\ngone = true\n")
+        self.run_("agents")  # the project turned that one off, and there never was the other: nothing runs that shouldn't
+
+    def test_the_page_says_where_an_agent_is_off(self):
+        self.setting(('[agents.revise-pr]', '[agents.revise-more]\nabout = "x"\nwhen = "failed"\nfolder = "revise-pr"\ntool = "claude"\n\n[agents.revise-pr]'),
+                     ('[agents.update-docs]', '[agents.docs-intel]\nabout = "x"\nwhen = "1d"\non = "intel"\nfolder = "update-docs"\ntool = "claude"\n\n[agents.update-docs]'))
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.github(**{**self.github(), "statuses": {self.head(): [{"context": "factory/check-pr", "state": "FAILURE", "startedAt": "2026-12-25T00:00:00Z", "description": "no"}]}})
+
+        def seen(**off):
+            """What the page says with one machine for each of these, which has those agents off."""
+            hosts = {kind: {"is": [kind], "for": "dana", "off": names, "old": 1, "running": []} for kind, names in off.items()}
+            return json.loads(self.python(f"""import json
+from core import basics, dashboard, flow
+basics.refresh()
+flow.hosts = lambda: {hosts!r}
+found = dashboard.gather()
+print(json.dumps([[i['stuck'] for g in found['board'] for i in g['items'] if i['number'] == 8], {{a['name']: [a['idle'], a['next']['state']] for a in found['agents']}}]))""").splitlines()[-1])
+        stuck, agents = seen(arm=["revise-pr", "update-docs"], intel=["revise-pr", "docs-intel"])
+        self.assertEqual((stuck, agents["update-docs"], agents["docs-intel"], agents["revise-pr"]), ([False], ["", "due"], ["everywhere", "off"], ["everywhere", "event"]))  # one that repairs is enough
+        self.assertEqual(seen(arm=["revise-pr", "revise-more"])[0], [True])
 
     def test_an_issue_on_hold_is_left_alone_until_the_label_is_off(self):
         hold, held = "On hold. Take the label factory:hold off to go on with it.", {"title": "Later", "labels": [{"name": "factory:hold"}, {"name": "factory:urgent"}]}

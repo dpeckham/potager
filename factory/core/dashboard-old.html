@@ -104,12 +104,13 @@ function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!D.may_fix&&!trie
       d.ways.map(w=>[w.way,w.pulls,w.reviewed,w.problems,w.serious,w.undone,w.pulls?time(Math.round(w.seconds/w.pulls)):"",w.pulls?money(w.cost/w.pulls):""])),
     el("p",{className:"soft",textContent:(tried?`It tried ${plural(tried,"repair")}, and ${d.refused} ${d.refused==1?"was":"were"} refused as not small. `:"It hasn’t tried one yet. ")+"It is worth it while its repairs are found wrong no more often than the others, and take less work than sending things back. Turn it off with may_fix = \"never\" in .factory/factory.toml."})]}
 // Every agent, what starts it and when it starts next. Those that run by the clock can be started by hand, where the factory runs.
-const SHOW={All:()=>true,Scheduled:a=>a.scheduled,"Event-driven":a=>!a.scheduled},ORDER=["running","queued","due","upcoming","event"];
+const SHOW={All:()=>true,Scheduled:a=>a.scheduled,"Event-driven":a=>!a.scheduled},ORDER=["running","queued","due","upcoming","event","off"];
 let show="All";try{const kept=sessionStorage.getItem("agents");if(kept in SHOW)show=kept}catch{}
 const redraw=()=>{const y=scrollY;draw();scrollTo(0,y)};
 const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?`${d}d${h?` ${h}h`:""}`:h?`${h}h${m%60?` ${m%60}m`:""}`:`${m}m`};
 function upNext(a){const n=a.next;
   if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];
+  if(n.state=="off")return["Turned off",""];
   if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];
   if(n.state=="upcoming")return["In "+span((new Date(n.at)-new Date(D.at))/1000),when(n.at)];
   return[n.say,""]}
@@ -121,12 +122,12 @@ async function runNow(a){const was=a.next;a.next={state:"queued"};problem="";red
   catch(e){a.next=was;problem=`${a.name} couldn’t be queued: ${e.message}.`;redraw()}}
 function runButton(a){if(!D.live||!a.scheduled)return"";const busy=a.next.state=="running",queued=a.next.state=="queued";
   return el("button",{textContent:busy?"Running…":"Run now",disabled:busy||queued||!a.here,title:a.here?"":`Runs only on a machine that is ${a.on}`,"aria-label":`Run ${a.name} now`,onclick:()=>runNow(a)})}
-function agentList(){const all=soonest(),clock=all.filter(a=>a.scheduled),rows=all.filter(SHOW[show]),button=D.live&&rows.some(a=>a.scheduled);
+function agentList(){const all=soonest(),clock=all.filter(a=>a.scheduled&&a.next.state!="off"),rows=all.filter(SHOW[show]),button=D.live&&rows.some(a=>a.scheduled);
   return[clock.length?[el("h3",{textContent:"Next scheduled runs"}),el("div",{className:"next"},clock.slice(0,4).map(a=>el("div",{},el("b",{textContent:a.name}),nextCell(a))))]:"",
     el("h3",{textContent:"Agents"}),el("div",{className:"filter",role:"group","aria-label":"Which agents"},Object.keys(SHOW).map(k=>el("button",{textContent:k,"aria-pressed":k==show,onclick:()=>{show=k;try{sessionStorage.setItem("agents",k)}catch{}redraw()}}))),
     problem?el("p",{role:"alert",textContent:problem}):"",
     el("div",{className:"agents"},table(["Agent","Schedule","Last run","Next run",...button?[""]:[]],rows.map(a=>[
-      el("div",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about}),el("div",{className:"soft",textContent:[a.tool?`${a.tool} ${a.model}`.trim():"script",a.alone?"alone":"",a.on?`only on ${a.on}`:"",a.idle].filter(Boolean).join(" · ")})),
+      el("div",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about}),el("div",{className:"soft",textContent:[a.tool?`${a.tool} ${a.model}`.trim():"script",a.alone?"alone":"",a.on?`only on ${a.on}`:"",{here:"turned off on this machine",everywhere:"turned off on every machine that runs a factory now"}[a.idle]].filter(Boolean).join(" · ")})),
       a.schedule,when(a.last)||"never",nextCell(a),...button?[runButton(a)]:[]])))]}
 const section=(title,note,...kids)=>[el("h2",{textContent:title}),note?el("p",{className:"soft",textContent:note}):"",...kids];
 

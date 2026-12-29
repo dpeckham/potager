@@ -64,7 +64,7 @@ def show_agents(names=""):
         print(f"{name:<{wide}} {setup['when']:<6} {setup.get('tool') or 'script':<7} {setup['about']}" + (f"\n{'':<{wide}} last: {last['at']} {last['outcome']}" if last else ""))
     if off():
         print(f"Off, until .factory/factory.toml turns them on: {', '.join(off())}")
-    if not_here():
+    if not names and not_here():  # with --names a mistake in machine.toml would count as one of the new factory
         print(f"Off on this machine only, in .factory/local/machine.toml: {', '.join(sorted(not_here()))}")
 
 
@@ -96,7 +96,7 @@ def check():
         for name in flow.unrecognised():
             work.say(f"{name}[bot] works as a factory here too, and isn't listened to, because its owner can't write to the repository. If it shouldn't work here any more, whoever has the "
                      f"repository uninstalls it, and then runs git push origin --delete {flow.ANNOUNCED}{name}")
-        for name in sorted(name for name, on in machine().get("agents", {}).items() if on and name in off()):
+        for name in sorted(name for name, on in machine().get("agents", {}).items() if on and name not in ("*", *agents())):
             work.say(f"{name} is on in .factory/local/machine.toml, and does nothing: whether the project has it is for everybody, so .factory/factory.toml turns it on")
         work.checkout(BASE)
         wrong = work.fast_check()

@@ -91,6 +91,10 @@ def not_here():
     said = machine().get("agents", {})
     if not all(isinstance(on, bool) for on in said.values()):
         raise Stuck("under [agents] in .factory/local/machine.toml, each agent is true or false")
+    known = {"*", *agents(), *off(), *re.findall(r"^[ \t]*#[ \t]*\[agents\.([\w-]+)\]", (HERE / "factory.toml").read_text(), re.M)}  # also those that the project has off
+    unknown = sorted(name for name, on in said.items() if not on and name not in known)
+    if unknown:  # with a slip in its name, or a new one, an agent that was meant to be off would run
+        raise Stuck(f"{', '.join(unknown)} is off under [agents] in .factory/local/machine.toml, and there is no such agent. Give its right name, or take it out. Until then nothing starts here")
     return {name for name in agents() if not said.get(name, said.get("*", True))}
 
 

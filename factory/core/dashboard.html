@@ -165,7 +165,7 @@ function starts(a){if(a.scheduled){const n=a.when.slice(0,-1),unit=CLOCK[a.when.
   return{issue:a.label?`When there is an issue labelled “${a.label}”`:"When there is an issue",pull:"When a pull request is opened or changes",failed:"When a check or review fails, or you comment on a pull request",ready:"When every step has passed",main:`When something lands on ${D.base}`}[a.when]}
 function upNext(a){const n=a.next,on=everything().filter(i=>i.agents.includes(a.name)&&i.steps.some(s=>s.state=="now")).map(i=>i.issue||i.number);
   if(on.length)return["Working on "+on.join(", "),""];if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];if(loading)return[lost||silent?"Not known":"Asking GitHub",""];
-  if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];if(n.state=="upcoming")return["In "+span(Math.max(0,(new Date(n.at)-Date.now())/1000)),when(n.at)];return["",""]}
+  if(n.state=="off")return["Turned off",""];if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];if(n.state=="upcoming")return["In "+span(Math.max(0,(new Date(n.at)-Date.now())/1000)),when(n.at)];return["",""]}
 let problem="",clicks=0,refresh=()=>{}; // an answer that was asked for before a click doesn’t know of it
 async function runNow(a){const was=a.next;clicks++;a.next={state:"queued"};problem="";draw();
   try{const r=await fetch("/api/run/"+encodeURIComponent(a.name),{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(r.statusText);clicks++;refresh()}
@@ -175,7 +175,7 @@ function runButton(a){if(!live||!D.live||!a.scheduled)return"";const busy=a.next
 function agentList(){const button=live&&D.live&&D.agents.some(a=>a.scheduled),ran=D.agents.some(a=>a.runs);
   return[problem?el("p",{role:"alert",textContent:problem}):"",
     el("div",{className:"agents"},table(["Agent","Starts","Last run","Now or next",...button?[""]:[]],D.agents.map(a=>{const[main,more]=upNext(a);return[
-      el("div",{},el("b",{textContent:a.name}),el("div",{className:"note",textContent:a.about}),el("div",{className:"note",textContent:[a.tool?`Uses ${a.tool} ${a.model}`.trim():"A script",a.alone?"runs alone":"",a.on?`only on ${a.on}`:"",a.idle,a.behind?`${plural(a.behind,"change")} not looked at yet`:""].filter(Boolean).join(", ")})),
+      el("div",{},el("b",{textContent:a.name}),el("div",{className:"note",textContent:a.about}),el("div",{className:"note",textContent:[a.tool?`Uses ${a.tool} ${a.model}`.trim():"A script",a.alone?"runs alone":"",a.on?`only on ${a.on}`:"",{here:"turned off on this machine",everywhere:"turned off on every machine that runs a factory now"}[a.idle],a.behind?`${plural(a.behind,"change")} not looked at yet`:""].filter(Boolean).join(", ")})),
       starts(a),a.last?ago(a.last):"Never",el("div",{},main,more?el("div",{className:"note",textContent:more}):""),...button?[runButton(a)]:[]]}))),
     D.off.length?el("p",{className:"note",textContent:`Off: ${D.off.join(", ")}. Turn them on in .factory/factory.toml.`}):"",
     ran?[el("h3",{textContent:"What they did, last 30 days"}),table(["Agent","#Runs","#Merged","#Found nothing","#Stuck","#Taken out again","#Time","#Cost"],D.agents.filter(a=>a.runs).map(a=>[a.name,a.runs,a.landed,a.nothing,a.stuck,a.undone,time(Math.round(a.seconds)),money(a.cost)]))]:""]}
