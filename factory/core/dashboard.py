@@ -177,6 +177,8 @@ def board(now):
     machines, need, claimed = flow.hosts(), lambda name: agents()[name].get("on"), flow.branches()
     hidden = flow.branches(flow.CLAIMS)
     claimed.update(hidden)
+    if all(m["old"] >= flow.AWAY for m in machines.values()):  # before any runs, it says how it would be with this one
+        machines[MACHINE] = {**flow.this_one(), "old": 0}
 
     def release(name):
         if name in hidden:
@@ -266,7 +268,7 @@ def ago(seconds):
 def nobody_for(item, machines, kinds, name):
     """Why no machine that is there takes this, when none is all of these kinds, builds for who asked and has the agent on. Without an `item` it is done for everybody.
     An older factory doesn't say for whom it builds or what is off, and does it all for everybody."""
-    there = [m for m in machines.values() if m["old"] < flow.AWAY] or [flow.this_one()]  # before any runs, it says how it would be with this one
+    there = [m for m in machines.values() if m["old"] < flow.AWAY]
     ours = [m for m in there if not item or flow.for_us(item, m.get("for", ""))]
     able = [m for m in ours if kinds <= {*m["is"]}]
     if any(name not in m.get("off", []) for m in able):

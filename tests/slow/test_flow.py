@@ -1090,6 +1090,8 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
 
     def test_an_issue_or_all_building_can_be_for_one_kind_of_machine(self):
         self.is_a(self.project, "new-mac", "arm")
+        self.github(issue={"7": {"title": "ARM", "labels": [{"name": "on:arm"}]}})
+        self.assertEqual(self.board()["moving"][7], "Next to be built.")  # no machine is there yet, so it is about this one
         intel = self.another_machine("old-mac", "intel")
         self.github(issue={"7": {"title": "Any"}, "8": {"title": "Intel", "labels": [{"name": "on:intel"}]}})
         self.assertEqual((self.jobs(), self.jobs(intel)), ([["build-feature", "7"]], [["build-feature", "7"], ["build-feature", "8"]]))

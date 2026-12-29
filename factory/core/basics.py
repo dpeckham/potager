@@ -98,6 +98,7 @@ def not_here():
     return {name for name in agents() if not said.get(name, said.get("*", True))}
 
 
+@functools.cache
 def was_agent(name):
     """Did the project have an agent of this name once? Then a person didn't misspell it."""
     return MIRROR.is_dir() and bool(mirror("log", "-1", "--format=%h", "-S", f"[agents.{name}]", BASE, "--", ".factory/factory.toml", check=False).stdout.strip())
