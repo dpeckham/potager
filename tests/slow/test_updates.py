@@ -157,7 +157,7 @@ class BringIn(Case):
         self.run_("updates", "--apply", code=1)
         self.assertIn("Both are at the end.", self.said(*self.github()["issue"]))
         self.assertEqual(len(self.records()[-1]["turns"]), 1)
-        self.assertIn("waits for an answer", self.run_("updates", "--apply", code=1))  # and asks no agent again
+        self.assertIn("It waits for a person", self.run_("updates", "--apply", code=1))  # and asks no agent again
         self.assertEqual(len(self.records()), 1)
 
     def test_what_the_builder_may_change_is_not_about_an_update(self):

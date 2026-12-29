@@ -220,7 +220,7 @@ def bring_in(new):
         print(f"\nIt is in a pull request already: {address}{under_way['number']}")
         return 0
     if issue and not issue.wanted:
-        print(f"\nIt waits for an answer from a person: {where}")
+        print(f"\nIt waits for a person, and {where} says why. Answer there in a comment, also when you repaired what was wrong, and it goes on.")
         return 1
     print(f"\nIt is asked for in {where}", flush=True)
     run = Run(builder(), number)

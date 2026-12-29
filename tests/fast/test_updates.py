@@ -67,6 +67,14 @@ class Updates(Case):
         self.assertIn("The notes of 0.5.0:\nGive the app a permission\n\nThen start it", said)
         self.assertNotIn("The notes of 0.6.0", said)
 
+    def test_a_signature_is_not_part_of_the_notes(self):
+        self.sh("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.at / "key", cwd=self.at)
+        self.land("factory/core.py", "Released")
+        self.sh("git", "-c", "gpg.format=ssh", "-c", f"user.signingKey={self.at}/key", "tag", "-s", "v0.5.0", "-m", "Release 0.5.0", "-m", "Give the app a permission", cwd=self.upstream)
+        said = self.updates(self.start)
+        self.assertIn("Give the app a permission", said)
+        self.assertNotIn("SIGNATURE", said)
+
     def test_how_a_person_likes_lists_shown_makes_no_difference(self):
         self.sh("git", "config", "--global", "column.ui", "always")
         self.land("factory/core.py", "Released", "v0.5.0")

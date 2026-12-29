@@ -58,7 +58,7 @@ def look():
 def message(tag):
     """What a tag says below its first line, without a signature. `tag` is all of it, and then the signature again."""
     text, _, signature = tag.partition("\0")
-    return text.removesuffix(signature).partition("\n")[2].strip() if signature else text.partition("\n")[2].strip()
+    return text.rstrip().removesuffix(signature.rstrip()).partition("\n")[2].strip()
 
 
 def told(new, most=20):
