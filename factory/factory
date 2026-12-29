@@ -13,7 +13,7 @@
   factory apps            make the GitHub Apps that the factory works as, in the browser. --workflows lets agents change .github/workflows
   factory check           run the fast check on main as it is, to see that this machine can
   factory try             bring this folder up to date and run the product
-  factory updates         is there a newer factory?
+  factory updates         is there a newer factory, and what is new in it?
 
 Every setting is in .factory/factory.toml, also when each agent runs and on what. What an agent is told is in .factory/agents/NAME/prompt.md.
 """
