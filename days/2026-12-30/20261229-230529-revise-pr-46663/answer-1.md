@@ -1,0 +1,3 @@
+I fixed the test that failed now and then: it now waits until the factory has finished merging before it makes its own change. The tests for this warning passed three times in a row, as did the quick tests, though the failure only happened occasionally, so those runs alone don't prove it's gone.
+
+You won't notice any difference in the factory or its warning, and there is nothing you need to decide.

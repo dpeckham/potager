@@ -18,3 +18,5 @@
 {"of": "agent", "name": "cost", "agent": "build-feature", "sum": 4.0409, "n": 4}
 {"of": "request", "name": "cost", "sum": 3.2973, "n": 3}
 {"of": "agent", "name": "cost", "agent": "review-changes", "sum": 1.4697, "n": 4}
+{"of": "agent", "name": "minutes", "agent": "revise-pr", "sum": 1.7, "n": 1}
+{"of": "agent", "name": "cost", "agent": "revise-pr", "sum": 0.1047, "n": 1}
