@@ -71,9 +71,29 @@ def machine():
 MACHINE = re.sub(r"[^\w.-]+", "-", os.environ.get("FACTORY_MACHINE") or machine().get("name") or socket.gethostname())
 
 
+WAYS = {"tool", "model", "effort"}  # how an agent's work is done, and not what it is or when it is good enough
+
+
+def another_way(setup, said):
+    """An agent's settings with some of them different. A model and an effort belong to a tool, so another tool doesn't get those that were for the first."""
+    if said.get("tool", setup.get("tool")) != setup.get("tool"):
+        lost = {"model", "effort"} | ({"recheck"} if "tool" not in setup.get("recheck", {}) else set())
+        setup = {key: value for key, value in setup.items() if key not in lost}
+    if isinstance(said.get("recheck"), dict):  # `check_way` says so when it is something else
+        said = {**said, "recheck": another_way(setup.get("recheck", {}), said["recheck"])}
+    return {**setup, **said}
+
+
+def changed_here():
+    """What machine.toml has different about agents: {name: settings}."""
+    said = machine().get("agents", {})
+    return {name: how for name, how in said.items() if isinstance(how, dict) and how} if isinstance(said, dict) else {}
+
+
 def agents():
-    """Every agent: its name and its settings."""
-    return settings().get("agents", {})
+    """Every agent: its name and its settings, with what machine.toml has different. `not_here` says whether that can be used."""
+    said = changed_here()
+    return {name: another_way(setup, said.get(name, {})) if setup.get("tool") else setup for name, setup in settings().get("agents", {}).items()}
 
 
 TESTS = {"run-all-tests", "tests"}  # the folder of the agent that runs all the tests. The second is what it was called before
@@ -101,15 +121,32 @@ def off():
 def not_here():
     """The agents that this machine doesn't start by itself, because [agents] in machine.toml says so. "*" is for each that isn't named there.
 
-    The project has them all the same: a gate that is off here still has to say yes, on another machine. And a person can run any of them here by hand."""
+    The project has them all the same: a gate that is off here still has to say yes, on another machine. And a person can run any of them here by hand.
+    This also stops on whatever is wrong in that table."""
     said = machine().get("agents", {})
-    if not isinstance(said, dict) or not all(isinstance(on, bool) for on in said.values()):
-        raise Stuck("[agents] in .factory/local/machine.toml is a table, in which each agent is true or false")
+    if not isinstance(said, dict) or not all(isinstance(how, bool) or isinstance(how, dict) and name != "*" for name, how in said.items()):
+        raise Stuck('[agents] in .factory/local/machine.toml is a table, in which each agent is true or false, or has settings of its own, such as { tool = "claude" }. "*" is true or false')
     known = {"*", *agents(), *off(), *re.findall(r"^[ \t]*#[ \t]*\[agents\.([\w-]+)\]", (HERE / "factory.toml").read_text(), re.M)}  # also those that the project has off
-    unknown = sorted(name for name, on in said.items() if not on and name not in known and not was_agent(name))
-    if unknown:  # with a slip in its name, or a new one, an agent that was meant to be off would run
-        raise Stuck(f"{', '.join(unknown)} is off under [agents] in .factory/local/machine.toml, and there is no such agent. Give its right name, or take it out. Until then nothing starts here")
-    return {name for name in agents() if not said.get(name, said.get("*", True))}
+    unknown = sorted(name for name, how in said.items() if how is not True and name not in known and not was_agent(name))
+    if unknown:  # with a slip in its name, or a new one, an agent would run that was meant to be off, or to use another tool
+        raise Stuck(f"{', '.join(f'{name} is ' + ('off' if said[name] is False else 'changed') for name in unknown)} under [agents] in .factory/local/machine.toml, and there is no such agent. Give its right name, or take it out. Until then nothing starts here")
+    for name, how in said.items():
+        if isinstance(how, dict):
+            check_way(name, how)
+    return {name for name in agents() if said.get(name, said.get("*", True)) is False}
+
+
+def check_way(name, how):
+    """Stops if machine.toml changes something about this agent that it can't."""
+    where, project = f"{name} under [agents] in .factory/local/machine.toml", settings().get("agents", {}).get(name)
+    if project and not project.get("tool"):
+        raise Stuck(f"{where} is a script, with no tool to change. It can only be true or false")
+    again = how.get("recheck", {})
+    for some, can in ((how, WAYS | {"recheck"}), (again, WAYS)):
+        if not isinstance(some, dict) or not set(some) <= can or not all(isinstance(some[key], str) for key in WAYS & set(some)):
+            raise Stuck(f"{where} can only change {', '.join(sorted(WAYS))}, which are texts, and `recheck`, a table of the same. The rest is the project's, in .factory/factory.toml")
+        if "tool" in some and some["tool"] not in {p.name for p in (HERE / "tools").iterdir() if p.is_file()}:
+            raise Stuck(f"{where} names the tool \"{some['tool']}\", and there is no such launcher in .factory/tools")
 
 
 @functools.cache
