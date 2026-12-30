@@ -60,6 +60,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      | *Workflows*, only if agents may change what is in `.github/workflows` | read and write | read and write |
 
      When an app that is installed already gets more permissions, its owner has to accept that on the installation's page. Until then it doesn't have them.
+     A newer factory can need more. When an app lacks a permission, the factory that runs warns where it runs, on the dashboard and with `notify`, with the pages
+     to do both on, and goes on.
      Both are installed on this repository, with *Install App*.
    - Then they generate a private key for each, and move the files to `.factory/local/github-app.pem` and `.factory/local/github-approver.pem` with `chmod 600`. They
      never go in the chat or in git. To keep them elsewhere, `.factory/local/machine.toml` can say so: `[github]`, `private_key = "~/keys/builder.pem"` and

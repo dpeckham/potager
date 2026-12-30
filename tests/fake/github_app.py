@@ -64,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/app":
             code, answer = 200, {"slug": "demo-factory" if who == CLIENT else "demo-approver", "owner": OWNER}
         elif self.path.split("/")[-2:] in ([name, "installation"] for name in INSTALLED):
-            code, answer = 200, {"id": 5}
+            code, answer = 200, {"id": 5, "account": OWNER, "html_url": "https://github.com/settings/installations/5"}
         elif self.path == "/app/installations/5/access_tokens" and body in ({"repositories": [name]} for name in INSTALLED):
             until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
             code, answer = 201, {"token": TOKEN if who == CLIENT else "approver-token", "expires_at": until.strftime("%Y-%m-%dT%H:%M:%SZ"), "permissions": MAY}

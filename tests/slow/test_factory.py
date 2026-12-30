@@ -297,11 +297,9 @@ with_pictures('https://github.com/user-attachments/assets/1-2', Path(sys.argv[1]
         self.assertIn("`.factory/factory apps` makes it", self.run_(code=1))
         self.assertFalse((self.project / ".factory/local/mirror.git").exists())
 
-    def test_a_start_ends_when_an_app_is_not_installed_or_may_too_little(self):
+    def test_a_start_ends_when_an_app_is_not_installed(self):
         with mock.patch.object(github_app, "INSTALLED", ()):
             self.assertIn("dana installs it at", self.run_(code=1))
-        with mock.patch.dict(github_app.MAY, issues="read"):
-            self.assertIn("lacks permissions on GitHub: issues (write)", self.run_(code=1))
 
     def test_a_start_goes_on_when_github_is_away(self):
         self.env["GITHUB_API_URL"] = "http://127.0.0.1:9"  # nothing answers there
@@ -1000,9 +998,9 @@ for bad in (('a.d', 'x', 'n'), ('a.b', 'x', 'n')):
     def test_the_check_says_what_an_app_lacks(self):
         self.addCleanup(github_app.MAY.update, dict(github_app.MAY))
         del github_app.MAY["statuses"]
-        self.assertIn("demo-factory[bot], the builder, lacks permissions on GitHub: statuses (read).", self.run_("check", code=1))
+        self.assertIn("demo-factory[bot], the builder, lacks a permission on GitHub: commit statuses (read).", self.run_("check", code=1))
         github_app.MAY["statuses"] = "read"
-        self.assertIn("demo-approver[bot], the approver, lacks permissions on GitHub: statuses (write).", self.run_("check", code=1))
+        self.assertIn("demo-approver[bot], the approver, lacks a permission on GitHub: commit statuses (write).", self.run_("check", code=1))
 
     @unittest.skipUnless(CAN_CONFINE, "nested sandbox unavailable")
     def test_a_build_can_keep_a_cache_of_its_own(self):
