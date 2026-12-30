@@ -1,0 +1,5 @@
+{"name": "startup", "value": 158.0, "unit": "ms", "better": "lower", "noise": 20, "group": "Speed", "probe": "suite", "commit": "c662217ce3b076acea7d6dfc2cc60de21f33a50d", "machine": "cremini", "at": "2026-12-30T05:20:15Z"}
+{"name": "fast tests", "value": 59.0, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests", "probe": "suite", "commit": "c662217ce3b076acea7d6dfc2cc60de21f33a50d", "machine": "cremini", "at": "2026-12-30T05:20:15Z"}
+{"name": "slow tests", "value": 249.0, "unit": "tests", "better": "higher", "noise": 0, "group": "Tests", "probe": "suite", "commit": "c662217ce3b076acea7d6dfc2cc60de21f33a50d", "machine": "cremini", "at": "2026-12-30T05:20:15Z"}
+{"name": "fast check", "value": 17.4, "unit": "s", "better": "lower", "noise": 2, "group": "Speed", "probe": "suite", "commit": "c662217ce3b076acea7d6dfc2cc60de21f33a50d", "machine": "cremini", "at": "2026-12-30T05:20:15Z"}
+{"name": "core lines", "value": 4333.0, "unit": "lines", "better": "lower", "noise": 20, "group": "Size", "probe": "suite", "commit": "c662217ce3b076acea7d6dfc2cc60de21f33a50d", "machine": "cremini", "at": "2026-12-30T05:20:15Z"}
