@@ -1,12 +1,12 @@
 {"of": "agent", "name": "minutes", "agent": "build-feature", "sum": 31.45, "n": 5}
 {"of": "agent", "name": "minutes", "agent": "review-changes", "sum": 46.5666, "n": 4}
-{"of": "agent", "name": "minutes", "agent": "merge-pr", "sum": 0.7667, "n": 3}
-{"of": "request", "name": "minutes", "sum": 32.4167, "n": 3}
-{"of": "request", "name": "waited", "sum": 3166.65, "n": 3}
-{"of": "request", "name": "first", "sum": 200, "n": 3}
-{"of": "request", "name": "ai", "sum": 9.1316, "n": 3}
-{"of": "request", "name": "programs", "sum": 23.285, "n": 3}
-{"of": "request", "name": "check", "sum": 0.4067, "n": 3}
+{"of": "agent", "name": "minutes", "agent": "merge-pr", "sum": 1.0, "n": 4}
+{"of": "request", "name": "minutes", "sum": 33.75, "n": 4}
+{"of": "request", "name": "waited", "sum": 3169.7667, "n": 4}
+{"of": "request", "name": "first", "sum": 300, "n": 4}
+{"of": "request", "name": "ai", "sum": 9.6583, "n": 4}
+{"of": "request", "name": "programs", "sum": 24.0917, "n": 4}
+{"of": "request", "name": "check", "sum": 0.4117, "n": 4}
 {"of": "number", "name": "startup", "machine": "cremini", "unit": "ms", "better": "lower", "group": "Speed", "sum": 503.0, "n": 3}
 {"of": "number", "name": "fast tests", "machine": "cremini", "unit": "tests", "better": "higher", "group": "Tests", "sum": 177.0, "n": 3}
 {"of": "number", "name": "slow tests", "machine": "cremini", "unit": "tests", "better": "higher", "group": "Tests", "sum": 752.0, "n": 3}
@@ -16,5 +16,5 @@
 {"of": "agent", "name": "minutes", "agent": "speed-it-up", "sum": 10.1333, "n": 3}
 {"of": "agent", "name": "cost", "agent": "speed-it-up", "sum": 0.681, "n": 3}
 {"of": "agent", "name": "cost", "agent": "build-feature", "sum": 3.0738, "n": 3}
-{"of": "request", "name": "cost", "sum": 3.0573, "n": 2}
+{"of": "request", "name": "cost", "sum": 3.2973, "n": 3}
 {"of": "agent", "name": "cost", "agent": "review-changes", "sum": 1.1591, "n": 3}
