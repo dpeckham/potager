@@ -1,0 +1,3 @@
+When one of the factory's GitHub Apps lacks a permission, you'll now be warned where the factory runs, on the dashboard under what needs you, and once through `notify`, with links for adding and accepting it. The factory now starts anyway (before, it refused to), and the warning disappears by itself once the permission is accepted; `factory check` still fails until then.
+
+I assumed the dashboard only needs to show this while the factory is running, and that noticing a permission taken away mid-run can take up to an hour. There is a picture of the warning in `.git/show`.
