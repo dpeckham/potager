@@ -166,7 +166,7 @@ def start(new):
         raise Stuck(wrong)
     refresh()
     flow.announce()
-    with lock("update"):  # two clicks, or a click and an agent, ask only once on this machine. Of two machines, the second issue finds that the project has it already
+    with lock("update"):  # two clicks, or a click and an agent, ask only once on this machine
         issue = open_one()
         if issue and asked_for(issue) != new["commit"]:
             raise Stuck(f"another version is being brought in already: {issue.url}. Wait until that has landed, or close it and its pull request, and try again")

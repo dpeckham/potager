@@ -140,7 +140,7 @@ function outdated(){const o=D.outdated;if(!o||loading||lost||silent||old)return"
 
 // A newer factory: what is new in it, and a button that brings in exactly that one. What needs a person before that is in the notes, so they aren’t folded away.
 function newer(){const u=D.update;if(!u||loading||lost||silent||old)return"";const n=u.new,plainly=s=>s.replaceAll("`","");
-  if(u.coming)return el("p",{className:"note coming"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` The dashboard follows another one, ${n.name}. If that isn’t in it, it is offered again afterwards.`:"");
+  if(u.coming)return el("p",{className:"note coming"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` ${n.name} was found too. If it isn’t part of this one, it is offered again afterwards.`:"");
   const command=el("code",{textContent:".factory/factory updates --apply"}),id="news "+n.commit;
   const how=u.cannot?el("p",{textContent:`It can’t be brought in yet: ${plainly(u.cannot)}.`}):!live||!D.live?el("p",{},`${live?`No factory runs on ${D.machine}. `:""}To bring it in, run this in the project’s folder on ${D.machine}:`,command)
     :!D.may_update?el("p",{},`Only somebody at ${D.machine} can start this here. To allow it to everybody who can open this page, put others_may_update = true under [dashboard] in .factory/local/machine.toml there. Or run this there in the project’s folder:`,command)
