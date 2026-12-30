@@ -191,8 +191,13 @@ changes = '(?!)'      # nothing
 about = "Does finished jobs again with the setup of a trial, and tells you how it compares. A script that starts the builder"
 when  = "main"
 
+# [agents.update-factory]
+# about  = "Brings in a newer factory without a click. One whose notes ask something of a person is left to the button on the dashboard. A script that asks the builder"
+# when   = "1d"
+# follow = "stable"     # its own, apart from the one at the end of this file: "stable" is releases, "latest" is every change
+
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "7f07a09844581be0fbaf6af4242c3d2580133d04"  # the commit it was copied from
-follow  = "latest"    # what `factory updates` tells you about: "stable" is releases, "latest" is every change, also what nobody has released yet
+commit  = "287fd53f473880fed844ca9a57a9aa453e6fe4f3"  # the commit it was copied from
+follow  = "latest"    # what `factory updates` and the dashboard tell you about: "stable" is releases, "latest" is every change, also what nobody has released yet

@@ -18,6 +18,7 @@ from . import flow, phases
 from .github import ALONE
 from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, alive, app, as_app, gh, lock, machine, mirror, out, refresh,
                      hidden, last, settings, sha)
+from .sandbox import Missing, confined
 
 # All that an agent and the project's own commands inherit from this machine.
 PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
@@ -176,7 +177,11 @@ class Work:
     def git(self, *args, check=True, place=None):
         """git in a checkout. It does what the setup there says, which can be to start a program, and an agent can write that. So it is in the sandbox too."""
         place = place or self.place
-        done = out([*self.shield("--write", place, *(["--read", MIRROR] if args[0] == "fetch" else [])), "git", *SAFE, *args], place, self.env(), check=False)
+        try:  # worked out here, because this is most of what a run starts, and tools/shield is a Python of its own each time
+            line, env = confined(["git", *SAFE, *args], [str(MIRROR)] if args[0] == "fetch" else [], [str(place)], self.env(), place)
+        except Missing as missing:
+            raise Stuck(str(missing)) from None
+        done = out(line, place, env, check=False)
         if check and done.returncode:
             raise Stuck(f"`git {args[0]}` in the checkout failed: {last(done.stderr or done.stdout, 1500)}")
         return done.stdout.strip() if check else done
