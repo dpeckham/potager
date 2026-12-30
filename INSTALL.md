@@ -169,7 +169,7 @@ For a person who can write to a repository where `.factory` is already, and want
    review-changes = { tool = "claude" }   # also `model` and `effort`
    ```
    The agent is on then. With another tool, the project's `model` and `effort` for it don't count here, because they were for the first one. `recheck = { tool = "claude" }` in there
-   changes who looks at what a reviewer repaired. Nothing else about an agent can differ between machines. If the reviewer becomes the same tool as the builder, say so: a second
+   changes who looks at what a reviewer repaired. Nothing else about an agent can differ between machines, and this one then does no trials of it. If the reviewer becomes the same tool as the builder, say so: a second
    tool finds what the first one doesn't.
 
    Off means "not on this machine", and not "not needed": a pull request still waits for a check that is off here, which another machine

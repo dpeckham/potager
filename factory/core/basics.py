@@ -79,13 +79,20 @@ def another_way(setup, said):
     if said.get("tool", setup.get("tool")) != setup.get("tool"):
         lost = {"model", "effort"} | ({"recheck"} if "tool" not in setup.get("recheck", {}) else set())
         setup = {key: value for key, value in setup.items() if key not in lost}
+    if "recheck" in said:
+        said = {**said, "recheck": another_way(setup.get("recheck", {}), said["recheck"])}
     return {**setup, **said}
+
+
+def changed_here():
+    """What machine.toml has different about agents: {name: settings}."""
+    said = machine().get("agents", {})
+    return {name: how for name, how in said.items() if isinstance(how, dict)} if isinstance(said, dict) else {}
 
 
 def agents():
     """Every agent: its name and its settings, with what machine.toml has different. `not_here` says whether that can be used."""
-    here = machine().get("agents", {})
-    said = {name: how for name, how in here.items() if isinstance(how, dict)} if isinstance(here, dict) else {}
+    said = changed_here()
     return {name: another_way(setup, said.get(name, {})) if setup.get("tool") else setup for name, setup in settings().get("agents", {}).items()}
 
 

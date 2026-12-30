@@ -19,6 +19,11 @@ class AnotherWay(unittest.TestCase):
         self.assertEqual(another_way(setup, {"tool": "codex", "effort": "low"}), {**setup, "effort": "low"})
         self.assertEqual(another_way({**setup, "recheck": {"tool": "pi"}}, {"tool": "claude"})["recheck"], {"tool": "pi"})
 
+    def test_a_recheck_keeps_what_is_not_changed(self):
+        setup = {"tool": "codex", "recheck": {"tool": "claude", "model": "large"}}
+        self.assertEqual(another_way(setup, {"recheck": {"effort": "low"}})["recheck"], {"tool": "claude", "model": "large", "effort": "low"})
+        self.assertEqual(another_way(setup, {"recheck": {"tool": "pi"}})["recheck"], {"tool": "pi"})
+
 
 class Proof(unittest.TestCase):
     def proof(self, wins, losses):
@@ -47,6 +52,10 @@ class NextJob(unittest.TestCase):
 
     def test_a_builder_that_is_off_on_this_machine_does_nothing_again(self):
         with mock.patch.object(trials, "not_here", return_value={"build-feature"}):
+            self.assertFalse(self.picked())
+
+    def test_a_builder_with_another_tool_on_this_machine_does_nothing_again(self):
+        with mock.patch.object(trials, "changed_here", return_value={"build-feature": {"tool": "pi"}}):
             self.assertFalse(self.picked())
 
     def test_records_with_true_or_false_for_a_version_are_judged_by_their_files(self):
