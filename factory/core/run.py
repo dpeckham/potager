@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import asking, flow, phases, records, trials, updates
-from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PERSONS, PROJECT, REFUSED, TESTS, Stuck, agents, app, as_app, base, dumps, folder, gh, hidden, last, mirror, objects, off, out, persons_git, refresh, settings, sha, tell
+from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PERSONS, PROJECT, REFUSED, TESTS, Stuck, agents, another_way, app, as_app, base, dumps, folder, gh, hidden, last, mirror, not_here, objects, off, out, persons_git, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
 
@@ -49,6 +49,7 @@ class Run(Work):
             if name in off():
                 raise Stuck(f"{name} is off. [agents.{name}] in .factory/factory.toml turns it on")
             raise Stuck(f"there is no agent called {name}. " + (f"These are on: {', '.join(agents())}" if agents() else "None is on"))
+        not_here()  # a mistake in machine.toml could mean another tool than the person wants
         super().__init__(name)
         self.folder = folder(name)
         self.by_itself, self.asks, self.cant = False, f"{name} asks: ", f"{name} couldn't do its job"  # the titles of its issues
@@ -63,7 +64,7 @@ class Run(Work):
     @staticmethod
     def told(name, trial=None):
         """An agent's settings and prompt, with a trial's in their place, and a mark that changes when either does."""
-        setup = {**agents()[name], **(trials.change(trial) if trial else {})}
+        setup = another_way(agents()[name], trials.change(trial) if trial else {})
         prompt = next((p for p in (HERE / "trials" / (trial or "-") / "prompt.md", folder(name) / "prompt.md") if p.is_file()), None)
         text = prompt.read_text().strip() if prompt else ""
         rules = dumps(settings().get("deny", []))
@@ -516,7 +517,7 @@ class Run(Work):
             return self.review_first(self.name + flow.FIRST)
         pull = self.pull
         own = any(flow.TIDIED in said and OURS in said for _, _, said in pull.said)
-        setup = {**self.setup, **(self.setup.get("recheck", {}) if own else {})}
+        setup = another_way(self.setup, self.setup.get("recheck", {}) if own else {})
         self.checkout(pull.merged)
         where = f"This was merged as {pull.merged[:12]}. `git diff {pull.merged}^1 {pull.merged}` shows it. Change nothing: what you find is built by another agent."
         if own:

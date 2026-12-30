@@ -7,8 +7,17 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "factory"))
 from core import records, trials
-from core.basics import MACHINE
+from core.basics import MACHINE, another_way
 from core.run import Run
+
+
+class AnotherWay(unittest.TestCase):
+    def test_what_was_for_one_tool_does_not_go_to_another(self):
+        setup = {"when": "merged", "tool": "codex", "model": "large", "effort": "high", "recheck": {"model": "small"}}
+        self.assertEqual(another_way(setup, {"tool": "claude"}), {"when": "merged", "tool": "claude"})
+        self.assertEqual(another_way(setup, {"tool": "claude", "model": "other"}), {"when": "merged", "tool": "claude", "model": "other"})
+        self.assertEqual(another_way(setup, {"tool": "codex", "effort": "low"}), {**setup, "effort": "low"})
+        self.assertEqual(another_way({**setup, "recheck": {"tool": "pi"}}, {"tool": "claude"})["recheck"], {"tool": "pi"})
 
 
 class Proof(unittest.TestCase):

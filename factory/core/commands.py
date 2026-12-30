@@ -66,6 +66,9 @@ def show_agents(names=""):
         print(f"Off, until .factory/factory.toml turns them on: {', '.join(off())}")
     if not names and not_here():  # with --names a mistake in machine.toml would count as one of the new factory
         print(f"Off on this machine only, in .factory/local/machine.toml: {', '.join(sorted(not_here()))}")
+    changed = sorted(name for name, how in machine().get("agents", {}).items() if isinstance(how, dict) and name in agents()) if not names else []
+    if changed:
+        print(f"With another tool, model or effort on this machine only, in .factory/local/machine.toml: {', '.join(changed)}")
 
 
 def status():
