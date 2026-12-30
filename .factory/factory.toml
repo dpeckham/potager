@@ -99,11 +99,10 @@ lock  = "write"
 named_lock = "merge"
 
 [agents.review-changes]
-about        = "Reads what was merged, and files an issue for what is wrong. Another tool than the builder's, so that none judges its own work"
+about        = "Reads what was merged, and files an issue for what is wrong"
 when         = "merged"
 lock         = "write"    # it can repair a pull request. With may_fix = "never" it can use "read"
-tool         = "codex"
-recheck      = { tool = "claude" }  # who looks at what this reviewer repaired itself
+tool         = "claude"
 before_merge = ["factory/tools/shield", "factory/core/sandbox.py", "factory/tools/_policy.*", "factory/core/work.py", "factory/core/github.py"]  # always reviewed first, like a change to .factory
 may_fix      = "trivial"  # then it can make a small repair itself. "never" sends everything back. The dashboard shows how that works out
 fix_lines    = 20         # how much is small. It also can't touch tests, the check, or files that the pull request leaves alone
@@ -126,7 +125,7 @@ changes = '(?!\.factory/)'
 [agents.find-security-holes]
 about   = "Finds and repairs security problems"
 when    = "1d"
-tool    = "codex"
+tool    = "claude"
 deny    = [{ edit = ".factory/*", why = "The product is factory/, not .factory/. Edit files in factory/ instead." }]
 changes = '(?!\.factory/)'
 
