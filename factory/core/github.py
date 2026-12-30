@@ -53,6 +53,7 @@ class App:
     def __init__(self, client_id, key, repository):
         self.client_id, self.key, self.repository = client_id, Path(key).expanduser(), repository
         self.token, self.until, self.name, self.email, self.may, self.owner = "", 0, "", "", {}, {}
+        self.account, self.installed_at = {}, ""  # where it is installed, and its page there
 
     def ask(self, path, bearer, body=None):
         return ask(path, bearer, body, {401: "GitHub doesn't accept the app's key or client id", 404: f"the app isn't installed on {self.repository}"})
@@ -72,16 +73,19 @@ class App:
             raise Refused(f"{self.key} isn't a private key that openssl can use")
         return (claim + b"." + part(signed.stdout)).decode()
 
-    def sign_in(self):
-        if time.time() < self.until - 600:
+    def sign_in(self, again=False):
+        """`again` gets a new token although the old one is still good, with what the app may do by now."""
+        if not again and time.time() < self.until - 600:
             return
         proof = self.proof()
         this = self.ask("/app", proof)
         self.owner = this.get("owner") or {}
         try:
-            place = self.ask(f"/repos/{self.repository}/installation", proof)["id"]
+            installed = self.ask(f"/repos/{self.repository}/installation", proof)
         except Missing:
             raise Missing(f"{this['slug']} isn't installed on {self.repository}. {self.repository.split('/')[0]} installs it at {install_page(this['slug'])}") from None
+        place = installed["id"]
+        self.account, self.installed_at = installed.get("account") or {}, installed.get("html_url") or f"{SERVER}/settings/installations/{place}"
         given = self.ask(f"/app/installations/{place}/access_tokens", proof, {"repositories": [self.repository.split("/")[1]]})
         if not self.name:
             name = f"{this['slug']}[bot]"
@@ -90,10 +94,15 @@ class App:
         self.token, self.until = given["token"], datetime.datetime.fromisoformat(given["expires_at"]).timestamp()  # last: with these it counts as signed in
         self.may = given.get("permissions", {})
 
-    def lacks(self, needs):
-        """Which of these permissions it wasn't given: {name: "read" or "write"}."""
-        self.sign_in()
-        return [f"{name.replace('_', ' ')} ({how})" for name, how in needs.items() if self.may.get(name) not in (how, "write")]
+    def permissions_page(self):
+        """Where its owner changes what it may do."""
+        whose = f"/organizations/{urllib.parse.quote(self.owner['login'])}" if self.owner.get("type") == "Organization" else ""
+        return f"{SERVER}{whose}/settings/apps/{urllib.parse.quote(self.name.removesuffix('[bot]'))}/permissions"
+
+    def lacks(self, needs, again=False):
+        """Which of these permissions it wasn't given, each as "name (read)" or "name (write)", by the names that GitHub's pages use."""
+        self.sign_in(again)
+        return [f"{'commit statuses' if name == 'statuses' else name.replace('_', ' ')} ({how})" for name, how in needs.items() if self.may.get(name) not in (how, "write")]
 
     def author(self):
         self.sign_in()

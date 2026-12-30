@@ -5,10 +5,12 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from case import Case, free_port
+import github_app
 
 
 class Looks(Case):
@@ -62,15 +64,15 @@ class Looks(Case):
         queue.mkdir(parents=True, exist_ok=True)
         (queue / f"nobody-{time.time_ns()}").touch()  # always another one, since only a change makes it look
 
-    def page(self):
-        """The notice on the dashboard."""
+    def page(self, part="outdated"):
+        """A part of what the dashboard shows. By itself, the notice."""
         def ask():
             try:
                 with urllib.request.urlopen(f"http://localhost:{self.port}/api?now", timeout=60) as answer:
                     return json.loads(answer.read())
             except OSError:  # it is starting, or the factory reloads
                 return None
-        return self.until(ask, "answered")["outdated"]
+        return self.until(ask, "answered")[part]
 
     def shows(self, *texts):
         def all_of_it():
@@ -84,6 +86,65 @@ class Looks(Case):
     def notice(self, state=None):
         return json.loads(self.sh("python3", "-c", "import json, sys; sys.path.insert(0, '.factory'); from core import basics, outdated; basics.refresh(); "
                                                    f"print(json.dumps(outdated.notice({state!r})))").splitlines()[-1])
+
+
+class Permissions(Looks):
+    """An app that lacks a permission is warned about, and the factory goes on."""
+    agents = "build-feature", "check-pr", "merge-pr"
+
+    def setUp(self):
+        super().setUp()
+        (self.at / "go").touch()  # a build needn't wait
+        config = self.project / ".factory/factory.toml"
+        config.write_text(config.read_text().replace('notify     = ""', 'notify     = "capture"'))
+        capture = self.project / ".factory/tools/capture"
+        capture.write_text(f'#!/bin/sh\ncat >> "{self.at}/notice"\necho ---sent--- >> "{self.at}/notice"\n')
+        capture.chmod(0o755)
+        self.commit("tell somebody")
+        self.sh("git", "pull", "-q", "origin", "main", cwd=self.other)
+
+    def sent(self):
+        path = self.at / "notice"
+        return path.read_text().count("lacks a permission") if path.is_file() else 0
+
+    def warns(self, count):
+        self.until(lambda: len(self.page("lacking")) == count, f"showed {count} warnings")
+
+    def test_it_warns_in_all_three_places_goes_on_and_stops_when_it_is_granted(self):
+        with mock.patch.dict(github_app.MAY):
+            del github_app.MAY["actions"]
+            self.start()
+            self.says("demo-factory[bot], the builder, lacks a permission on GitHub: actions (read).")
+            self.says("https://github.com/settings/installations/5")
+            self.says("/settings/apps/demo-factory/permissions")
+            self.says("finished build-feature 7")
+            self.warns(1)
+            self.assertEqual(self.page("lacking")[0]["missing"], ["actions (read)"])
+            for _ in range(3):
+                self.look()
+                time.sleep(1.5)
+            self.assertEqual(self.sent(), 1)
+            github_app.MAY["actions"] = "read"
+            self.warns(0)
+            self.says("have the permissions they need now")
+
+    def test_an_update_that_needs_more_is_warned_about_after_the_reload(self):
+        self.start()
+        self.says("finished build-feature 7")
+        self.assertEqual(self.page("lacking"), [])
+        self.assertNotIn("lacks", self.log.read_text())
+        self.sh("git", "pull", "-q", "origin", "main", cwd=self.other)  # with what the build landed
+        self.land(".factory/core/basics.py", replace=('"checks": "read",', '"checks": "read", "workflows": "write",'))
+        self.says("reloaded")
+        self.says("lacks a permission on GitHub: workflows (write).")
+        self.warns(2)  # the builder and the approver
+
+    def test_nothing_is_said_to_be_missing_when_github_is_away(self):
+        self.env["GITHUB_API_URL"] = "http://127.0.0.1:9"  # nothing answers there
+        self.start()
+        self.says("couldn't reach GitHub")
+        self.assertNotIn("lacks", self.log.read_text())
+        self.assertEqual(self.sent(), 0)
 
 
 class Waiting(Looks):

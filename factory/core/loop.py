@@ -16,16 +16,20 @@ import uuid
 
 from . import flow, outdated, records
 from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, not_here, out, refresh, sha, tell, working
-from .github import Away
+from .github import Away, Refused
 
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 AGAIN = 300  # seconds before a job is started again when nothing about it changed
+PERMITTED = 3600  # seconds between looks at what the apps may do, when they lack nothing
 WENT_BACK = "The factory goes back to before"
 HELD = "FACTORY_LOCK"  # how a factory that reloads hands the lock it holds to its new self
 STOPS = (signal.SIGTERM, signal.SIGINT)
 
+
+# Which missing permissions `notify` was sent about, so that each is sent once, however often the factory starts.
+TOLD = LOCAL / "told-lacking.json"
 
 # What the factory that runs here is doing, and what a person asked it to run. The queue is emptied, so it is where no build can have a folder.
 STATE, ASKED = LOCAL / "loop.json", LOCAL / "loop" / "asked"
@@ -96,6 +100,7 @@ class Loop:
         self.seen, self.reload, self.told = self.code, False, None  # the newest one that was looked at
         self.unread = ""  # why it isn't known which issues are drafts
         self.hurdles, self.unpulled = [], []  # why that one can't take over, and why what is new can't be pulled
+        self.lacking, self.compared, self.warned = None, 0, ""  # what `flow.lacking` found, or None when GitHub didn't say; when; and what was printed
 
     def start(self, *what):
         log = LOCAL / "loop" / f"{'-'.join(what)}.log"
@@ -106,7 +111,7 @@ class Loop:
 
     def state(self):
         return {"pid": os.getpid(), "running": [what[0] for what in self.running], "started": self.started, "commit": self.commit, "reload": self.reload,
-                "hurdles": self.hurdles, "unpulled": self.unpulled}
+                "hurdles": self.hurdles, "unpulled": self.unpulled, "lacking": self.lacking or []}
 
     def save(self):
         """For the dashboard, which is a process of its own."""
@@ -156,6 +161,38 @@ class Loop:
         landed, why = flow.merge(pull, title, "")
         mirror("push", "-q", "origin", f":refs/heads/{branch}", check=False) if landed else None
         tell(f"The factory stopped working after {broken[:12]}, so " + ("it went back to the version before that." if landed else f"it has to go back to the version before that, but GitHub doesn't merge it: {why}\n{pull.url}"))
+
+    def compare(self):
+        """Warns when an app lacks a permission. The factory goes on, since this project may not need it yet."""
+        if self.lacking == [] and time.time() - self.compared < PERMITTED:
+            return
+        self.compared = time.time()
+        try:
+            self.lacking = flow.lacking(again=True)
+        except (Stuck, Refused):  # it can't be told now, so nothing is said to be missing. The next look asks again
+            self.lacking = None
+            return
+        said = flow.lacking_as_text(self.lacking)
+        if said != self.warned:
+            print(said or "the factory's apps have the permissions they need now", flush=True)
+            self.warned = said
+        self.tell_lacking(said)
+
+    def tell_lacking(self, said):
+        """Sends the warning with `notify`, if something is missing that wasn't when it was last sent."""
+        now = sorted(f"{one['app']}: {permission}" for one in self.lacking for permission in one["missing"])
+        try:
+            told = json.loads(TOLD.read_text())
+        except (OSError, ValueError):
+            told = []
+        if now == told:
+            return
+        TOLD.write_text(json.dumps(now))  # before it is sent: one that can't be sent isn't tried over and over
+        if set(now) - set(told):
+            try:
+                tell(said)
+            except OSError as error:
+                print(f"couldn't reach anybody: {error}", flush=True)
 
     def look(self):
         refresh()
@@ -302,6 +339,7 @@ class Loop:
                 for old in asked():  # a click was for the factory that ran then
                     old.unlink(missing_ok=True)
             print(f"{PROJECT.name}: {', '.join(agents())}. Ctrl-C stops it.", flush=True)
+            self.compare()  # at every start, and after a reload, since an update can need more than the old one did
             self.save()
             self.show()
             looked, said, wanted = 0, "", []
@@ -313,6 +351,8 @@ class Loop:
                     looked = min(looked, time.time() - 30)
                 if time.time() - looked > 30:
                     looked = time.time()
+                    self.compare()
+                    self.save()
                     try:
                         self.look()
                         self.save()

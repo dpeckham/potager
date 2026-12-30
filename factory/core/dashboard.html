@@ -21,7 +21,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:24px;ma
 @media(prefers-reduced-motion:reduce){.counting #pie{animation-timing-function:steps(6)}.asking #arrow{animation:none;opacity:.5}}
 .banner{background:#ffc55c;color:#1b2433;border-radius:8px;padding:18px 24px;margin-bottom:28px}.banner p{max-width:none}.banner code,.newer code{display:block;margin-top:8px;user-select:all}
 .card.newer{padding:20px 24px;margin-bottom:28px}.coming{margin-bottom:16px}.newer h2{font-size:18px}.newer details{margin:8px 0}.newer ul{margin:4px 0;padding-left:20px}.newer .go{border:0}.newer .go:disabled{background:var(--wait);color:var(--ink)}
-.ask{background:var(--card);border:2px solid var(--warn);border-radius:12px;padding:24px;margin-bottom:28px}.ask h2{font-size:22px;line-height:1.3}.ask .options~h2{margin-top:20px}
+.ask{background:var(--card);border:2px solid var(--warn);border-radius:12px;padding:24px;margin-bottom:28px;overflow-wrap:anywhere}.ask h2{font-size:22px;line-height:1.3}.ask .options~h2{margin-top:20px}
 .from{color:var(--warn-ink)}.options{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
 .options button{flex:1 1 260px;text-align:left;border-width:2px;padding:14px 18px}.options button[aria-pressed=true]{border-color:var(--warn);background:var(--sel)}.options span{display:block;font-size:14px;color:var(--soft)}
 .go{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;padding:8px 20px;border-radius:6px;background:#ffc55c;color:#1b2433;font-weight:600;text-decoration:none}
@@ -122,7 +122,7 @@ const fold=(id,title,note,...kids)=>el("details",{id,className:"fold",open:opene
 const items=key=>(D&&D.board||[]).find(g=>g.key==key)?.items||[],everything=()=>["you","moving","waiting"].flatMap(items);
 const named=i=>link(`${i.issue||i.number}. ${i.title}`,i.url),live=location.protocol.startsWith("http"),stopped=()=>live&&!lost&&!loading&&!D.live&&!D.others.length;
 
-function headline(){const you=items("you").length,stuck=everything().filter(i=>i.stuck).length;
+function headline(){const you=items("you").length+lacking().length,stuck=everything().filter(i=>i.stuck).length;
   if(lost)return"The factory can’t be reached";if(silent)return"What needs you isn’t known";if(loading)return"Looking at what needs you";if(stopped())return"The factory is stopped";if(!D.board||old)return"GitHub can’t be reached";
   if(you)return`${plural(you,"thing needs","things need")} you${stuck?`, and ${stuck} ${stuck==1?"is":"are"} stuck`:""}`;return stuck?`${plural(stuck,"thing is","things are")} stuck`:"Nothing needs you"}
 function banner(){const start=[`To start it, run this ${D?`on ${D.machine}, `:""}in the project’s folder:`,el("code",{textContent:".factory/factory"})],then=shownAt?el("b",{textContent:`This is how things were at ${when(shownAt)}. `}):"";
@@ -155,6 +155,12 @@ function newer(){const u=D.update;if(!u||loading||lost||silent||old)return"";con
 async function bringIn(n){clicks++;posting=true;sent=n.commit;refusal={};draw();
   try{const r=await fetch("/api/update/"+n.commit,{method:"POST",headers:{"X-Factory":"run"}});if(!r.ok)throw new Error(await r.text()||r.statusText);posting=false;clicks++;refresh()}
   catch(e){posting=false;sent="";refusal={commit:n.commit,why:e.message.replace(/\.$/,"")};draw()}}
+
+// The apps that lack a permission, as the factory that runs here found them. It goes on, and only a person can add one.
+const lacking=()=>D&&!loading&&!lost&&!silent?D.lacking||[]:[];
+function permission(a){const it=a.missing.length>1?"them":"it";
+  return el("section",{className:"ask"},el("h2",{textContent:`${a.app} lacks ${a.missing.length>1?"permissions":"a permission"} on GitHub`}),el("p",{textContent:`Missing from the ${a.who}: ${a.missing.join(", ")}. The factory goes on, but what needs ${it} fails. It can’t add ${it} itself.`}),
+    el("ol",{},el("li",{},`The app’s owner, ${a.owner}, adds ${it}: `,link("open the app’s page",a.add)),el("li",{},`Then ${a.installer} accepts ${it}: `,link("open the installation’s page",a.accept))))}
 
 // What needs a person, with the choices, so that a word is a complete answer.
 function question(i){const choose=i.decisions.filter(d=>d.options.length),key=d=>i.url+JSON.stringify(d),reply=choose.map(d=>d.n+(picked.get(key(d))||"A")).join(", ");
@@ -243,7 +249,7 @@ const past=()=>fold("history","History",D.runs.length?plural(D.runs.length,"run"
     el("summary",{},`${r.agent}${r.trial?` (trial ${r.trial})`:""} ${OUTCOME[r.outcome]||r.outcome}: ${r.title||(r.said||"").split("\n")[0].slice(0,110)}`,el("div",{className:"note",textContent:`${when(r.at)}, ${time(Math.round(r.seconds))}${r.cost_usd?", "+money(r.cost_usd):""}`})),
     el("pre",{textContent:r.said||""}),detail(r),el("p",{},r.commit?[commit(r.commit,"The change"),", "]:"",link("What it was told and answered",D.web&&`${D.web}/tree/factory-records/${r.folder}`)))}));
 
-const page=()=>!D?[banner(),lanes()]:[banner(),unread(),outdated(),D.board?items("you").map(question):"",newer(),lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
+const page=()=>!D?[banner(),lanes()]:[banner(),unread(),outdated(),D.board?items("you").map(question):"",lacking().map(permission),newer(),lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
   fold("agents","Agents",`${D.agents.length} on, up to ${D.at_once} at work at once on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
 function draw(){if(D){document.title=D.project+" factory";document.getElementById("name").textContent=D.project+" factory"+(live?"":", as of "+when(D.at))}
   const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.localName=="summary"&&e.parentNode.id||e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;

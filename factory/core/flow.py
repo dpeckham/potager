@@ -207,16 +207,46 @@ def said_by_person(said):
     return person(login) and (said.get("authorAssociation") in ("OWNER", "MEMBER", "COLLABORATOR") or not app_called(login))
 
 
+def lacking(again=False):
+    """The apps that lack a permission that the factory needs, or nothing. `again` asks GitHub anew, also when this signed in a moment ago."""
+    alone = app("approver") is app()
+    found = []
+    for who in ("builder",) if alone else ("builder", "approver"):
+        one = app(who)
+        missing = one.lacks(needs(who, alone), again)
+        if not missing:
+            continue
+        people = lambda account: f"whoever manages the apps of {account.get('login')}" if account.get("type") == "Organization" else account.get("login")
+        found.append({"who": who, "app": one.name, "missing": missing, "add": one.permissions_page(), "accept": one.installed_at,
+                      "owner": people(one.owner) or "whoever owns the app", "installer": people(one.account) or "whoever installed it"})
+    return found
+
+
+def lacking_as_text(found):
+    """The warning about what `lacking` found, for a terminal and for `notify`."""
+    said = []
+    for one in found:
+        several = len(one["missing"]) > 1
+        it = "them" if several else "it"
+        said.append(f"{one['app']}, the {one['who']}, lacks {'permissions' if several else 'a permission'} on GitHub: {', '.join(one['missing'])}. The factory can't add {it} itself.\n"
+                    f"  1. The app's owner, {one['owner']}, adds {it} on the app's page: {one['add']}\n"
+                    f"  2. Then {one['installer']} accepts {it} on the installation's page: {one['accept']}")
+    return "\n".join(said)
+
+
 def signs_in():
-    """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job."""
+    """What is wrong with the factory's apps on GitHub. Better known now than in the middle of a job. A permission that one lacks is for `lacking`."""
     alone = app("approver") is app()
     for who in ("builder",) if alone else ("builder", "approver"):
         as_app(who)
-        missing = app(who).lacks(needs(who, alone))
-        if missing:
-            return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
     builds_for(), not_here()  # these stop if a setting is wrong
-    gh("issue", "list", "--limit", "1", "--json", "blockedBy")  # and this if gh is too old
+    try:
+        gh("issue", "list", "--limit", "1", "--json", "blockedBy")  # and this if gh is too old
+    except TooOld:
+        raise
+    except Stuck:
+        if not lacking():  # otherwise that can be why, and it is only warned about
+            raise
     if not alone and app().name == app("approver").name:
         return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
     return ""

@@ -88,7 +88,7 @@ def gather(github=True, fetched=True):
     untested = head[:9] if full and records.untested(head, full) else ""
     idle = turned_off()
     return {"version": VERSION, "project": PROJECT.name, "board": shown, "unread": now.unread if now else "", "before": None, "repairs": repairs(runs, undone),
-            "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "lacking": (state or {}).get("lacking", []), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
             "live": bool(state), "outdated": outdated.notice(state) if github and fetched else None, "factory": factory(state), "update": update(now) if now and fetched else None, "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),

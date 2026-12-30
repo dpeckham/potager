@@ -92,7 +92,7 @@ def status():
 def check():
     work = Work("check")
     try:
-        wrong = flow.signs_in()
+        wrong = flow.signs_in() or flow.lacking_as_text(flow.lacking())
         if wrong:
             work.say(wrong)
             return 1
