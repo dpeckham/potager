@@ -1,12 +1,12 @@
 {"of": "agent", "name": "minutes", "agent": "build-feature", "sum": 37.1167, "n": 6}
 {"of": "agent", "name": "minutes", "agent": "review-changes", "sum": 62.6666, "n": 6}
-{"of": "agent", "name": "minutes", "agent": "merge-pr", "sum": 1.0, "n": 4}
-{"of": "request", "name": "minutes", "sum": 33.75, "n": 4}
-{"of": "request", "name": "waited", "sum": 3169.7667, "n": 4}
-{"of": "request", "name": "first", "sum": 300, "n": 4}
-{"of": "request", "name": "ai", "sum": 9.6583, "n": 4}
-{"of": "request", "name": "programs", "sum": 24.0917, "n": 4}
-{"of": "request", "name": "check", "sum": 0.4117, "n": 4}
+{"of": "agent", "name": "minutes", "agent": "merge-pr", "sum": 1.2333, "n": 5}
+{"of": "request", "name": "minutes", "sum": 57.45, "n": 5}
+{"of": "request", "name": "waited", "sum": 5350.1667, "n": 5}
+{"of": "request", "name": "first", "sum": 300, "n": 5}
+{"of": "request", "name": "ai", "sum": 14.5966, "n": 5}
+{"of": "request", "name": "programs", "sum": 42.8534, "n": 5}
+{"of": "request", "name": "check", "sum": 0.8167, "n": 5}
 {"of": "number", "name": "startup", "machine": "cremini", "unit": "ms", "better": "lower", "group": "Speed", "sum": 503.0, "n": 3}
 {"of": "number", "name": "fast tests", "machine": "cremini", "unit": "tests", "better": "higher", "group": "Tests", "sum": 177.0, "n": 3}
 {"of": "number", "name": "slow tests", "machine": "cremini", "unit": "tests", "better": "higher", "group": "Tests", "sum": 752.0, "n": 3}
@@ -16,7 +16,7 @@
 {"of": "agent", "name": "minutes", "agent": "speed-it-up", "sum": 10.1333, "n": 3}
 {"of": "agent", "name": "cost", "agent": "speed-it-up", "sum": 0.681, "n": 3}
 {"of": "agent", "name": "cost", "agent": "build-feature", "sum": 4.0409, "n": 4}
-{"of": "request", "name": "cost", "sum": 3.2973, "n": 3}
+{"of": "request", "name": "cost", "sum": 4.9534, "n": 4}
 {"of": "agent", "name": "cost", "agent": "review-changes", "sum": 1.7434, "n": 5}
 {"of": "agent", "name": "minutes", "agent": "revise-pr", "sum": 1.7, "n": 1}
 {"of": "agent", "name": "cost", "agent": "revise-pr", "sum": 0.1047, "n": 1}
