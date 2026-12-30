@@ -1,4 +1,4 @@
-{"of": "agent", "name": "minutes", "agent": "build-feature", "sum": 31.15, "n": 4}
+{"of": "agent", "name": "minutes", "agent": "build-feature", "sum": 31.45, "n": 5}
 {"of": "agent", "name": "minutes", "agent": "review-changes", "sum": 45.7666, "n": 3}
 {"of": "agent", "name": "minutes", "agent": "merge-pr", "sum": 0.7667, "n": 3}
 {"of": "request", "name": "minutes", "sum": 32.4167, "n": 3}
