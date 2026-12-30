@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Asks for a newer factory by itself, as the button on the dashboard does. Whoever turned this on said yes to that beforehand.
+
+One that has something to say to a person is left to the button: the notes of a release are where it says what somebody has to do."""
+import os
+import sys
+from core import flow, updates
+from core.basics import NOTHING, app
+from core.github import SERVER
+
+said, new = updates.look(os.environ["FACTORY_AGENT"], updates.PATIENCE)
+if not new:
+    print(said)
+    sys.exit(NOTHING)
+if new["notes"]:
+    print(f"{new['name']} has notes that a person has to read first, so it is left to the button on the dashboard")
+    sys.exit(NOTHING)
+if updates.open_one():
+    print("one is being brought in already")
+    sys.exit(NOTHING)
+if any(issue["title"] == updates.title(new) for issue in flow.titled(updates.title(new))):  # it was closed, or it landed and was taken out again
+    print(f"{new['name']} was asked for before, so whether to try again is for a person")
+    sys.exit(NOTHING)
+number, _ = updates.start(new)
+print(f"Asked for {new['name']} in {SERVER}/{app().repository}/issues/{number}")

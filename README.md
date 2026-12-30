@@ -28,7 +28,7 @@ asked for, unless you say otherwise. [`INSTALL.md`](INSTALL.md#joining-a-project
 **To run it:** `.factory/factory` starts what you turned on and keeps going. `.factory/factory dashboard` shows what needs you, where everything else is, and the numbers as graphs. `.factory/factory help` lists the rest. When a change to the factory lands, a running one finishes what it is doing and then reloads itself. When it can't, such as when its checkout is on another branch, it goes on as it is, and says there and on the dashboard how far behind it is, why, and what to do.
 
 **The dashboard** is a web page at `http://localhost:8700/` for as long as the factory runs. It says what needs you, with the choices, and shows what is pending, being worked on and done. Below that are
-the agents, their history, the next release and the numbers. It opens at once and fills in what is on its way when GitHub has answered. It updates itself every 30 seconds, or when you click the circle at the top, and **Old view** goes to the page as it was before. **Run now** starts a scheduled agent as soon as there is room. Everything on it is also JSON, for other dashboards and agents: `/api` is all
+the agents, their history, the next release and the numbers. It opens at once and fills in what is on its way when GitHub has answered. It updates itself every 30 seconds, or when you click the circle at the top, and **Old view** goes to the page as it was before. **Run now** starts a scheduled agent as soon as there is room. When there is a newer factory, it says what is new, and **Update** brings in exactly that version. Everything on it is also JSON, for other dashboards and agents: `/api` is all
 of it, and `/api/board`, `/api/graphs`, `/api/advice`, `/api/changes`, `/api/releases`, `/api/agents`, `/api/runs` and `/api/trials` are its parts. They wait for GitHub, unless you add `?local`: then you get what this machine knows already, without the board. To reach it from
 other machines, say so in `.factory/local/machine.toml`. There is no password, and whoever can open the page can press **Run now**, so use an address on a private network, never a public one:
 
@@ -37,6 +37,9 @@ other machines, say so in `.factory/local/machine.toml`. There is no password, a
 host  = "100.64.0.7"       # this machine's address on that network
 names = ["factory-mini"]   # what else people call it
 ```
+
+**Update** works only at the machine itself, since a newer factory is code that runs there. Everybody else sees the command instead. `others_may_update = true` under `[dashboard]` lets whoever can open the page press it.
+Behind a proxy on this machine that counts as everybody else too. This keeps a click from doing it by mistake. It is no lock against somebody who can reach the page and makes up what a browser would say.
 
 **To give something back,** ask any agent in your project: *Send our improvements to the factory back as a pull request, the ones that would help every
 project.* Your copy remembers where it came from, so the agent knows where to send them. [`INSTALL.md`](INSTALL.md#giving-back) tells it how.

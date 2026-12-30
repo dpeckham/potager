@@ -1,6 +1,6 @@
 # Optional caretakers
 
-The factory ships with a small set of caretakers, all switched off, in [`factory/factory.toml`](factory/factory.toml): `update-dependencies`, `update-docs`, `find-security-holes`, `run-all-tests`, `tidy-up`, `speed-it-up`, and `optimize-external-api-use`. They cover the basics. To turn one on, take the comment marks off its block in `.factory/factory.toml`.
+The factory ships with a small set of caretakers, all switched off, in [`factory/factory.toml`](factory/factory.toml): `update-dependencies`, `update-docs`, `find-security-holes`, `run-all-tests`, `tidy-up`, `speed-it-up`, and `optimize-external-api-use`. They cover the basics. To turn one on, take the comment marks off its block in `.factory/factory.toml`. `update-factory` looks after the factory itself: it brings in newer versions of it.
 
 Below are more caretakers that apply to almost any software project. Paste any prompt into an agent in your project—the [`add-agent`](skills/add-agent/SKILL.md) skill handles the setup in `.factory`. Start light, and delete what stops pulling its weight.
 

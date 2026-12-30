@@ -1,11 +1,16 @@
 """`factory updates --apply`: from a newer factory in a repository of the test's own to a pull request, and to the base branch."""
+import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+import time
 import unittest
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from case import ROOT, Case
+from case import ROOT, Case, free_port
 
 HAD = ".factory/agents/_shared/every-agent.md"
 
@@ -280,6 +285,193 @@ class BringIn(Case):
         self.sh("git", "checkout", "-qf", "main")
         self.sh("git", "pull", "-q", "origin", "main")
         self.assertIn("no newer version", self.run_("updates"))
+
+    # --- the agent that does it without a click
+
+    def update_factory(self, follow="", code=0):
+        self.turn_on("update-factory")
+        if follow:
+            self.write(".factory/factory.toml", lambda text: text.replace('follow = "stable"     # its own', f'follow = "{follow}"     # its own'))
+        said = self.run_("run", "update-factory", code=code)
+        return said if code else self.records()[-1]["said"]
+
+    def test_the_agent_asks_for_a_release_and_the_builder_brings_it_in(self):
+        self.newer()
+        self.assertIn("Asked for 0.5.0", self.update_factory())
+        self.assertIn("being brought in already", self.run_("run", "update-factory", code=10))
+        self.go_on()
+        self.assertIn('version = "0.5.0"', self.main(".factory/factory.toml"))
+        self.assertIn("asked for before", self.run_("run", "update-factory", code=10))  # nor again when it was taken out
+        self.assertEqual(len(self.github()["issue"]), 1)
+
+    def test_the_agent_leaves_notes_to_a_person(self):
+        self.newer(notes="Give the builder a new permission.")
+        self.assertIn("left to the button", self.update_factory(code=10))
+        self.assertEqual(self.github()["issue"], {})
+
+    def test_the_agent_follows_what_it_is_told_itself(self):
+        self.write("factory/core/measure.py", lambda text: text + "\n# newer\n", self.upstream)
+        self.release()
+        self.assertIn("no release of the factory yet", self.update_factory(code=10))
+        self.assertIn("under [agents.update-factory]", self.run_("run", "update-factory", code=10))
+        self.assertIn("Asked for commit", self.update_factory("latest"))
+        self.assertIn("no release of the factory yet", self.run_("updates"))  # which goes by [upstream]
+
+    def test_the_agent_reads_the_source_as_the_person_and_not_as_the_app(self):
+        self.newer()
+        self.env["GH_TOKEN"] = "the-persons-own"
+        self.write(".factory/agents/update-factory/run", lambda text: text.replace("said, new =", "assert 'the-persons-own' not in str(os.environ)\nsaid, new ="))
+        self.write(".factory/factory.toml", lambda text: text.replace(f"file://{self.upstream}", "https://source.example/factory"))
+        self.sh("git", "config", "--global", f"url.file://{self.upstream}.insteadOf", "https://source.example/factory")
+        self.assertIn("Asked for 0.5.0", self.update_factory())
+
+    # --- the button on the dashboard
+
+    def page(self, more="", live=True):
+        """Starts the dashboard, and returns what asks it: (path, how) gives (code, text). `live` is whether a factory seems to run here."""
+        port = free_port()
+        self.this_machine(f"[dashboard]\nport = {port}\n{more}")
+        script = f"import os, sys; sys.path.insert(0, '.factory'); from core import dashboard, loop\nif {live}: loop.live = lambda: {{'running': [], 'started': {{}}, 'reload': False}}\ndashboard.serve('--quiet')"
+        server = subprocess.Popen([sys.executable, "-c", script], cwd=self.project, env=self.env, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        self.assertIn("/api", server.stdout.readline())
+
+        def ask(path, method="GET", **headers):
+            headers = {"Host": f"localhost:{port}", "X-Factory": "run", "Origin": f"http://localhost:{port}", **{name.replace("_", "-"): value for name, value in headers.items()}}
+            try:
+                with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers=headers), timeout=60) as answer:
+                    return answer.status, answer.read().decode()
+            except urllib.error.HTTPError as wrong:
+                with wrong:
+                    return wrong.code, wrong.read().decode()
+        return ask
+
+    def shown(self, ask, true):
+        """What the page says about a newer factory, once that is so."""
+        for _ in range(20):
+            found = json.loads(ask("/api?now")[1])
+            if true(found["update"]):
+                return found["update"]
+            time.sleep(1)
+        self.fail(f"it never was: {found['update']} {found['factory']}")
+
+    def test_a_click_brings_in_the_version_that_was_shown(self):
+        commit = self.newer(notes="Give the builder a new permission.")
+        ask = self.page()
+        found = self.shown(ask, bool)
+        self.assertEqual((found["new"]["name"], found["new"]["commit"], found["coming"], found["cannot"], found["by_hand"]), ("0.5.0", commit, None, "", ""))
+        self.assertEqual(found["new"]["notes"], [{"version": "0.5.0", "text": "Give the builder a new permission."}])
+        self.assertEqual(self.github()["issue"], {})  # looking changes nothing
+        self.newer("v0.6.0", "Later")
+        self.assertEqual(ask(f"/api/update/{commit}", "POST")[0], 202)
+        self.assertEqual(ask(f"/api/update/{commit}", "POST")[0], 202)  # a second click asks for nothing more
+        self.assertEqual(len(self.github()["issue"]), 1)
+        self.assertEqual(self.shown(ask, lambda update: update["coming"])["coming"]["commit"], commit)
+        self.go_on()
+        self.assertIn('version = "0.5.0"', self.main(".factory/factory.toml"))
+        self.assertNotIn("Later", self.main(HAD))
+        self.shown(ask, lambda update: update is None)  # it landed, and isn't offered again while this checkout is behind
+
+    def test_only_this_machine_may_click(self):
+        commit = self.newer()
+        ask = self.page('names = ["mini", "localhost.example"]')
+        self.shown(ask, bool)
+        for others in ({"Host": "mini"}, {"X_Forwarded_For": "100.64.0.9"}, {"Forwarded": "for=100.64.0.9"}, {"Origin": "https://factory.example"}, {"Origin": "null"}):  # the last two are what a proxy that says it is `localhost` passes on
+            self.assertFalse(json.loads(ask("/api", **others)[1])["may_update"], others)
+            code, why = ask(f"/api/update/{commit}", "POST", **others)
+            self.assertEqual((code, "itself can do this" in why), (403, True), others)
+        self.assertTrue(json.loads(ask("/api")[1])["may_update"])
+        self.assertEqual(ask(f"/api/update/{commit}", "POST", X_Factory="")[0], 403)  # a page somewhere else
+        self.assertEqual(ask(f"/api/update/{'1' * 40}", "POST")[0], 409)  # nobody was shown that
+        self.assertEqual(self.github()["issue"], {})
+
+    def test_somebody_on_the_network_is_not_this_machine(self):
+        """When it has an address there, everything but their own address fits."""
+        script = ("import sys; sys.path.insert(0, '.factory'); from core.dashboard import from_here\n"
+                  "here = '100.64.0.7'; headers = {'Host': f'{here}:8700', 'Origin': f'http://{here}:8700'}\n"
+                  "print(from_here('POST', here, here, headers, {here}), from_here('POST', '100.64.0.9', here, headers, {here}), from_here('POST', here, here, {'Host': here}, {here}))")
+        self.assertEqual(self.sh("python3", "-c", script), "True False False")
+
+    def test_a_look_that_breaks_or_hangs_says_so(self):
+        script = ("import sys, time; sys.path.insert(0, '.factory'); from core import updates\n"
+                  "updates.PATIENCE = 1; watch = updates.Watch(); watch.look(); print(watch.wrong); print(time.time() - watch.at < 5)\n"
+                  "updates.look = lambda **how: 1 / 0; watch.look(); print(watch.wrong)")
+        self.write(".factory/factory.toml", lambda text: text.replace(f"file://{self.upstream}", "ssh://source.example/factory"))
+        self.env["GIT_SSH_COMMAND"] = "sleep 60;"
+        start = time.time()
+        hung, soon, broke = self.sh("python3", "-c", script).splitlines()
+        self.assertLess(time.time() - start, 30)
+        self.assertEqual(("gave no answer in 1 seconds" in hung, soon, broke), (True, "True", "ZeroDivisionError: division by zero"))
+        self.write(".factory/factory.toml", lambda text: text.replace('version = "0.4.0"', "version = 0.4"))
+        self.assertIn("between quotes", self.run_("updates", code=1))
+
+    def test_the_setting_for_others_counts_at_once(self):
+        ask = self.page('names = ["mini"]')
+        self.assertFalse(json.loads(ask("/api", Host="mini")[1])["may_update"])
+        self.write(".factory/local/machine.toml", lambda text: text.replace("[dashboard]", "[dashboard]\nothers_may_update = true"))
+        self.assertTrue(json.loads(ask("/api", Host="mini")[1])["may_update"])
+
+    def test_the_page_stays_up_when_the_settings_on_the_base_branch_cannot_be_read(self):
+        self.newer()
+        ask = self.page()
+        self.shown(ask, bool)
+        self.sh("git", "checkout", "-qb", "aside")
+        self.write(".factory/factory.toml", lambda text: "[broken\n" + text)
+        self.commit("A slip")
+        self.sh("git", "checkout", "-q", "main")
+        self.shown(ask, lambda update: update is None)
+
+    def test_the_page_stays_up_without_a_source_while_an_update_is_open(self):
+        commit = self.newer()
+        ask = self.page()
+        self.shown(ask, bool)
+        self.assertEqual(ask(f"/api/update/{commit}", "POST")[0], 202)
+        self.write(".factory/factory.toml", lambda text: text[:text.index("[upstream]")])
+        self.assertIsNone(self.shown(ask, lambda update: update and update["coming"])["new"])
+
+    def test_others_may_click_when_the_machine_says_so(self):
+        commit = self.newer()
+        ask = self.page('names = ["mini"]\nothers_may_update = true')
+        self.shown(ask, bool)
+        self.assertEqual(ask(f"/api/update/{commit}", "POST", Host="mini")[0], 202)
+
+    def test_the_page_says_what_is_missing_before_the_click(self):
+        commit = self.newer()
+        self.only("tidy-up")
+        self.commit("Nobody builds or reviews")
+        ask = self.page()
+        found = self.shown(ask, bool)
+        self.assertIn("Turn on build-feature", found["cannot"])
+        self.assertIn("No agent that reviews is on", found["by_hand"])
+        code, why = ask(f"/api/update/{commit}", "POST")
+        self.assertEqual((code, "Turn on build-feature" in why), (409, True))
+
+    def test_without_a_factory_that_runs_a_click_does_nothing(self):
+        commit = self.newer()
+        ask = self.page(live=False)
+        self.shown(ask, bool)
+        self.assertIn("no factory runs", ask(f"/api/update/{commit}", "POST")[1])
+        self.assertEqual(self.github()["issue"], {})
+
+    def test_the_page_looks_once_and_says_when_it_cannot(self):
+        self.write(".factory/factory.toml", lambda text: text.replace(f"file://{self.upstream}", f"file://{self.at}/gone"))
+        ask = self.page()
+        for _ in range(20):
+            found = json.loads(ask("/api?now")[1])
+            if found["factory"]["unknown"]:
+                break
+            time.sleep(1)
+        self.assertIn("failed", found["factory"]["unknown"])
+        self.assertEqual((found["update"], found["factory"]["version"]), (None, "0.4.0"))
+
+    def test_the_source_is_asked_once_in_a_while(self):
+        self.newer()
+        script = ("import sys; sys.path.insert(0, '.factory'); from core import updates; looks = []; real = updates.look; updates.look = lambda **how: looks.append(1) or real(**how)\n"
+                  "watch = updates.Watch(); print(watch.now()); watch.thread.join(); print(watch.now()[0]['name'], watch.now()[0]['name'], len(looks))\n"
+                  "watch.at -= updates.KEPT; watch.now(); watch.thread.join(); print(len(looks))")
+        self.assertEqual(self.sh("python3", "-c", script).splitlines(), ["(None, '')", "0.5.0 0.5.0 1", "2"])
 
 
 if __name__ == "__main__":
