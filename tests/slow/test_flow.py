@@ -1211,6 +1211,51 @@ print(json.dumps([[i['stuck'] for g in found['board'] for i in g['items'] if i['
         self.github(issue={"7": {**held, "labels": []}, "8": {"title": "Now"}})
         self.assertEqual((self.jobs(), self.board()["waiting"]), ([["build-feature", "7"], ["build-feature", "8"]], {}))
 
+    def test_an_issue_waits_for_what_blocks_it_and_starts_once_that_is_closed(self):
+        self.github(issue={"7": {"title": "First", "labels": [{"name": "factory:hold"}]}, "8": {"title": "Second", "blocked_by": [7], "labels": [{"name": "factory:urgent"}]}})
+        self.assertEqual((self.jobs(), self.board()["waiting"][8]), ([], "Waiting for #7, which is still open."))
+        one = self.on_board(8)
+        self.assertEqual((one["lane"], one["blocked"], one["stuck"]), ("pending", True, False))
+        self.assertIn("#8 is blocked by #7", self.build(8, code=1))  # the link came when the build was starting
+        self.assertNotIn("pr", self.github())
+        self.change("issue", "7", state="CLOSED")
+        self.assertEqual((self.jobs(), self.board()["waiting"]), ([["build-feature", "8"]], {}))
+
+    def test_issues_that_block_each_other_need_a_person(self):
+        self.github(issue={"7": {"title": "One", "blocked_by": [9]}, "8": {"title": "Two", "blocked_by": [7]}, "9": {"title": "Three", "blocked_by": [8]}, "10": {"title": "After", "blocked_by": [7]}})
+        board, circle = self.board(), "#7, #8 and #9 block each other in a circle, so none of them can ever start. Remove one of these “blocked by” links on GitHub."
+        self.assertEqual((self.jobs(), board["you"], board["waiting"]), ([], {7: circle, 8: circle, 9: circle}, {10: "Waiting for #7, which is still open."}))
+        self.claimed_by("other", "issue-9")  # one that is under way gets closed, which breaks the circle
+        self.assertEqual(self.board()["you"], {})
+
+    def test_a_draft_is_not_built_until_it_has_another_status(self):
+        draft = "A draft. Give it another status on GitHub to have it built."
+        self.github(issue={"7": {"title": "Unfinished", "status": "Draft", "labels": [{"name": "factory:urgent"}]}, "8": {"title": "Later", "status": "Backlog"}, "9": {"title": "Plain"}})
+        self.assertEqual((self.jobs(), self.board()["waiting"]), ([["build-feature", "8"], ["build-feature", "9"]], {7: draft}))
+        one = self.on_board(7)
+        self.assertEqual((one["draft"], one["held"]), (True, False))
+        self.assertIn("#7 is a draft", self.build(code=1))  # the status came when the build was starting
+        self.assertNotIn("pr", self.github())
+        self.change("issue", "7", status="Backlog")
+        self.assertEqual(self.jobs()[0], ["build-feature", "7"])
+
+    def test_no_issue_is_started_while_the_status_cannot_be_read(self):
+        self.github(issue={"7": {"title": "Add two"}, "8": {"title": "Being built"}}, no_statuses="Field 'status' doesn't exist on type 'Issue'")
+        self.claimed_by("other", "issue-8")
+        why = "GitHub didn't say which issues are drafts, so no issue is started: gh: Field 'status' doesn't exist on type 'Issue'"
+        board = self.board()
+        self.assertEqual((self.jobs(), board["waiting"], board["moving"]), ([], {7: "Not started, because GitHub didn't say whether it is a draft."}, {8: "Being built on other."}))
+        self.assertEqual([job for job in self.looks() if job[0] == "build-feature"], [])
+        self.assertIn(why, self.run_("status"))
+        self.assertIn(why, self.build(code=1))
+        self.assertIn(why, self.python("from core import basics, dashboard; basics.refresh(); print(dashboard.gather()['unread'])"))
+
+    def test_a_gh_that_cannot_tell_what_blocks_an_issue_stops_the_factory(self):
+        self.github(**{**self.github(), "old_gh": True})
+        for command in (("status",), ("check",), ("run", "build-feature", 7)):
+            self.assertIn("too old to tell which issues block which", self.run_(*command, code=1))
+        self.assertNotIn("pr", self.github())
+
     def test_a_hidden_claim_shows_its_owner_and_how_to_recover_then_a_dead_run_gives_it_back(self):
         self.is_a(self.project, "mine")
         other = self.another_machine("other")

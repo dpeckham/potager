@@ -94,6 +94,7 @@ class Loop:
         self.id = mine.read_text()
         self.code, self.commit = outdated.version(), outdated.head()  # of the factory in memory
         self.seen, self.reload, self.told = self.code, False, None  # the newest one that was looked at
+        self.unread = ""  # why it isn't known which issues are drafts
         self.hurdles, self.unpulled = [], []  # why that one can't take over, and why what is new can't be pulled
 
     def start(self, *what):
@@ -167,6 +168,9 @@ class Loop:
         if self.reload or any(known.get(what[0], {}).get("alone") for what in self.running):
             return
         now = flow.now()
+        if now.unread and now.unread != self.unread:
+            print(now.unread, flush=True)
+        self.unread = now.unread
         quick = lambda what: known[what[0]]["when"] in ("ready", "pull")
         waiting = flow.jobs(now, am)  # people first, then what needs the machine to itself
         afterwards = flow.unreviewed(now, am)

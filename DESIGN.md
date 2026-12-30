@@ -90,6 +90,15 @@ clear, such as a bug or a single screenshot, can skip exploring and be an issue 
 An idea for later is always an issue, also when it was built, with the label `factory:hold`. Nobody builds it until a person takes the label off,
 and the dashboard shows it under *On hold*. The label only keeps a build from starting: what is being built already, or has an open pull request, goes on.
 
+Two things that GitHub says keep a build from starting in the same way, and it starts by itself once they no longer hold:
+
+- **An open issue blocks it**, by GitHub's own *blocked by* links, not by words in the text. The blocker counts for as long as it is open, also
+  when it is on hold or waits for a person. Issues that block each other in a circle can never start, so they are under *Needs you*.
+- **Its status is "Draft"**, so it is still being written. Only that name counts: "Backlog" is in the same category and is built, as is an issue
+  without a status. GitHub's statuses are a preview and can change, so when they can't be read, no issue is started, and the factory says why.
+
+`factory:urgent` gets around neither.
+
 ## The path to `main`
 
 **Merging is fast and can be undone. Releasing is deliberate.** So the way to `main` is as light as it can be: no person has to approve anything
