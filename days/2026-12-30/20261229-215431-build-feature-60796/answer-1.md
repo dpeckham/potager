@@ -1,0 +1,5 @@
+The factory now waits with an issue while an open issue blocks it or while its status is "Draft", and starts it by itself once that changes. The dashboard names what a blocked issue waits for, lists drafts apart from what is on hold, shows issues that block each other in a circle as needing you, and warns you when it can't tell which are drafts. It also stops with a message if a machine's `gh` is older than 2.94. I couldn't try this against the real GitHub, so please check drafts once with a test issue.
+
+Pictures are in `.git/show`.
+
+{"decisions": [{"name": "Check a real draft", "problem": "Reading an issue's status has only been tried against a stand-in for GitHub, not as the factory's GitHub App. If GitHub shows the app a blank status instead of an error, drafts would be built. After this lands, set a test issue to Draft and check that the dashboard lists it under Drafts.", "options": []}]}
