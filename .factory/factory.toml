@@ -200,5 +200,5 @@ when  = "main"
 [upstream]            # where this copy came from
 source  = "https://github.com/dpeckham/factory"
 version = "0.4.0"
-commit  = "abb0fa5e6c4bff8f875f3f130ee019415e01fa42"  # the commit it was copied from
+commit  = "4a9809d88fd512a9cdb6ae0a499aa7dd66920ab8"  # the commit it was copied from
 follow  = "latest"    # what `factory updates` and the dashboard tell you about: "stable" is releases, "latest" is every change, also what nobody has released yet
