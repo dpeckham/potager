@@ -3,12 +3,14 @@
 It is worked out from GitHub each time and kept nowhere else, so any machine can go on where another one stopped. Only people who can write to the
 repository and the factory's own apps are listened to. Whatever anybody else opens or says is as if it weren't there, because on a public repository anybody can.
 
-  an issue           is asked for while the last word on it is a person's, or when the factory filed it as work
+  an issue           is asked for while the last word on it is a person's, or when the factory filed it as work. It isn't started while it is
+                     on hold, while GitHub says that an open issue blocks it, or while its status on GitHub is "Draft"
   refs/factory-claims/<name>   who has the job, and which locks it holds
   factory/<name>     finished work from which a pull request is opened
   a commit status    `factory/<agent>` on the newest commit of a pull request: what that agent made of exactly this version
   a comment          says why. One with WAITING in it is a question, and nothing happens until a person answers
 """
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import datetime
 import fnmatch
@@ -26,7 +28,7 @@ BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug"  # labels. The first is on what the factory asks of itself. The others are for people too
 FOR = re.compile(rf"<!-- factory: for ([\w-]+) -->{re.escape(OURS)}\s*\Z")  # on work that the factory asks of itself: who asked for what led to it. Only at the end, where no agent writes
-EDITS = """query($id: ID!) {node(id: $id) {
+EDITS = """query($ids: [ID!]!) {nodes(ids: $ids) {
   ... on Comment {lastEditedAt editor {__typename login}}
   ... on Issue {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}
   ... on PullRequest {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}}}"""
@@ -39,6 +41,11 @@ UPDATE = re.compile(rf"<!-- factory: update ([0-9a-f]{{40,64}}) -->\s*(?:<!-- fa
 MARKS = re.compile(r"<!-- (?:by the factory|factory:.*?) -->")  # what only the factory's own words may carry
 PAGE = 100  # how many comments or reviews a list of them all gives for each. Reading one by itself gives every one
 FIELDS = "id,number,title,body,url,author,createdAt,updatedAt,comments,labels"
+ISSUE = FIELDS + ",blockedBy"  # only issues have this
+DRAFT = "Draft"  # the status of an issue that is still being written. Its category has other statuses too, so only the name counts
+STATUSES = """query($owner: String!, $name: String!, $after: String) {repository(owner: $owner, name: $name) {
+  issues(states: OPEN, first: 100, after: $after) {pageInfo {hasNextPage endCursor} nodes {number status {name}}}}}"""
+UNSEEN = "an issue that the factory can't see"
 PULL = FIELDS + ",state,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,reviews,statusCheckRollup,mergeStateStatus,mergeCommit"
 
 
@@ -159,14 +166,26 @@ def app_called(login):
     return not done.returncode
 
 
-@functools.cache
+EDITORS = {}  # {(id, *version): what `editors` gives}
+
+
 def editors(id, *version):
     """Who changed the text of something on GitHub last, and who its title: (kind, name) for each, or nothing if nobody did. `version` is anything that is
     different after a change, so that it is looked up again."""
-    found = json.loads(gh("api", "graphql", "-f", f"query={EDITS}", "-f", f"id={id}"))["data"]["node"]
+    look_up_editors([(id, *version)])
+    return EDITORS[id, *version]
+
+
+def look_up_editors(asked):
+    """Asks GitHub about many at once, as `look_up_authors` does. `asked` has (id, *version) for each."""
+    asked = [key for key in asked if key not in EDITORS]
     name = lambda one: (one["__typename"], one["login"]) if one else ("", "")
-    renamed = (found.get("timelineItems") or {}).get("nodes")
-    return name(found.get("editor")) if found.get("lastEditedAt") else None, name(renamed[-1].get("actor")) if renamed else None
+    for at in range(0, len(asked), PAGE):
+        some = asked[at:at + PAGE]
+        found = json.loads(gh("api", "graphql", "-f", f"query={EDITS}", *(part for key in some for part in ("-f", f"ids[]={key[0]}"))))["data"]["nodes"]
+        for key, one in zip(some, found):
+            renamed = (one.get("timelineItems") or {}).get("nodes")
+            EDITORS[key] = name(one.get("editor")) if one.get("lastEditedAt") else None, name(renamed[-1].get("actor")) if renamed else None
 
 
 def altered(id, *version):
@@ -197,6 +216,7 @@ def signs_in():
         if missing:
             return f"{app(who).name}, the {who}, lacks permissions on GitHub: {', '.join(missing)}. Whoever owns the app adds them, and then accepts them where it is installed"
     builds_for(), not_here()  # these stop if a setting is wrong
+    gh("issue", "list", "--limit", "1", "--json", "blockedBy")  # and this if gh is too old
     if not alone and app().name == app("approver").name:
         return "`client_id` and `approver` under [github] are the same app, and GitHub lets none approve its own work"
     return ""
@@ -282,9 +302,14 @@ class Item:
         answered = (who for _, who, text in reversed(self.said) if OURS not in text)
         return next((who.lower() for who in (self.asked_by, *answered) if person(who)), "")
 
+    @property
+    def version(self):
+        """What `editors` is asked about its text and title, or nothing for what GitHub gave no id."""
+        return (self.data["id"], self.data.get("updatedAt"), self.title, self.body) if self.data.get("id") else None
+
     def parts(self):
         """Which of its text and title somebody changed who isn't listened to."""
-        return altered(self.data["id"], self.data.get("updatedAt"), self.title, self.body) if self.data.get("id") else []
+        return altered(*self.version) if self.version else []
 
     @property
     def altered(self):
@@ -320,6 +345,18 @@ class Item:
     def held(self):
         """Is it for later? Nobody starts building it while the label is there."""
         return HOLD in self.labels
+
+    @property
+    def blockers(self):
+        """The open issues that GitHub says block this one, as [(how it is named, its number if it is in this repository)]. Only GitHub's own links count."""
+        links = self.data.get("blockedBy") or {}
+        nodes, here, found = [n for n in links.get("nodes") or [] if n], self.url.rsplit("/", 1)[0], []
+        for one in nodes:
+            if one["state"].upper() != "CLOSED":
+                there = one["url"].rsplit("/", 1)[0]
+                found.append((f"#{one['number']}", one["number"]) if there == here else (f"{'/'.join(there.split('/')[-3:-1])}#{one['number']}", None))
+        # One that isn't shown may be open, so it counts
+        return found + [(UNSEEN, None)] * ((links.get("totalCount") or 0) > len(nodes))
 
 
 class Pull(Item):
@@ -389,6 +426,8 @@ class Now:
     merged: list
     claims: dict
     unknown: dict  # {branch of the factory: address of an open pull request for it that isn't by anybody the factory knows}
+    drafts: set = dataclasses.field(default_factory=set)  # the numbers of the issues that are drafts
+    unread: str = ""  # why it isn't known which are drafts. Then no issue is started
 
 
 def listed(kind, state, fields, *more):
@@ -408,16 +447,48 @@ def without_strangers(kind, fields, found):
     return found
 
 
-def now():
-    """Issues are read first, and what is at work last. So whatever is finished meanwhile is seen as done, or as still going, and not as new."""
-    issues = {i.number: i for i in map(Item, listed("issue", "open", FIELDS, "--limit", "100000"))}
-    found = everybodys("pr", "open", PULL, "--limit", "1000")
-    pulls = [Pull(p) for p in without_strangers("pr", PULL, found)]
+def now(together=False):
+    """Issues are read first, and what is at work last. So whatever is finished meanwhile is seen as done, or as still going, and not as new.
+
+    With `together`, what was merged is asked for beside the rest, which is quicker. A merge in between can then be missing until the next look, so it is only
+    for showing, and not for deciding what to start."""
+    bots(), people()  # signed in, and known, before two ask at once
+    with ThreadPoolExecutor(2) as pool:
+        past = pool.submit(merged) if together and reviewers() else None
+        issues = {i.number: i for i in map(Item, listed("issue", "open", ISSUE, "--limit", "100000"))}
+        drafting = pool.submit(drafts)  # only after the issues, so that a new draft can't be among them and not be known as one
+        found = everybodys("pr", "open", PULL, "--limit", "1000")
+        pulls = [Pull(p) for p in without_strangers("pr", PULL, found)]
+    try:
+        drafted, unread = drafting.result(), ""
+    except Stuck as stuck:  # what is under way goes on all the same
+        drafted, unread = set(), str(stuck)
+    look_up_editors([item.version for item in issues.values() if item.version])
     known, branches_ = {p.number for p in pulls}, proposed(found)
     for item in (*issues.values(), *pulls):
         item.requested_by  # looked up here, so that who has all this needs nothing more from GitHub
     unknown = {branch: p["url"] for branch, p in branches_.items() if branch.startswith("factory/") and p["number"] not in known}
-    return Now(issues, sorted(pulls, key=lambda p: p.number), merged() if reviewers() else [], claims(branches_), unknown)
+    done = past.result() if past else merged() if reviewers() else []
+    return Now(issues, sorted(pulls, key=lambda p: p.number), done, claims(branches_), unknown, drafted, unread)
+
+
+def drafts():
+    """The numbers of the open issues whose status is "Draft". GraphQL is asked, because it says so when GitHub no longer has statuses as they are now,
+    which are a preview. Stops when it can't be told: a draft must not be built."""
+    owner, name = app().repository.split("/")
+    found, after = set(), []
+    while True:
+        done = gh("api", "graphql", "-f", f"query={STATUSES}", "-f", f"owner={owner}", "-f", f"name={name}", *after, check=False)
+        try:
+            if done.returncode:
+                raise ValueError(last(done.stderr or done.stdout, 300))
+            page = json.loads(done.stdout)["data"]["repository"]["issues"]
+            found |= {one["number"] for one in page["nodes"] if (one["status"] or {}).get("name") == DRAFT}
+            if not page["pageInfo"]["hasNextPage"]:
+                return found
+            after = ["-f", f"after={page['pageInfo']['endCursor']}"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise Stuck(f"GitHub didn't say which issues are drafts, so no issue is started: {error}")
 
 
 def proposed(found):
@@ -623,6 +694,27 @@ def stage(pull, issues):
     return Stage("moving", "Ready to be merged", of_kind("ready")) if of_kind("ready") else Stage("you", "Ready. No agent merges, so that is up to you")
 
 
+def listing(things):
+    """As a sentence names them: a, b and c."""
+    return " and ".join(filter(None, (", ".join(things[:-1]), *things[-1:])))
+
+
+def circles(issues):
+    """The issues that block each other in a circle, so that none of them can ever start: {number: the numbers of its circle}. `issues` are those not under way."""
+    after = {number: {n for _, n in issue.blockers if n in issues} for number, issue in issues.items()}
+
+    def reached(start):
+        found, todo = set(), [*after[start]]
+        while todo:
+            number = todo.pop()
+            if number not in found:
+                found.add(number)
+                todo += after[number]
+        return found
+    reach = {number: reached(number) for number, blocked in after.items() if blocked}
+    return {number: sorted(n for n in found if number in reach.get(n, ())) for number, found in reach.items() if number in found}
+
+
 def names(results):
     return ", ".join(r.removesuffix(FIRST) for r in results)
 
@@ -652,8 +744,8 @@ def jobs(state, am):
             if when == "failed" and not for_us(state.issues.get(pull.issue) or pull, whose):
                 continue
             found.append((order[when], pull.number, (name, str(pull.number)), why + on_github if when == "ready" else why))
-    for issue in state.issues.values():
-        if issue.wanted and not issue.held and issue.needs <= am and not issue.altered and for_us(issue, whose):
+    for issue in () if state.unread else state.issues.values():
+        if issue.wanted and not issue.held and not issue.blockers and issue.number not in state.drafts and issue.needs <= am and not issue.altered and for_us(issue, whose):
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
     return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if what[0] not in idle and runs_on(setups[what[0]], am) and state.claims.blocker(job(what)) is None]
 

@@ -4,6 +4,7 @@ from GitHub, git and the records, again and again while somebody looks.
 A person can do two things on it: press Run now, which leaves a request for the factory that runs here, and Update, which asks for a newer factory."""
 import contextlib
 import datetime
+import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler
 import json
@@ -15,7 +16,7 @@ import urllib.parse
 import webbrowser
 
 from . import asking, flow, loop, outdated, phases, records, trials, updates
-from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
+from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, TooOld, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
 from .server import Server
 
 # Read when the factory starts, so that they fit this code also after a newer one landed. The second is the page as it was before, for who prefers it.
@@ -39,14 +40,19 @@ def gather(github=True, fetched=True):
     month = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(records.FULL)).strftime("%Y-%m-%dT%H:%M:%SZ")
     wanted = {p.name for p in loop.asked()}  # before what runs: one that starts in between is in the second
     state = loop.live()
-    every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
+    every, numbers, releases, weights = records.runs(), records.numbers(), records.releases(), settings().get("numbers", {})
+    measured = records.measured(numbers)
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
     now = shown = None
     if github:
-        with contextlib.suppress(Stuck):  # GitHub is away: the numbers are still worth showing
-            found = flow.now()
+        try:
+            found = flow.now(together=True)
             now, shown = found, board(found)
+        except TooOld:  # not GitHub's doing, so the page says what it is
+            raise
+        except Stuck:  # GitHub is away: the numbers are still worth showing
+            pass
     reviewed = {p.merged: all(p.result(name) == "success" for name in flow.reviewers()) for p in now.merged} if now else {}
     history = [line.split("\0") for line in mirror("log", "--first-parent", "--reverse", "--format=%H%x00%s", BASE).splitlines()]
     titles = dict(history)
@@ -64,7 +70,7 @@ def gather(github=True, fetched=True):
         key = tuple(what.get(k, "") for k in ("of", "machine", "agent", "name"))
         return graphs.setdefault(key, {**{k: what.get(k, "") for k in ("of", "machine", "agent", "name", "unit", "better", "group")},
                                        "counts": weights.get(what["name"], "important"), "month": [], "day": [], "week": []})
-    for r in records.numbers():
+    for r in numbers:
         if r["at"] >= month and r["commit"] in titles:
             what, value = next(records.values({"numbers": [r]}))
             graph(what)["month"].append({"at": r["at"], "title": titles[r["commit"]], "value": value})
@@ -75,18 +81,18 @@ def gather(github=True, fetched=True):
     for size in ("day", "week"):
         for date, row in records.averages(size):
             graph(row)[size].append({"at": date, "title": f"{size.title()} of {date}: the average of {row['n']}", "value": round(row["sum"] / row["n"], 2)})
-    for new, old, verdict in records.compared():
+    for new, old, verdict in records.compared(measured, releases):
         graph({**new, "of": "number", "agent": ""}).update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
     untested = head[:9] if full and records.untested(head, full) else ""
     idle = turned_off()
-    return {"version": VERSION, "project": PROJECT.name, "board": shown, "before": None, "repairs": repairs(runs, undone),
+    return {"version": VERSION, "project": PROJECT.name, "board": shown, "unread": now.unread if now else "", "before": None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
             "live": bool(state), "outdated": outdated.notice(state) if github and fetched else None, "factory": factory(state), "update": update(now) if now and fetched else None, "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
-            "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), "idle": idle.get(name, ""), **schedule(name, setup, every, state, wanted, now, idle.get(name, ""))} for name, setup in agents().items()],
+            "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone, every, order), "idle": idle.get(name, ""), **schedule(name, setup, every, state, wanted, now, idle.get(name, ""))} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
             "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
@@ -207,12 +213,12 @@ def board(now):
 
     gone = lambda by: by != MACHINE and by in machines and machines[by]["old"] >= flow.AWAY  # a claim of this machine counts only while its run is alive
 
-    def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None):
+    def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None, blocked=False, draft=False):
         pull = item if isinstance(item, flow.Pull) else None
         since = [claimed[name][1] for name in (flow.lock((agent, str(item.number))) for agent in busy) if name in claimed]
         groups[group].append({"number": item.number, "title": item.title, "url": item.url, "say": say, "machine": by,
                               "issue": pull.issue if pull else item.number, "opened_by": opened_by(pull) if pull else "", "urgent": flow.URGENT in item.labels,
-                              "lane": "pending" if pending else "working", "stuck": stuck, "held": held, "agents": list(busy), "seconds": round(max(since)) if since else None,
+                              "lane": "pending" if pending else "working", "stuck": stuck, "held": held, "blocked": blocked, "draft": draft, "agents": list(busy), "seconds": round(max(since)) if since else None,
                               "steps": steps("stuck" if stuck else group, pull, stage, busy), "decisions": asking.choices(item.last) if group == "you" and OURS in item.last and (stage.say if stage else say) == flow.question(item.last) else []})
 
     stages = {pull.number: flow.stage(pull, now.issues) for pull in now.pulls if not pull.draft}
@@ -245,6 +251,9 @@ def board(now):
         else:
             add(stage.group, pull, f"{stage.say}{', on ' + busy if busy else ''}.", busy, busy=working, stage=stage)
     proposed = {p.issue for p in now.pulls}
+    # One that is under way will be closed, and that breaks a circle
+    at_work = {job.resource for job in now.claims.locks.values()} | {*now.claims} | {name.removeprefix("factory/") for name in now.unknown}
+    circles = flow.circles({n: item for n, item in now.issues.items() if n not in proposed and flow.for_issue(n) not in at_work})
     for item in sorted(now.issues.values(), key=lambda i: (flow.URGENT not in i.labels, i.number)):  # as they are started
         if item.number in proposed:
             continue
@@ -262,12 +271,22 @@ def board(now):
                 if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else busy[:len(active)])
         elif f"factory/{resource}" in now.unknown:
             add("waiting", item, f"There is a pull request for it by somebody the factory doesn't know: {now.unknown[f'factory/{resource}']}. `.factory/factory check` says which apps those are.", stuck=True)
+        elif item.number in circles:
+            add("you", item, f"{flow.listing([f'#{n}' for n in circles[item.number]])} block each other in a circle, so none of them can ever start. Remove one of these “blocked by” links on GitHub.")
         elif item.held:
             add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
         elif item.altered:
             add("you", item, f"{item.altered}.")
         elif not item.wanted:
             add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
+        elif item.number in now.drafts:
+            add("waiting", item, "A draft. Give it another status on GitHub to have it built.", pending=True, draft=True)
+        elif item.blockers:
+            names = [name for name, _ in item.blockers]
+            unseen = " Remove the link to what the factory can't see once that is done." if flow.UNSEEN in names else ""
+            add("waiting", item, f"Waiting for {flow.listing(names)}, which {'is' if len(names) == 1 else 'are'} still open.{unseen}", pending=True, blocked=True)
+        elif now.unread:
+            add("waiting", item, "Not started, because GitHub didn't say whether it is a draft.", stuck=True, pending=True)
         elif not flow.of_kind("issue"):
             add("waiting", item, "No agent that builds is turned on.", stuck=True, pending=True)
         else:
@@ -330,11 +349,11 @@ def repairs(runs, undone):
             "since": min((r["at"] for r in tried), default="")}
 
 
-def about(name, setup, runs, undone):
+def about(name, setup, runs, undone, every=None, order=()):
     mine = [r for r in runs if r["agent"] == name and not r.get("trial")]
     count = lambda what: sum(r["outcome"] == what for r in mine)
     own = {r["commit"] for r in runs if r["outcome"] == "landed" and records.maker(r) == name and r.get("commit")}
-    behind = len(records.news(name)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
+    behind = len(records.news(name, every, order)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
     timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
     return {"name": name, "about": setup["about"], "when": setup["when"], "label": setup.get("label", ""), "early": setup.get("before_merge", []), "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
             "landed": len(own), "nothing": count("nothing"), "stuck": count("stuck"), "undone": len(own & undone),
@@ -535,8 +554,14 @@ def serve(*args):
 
         def give(self, code, kind, text):
             body = text.encode()
+            # A month of runs is a lot of text, which matters where this is looked at from another machine
+            small = len(body) > 1400 and "gzip" in self.headers.get("Accept-Encoding", "")
+            if small:
+                body = gzip.compress(body, 5)
             self.send_response(code)
             self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            if small:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

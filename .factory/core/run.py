@@ -107,7 +107,7 @@ class Run(Work):
 
     def issue(self, number):
         """An issue, open or closed, or nothing if there is none or it is a stranger's."""
-        done = gh("issue", "view", str(number), "--json", flow.FIELDS + ",state", check=False)
+        done = gh("issue", "view", str(number), "--json", flow.ISSUE + ",state", check=False)
         data = json.loads(done.stdout) if done.returncode == 0 else None
         return flow.Item(data) if data and flow.trusted(data) else None
 
@@ -265,6 +265,10 @@ class Run(Work):
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
         if item.held:  # also when the label came after this was started
             raise SystemExit(f"#{self.number} is on hold. Take the label {flow.HOLD} off to have it built")
+        if item.blockers:  # the same goes for a link and for the status
+            raise SystemExit(f"#{self.number} is blocked by {flow.listing([name for name, _ in item.blockers])}. It is built once nothing open blocks it")
+        if item.number in flow.drafts():
+            raise SystemExit(f"#{self.number} is a draft. Give it another status on GitHub to have it built")
         if item.altered:
             raise SystemExit(item.altered)
         self.about(item)
