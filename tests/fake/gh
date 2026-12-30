@@ -44,6 +44,9 @@ def option(name, default=""):
 def full(kind, n, i):
     whole = {"number": int(n), "url": f"https://github.com/me/remote/{'pull' if kind == 'pr' else 'issues'}/{n}", "comments": [], "state": "OPEN", "body": "", "labels": [],
              "createdAt": "2026-12-24T00:00:00Z", "id": f"{'P' if kind == 'pr' else 'I'}_{n}", "updatedAt": "2026-12-24T00:00:00Z", **i}
+    if kind == "issue":  # `blocked_by` has the numbers of the issues that block it
+        nodes = [{"number": b, "url": f"https://github.com/me/remote/issues/{b}", "state": db["issue"][str(b)].get("state", "OPEN")} for b in i.get("blocked_by", [])]
+        whole["blockedBy"] = {"nodes": nodes, "totalCount": len(nodes)}
     if kind == "pr":
         whole = {"headRefName": f"branch-{n}", "baseRefName": "main", "isDraft": False, "isCrossRepository": False, "reviews": [], **whole}
         head = i.get("headRefOid") or git("rev-parse", "-q", "--verify", f"refs/heads/{whole['headRefName']}", check=False)
@@ -79,6 +82,11 @@ def association(said):
 kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
 if kind == "api":
     given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-f")
+    if args[1] == "graphql" and "status {name}" in given["query"]:  # the status of each open issue
+        if "no_statuses" in db:
+            sys.exit(f"gh: {db['no_statuses']}")
+        nodes = [{"number": int(n), "status": {"name": i["status"]} if i.get("status") else None} for n, i in db.get("issue", {}).items() if i.get("state", "OPEN") == "OPEN"]
+        sys.exit(print(json.dumps({"data": {"repository": {"issues": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}})))
     if args[1] == "graphql":  # who changed something last
         who_ = lambda name: {"__typename": "Bot" if name in apps else "User", "login": name}
         if "author" in given["query"]:  # who said each of these. `person` is on what is by somebody with the name of an app
@@ -159,6 +167,8 @@ if kind == "label":
     db["labels"] = sorted({*db["labels"], number})
     save()
     sys.exit()
+if db.get("old_gh") and "blockedBy" in option("--json"):
+    sys.exit('Unknown JSON field: "blockedBy"\nAvailable fields:\n  number')
 if verb == "list":
     state, head = option("--state").upper(), option("--head")
     found = [f for f in (full(kind, n, i) for n, i in db.get(kind, {}).items()) if state in ("ALL", f["state"]) and head in ("", f.get("headRefName"))]

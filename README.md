@@ -19,7 +19,7 @@ asked for, unless you say otherwise. [`INSTALL.md`](INSTALL.md#joining-a-project
 | **Caretakers** | Each looks after one thing in the product: `revert-broken-main`, `run-all-tests`, `find-security-holes`, `update-dependencies`, `update-docs`, `tidy-up`, `keep-it-on-brand`, `measure-it`, `speed-it-up`, `optimize-external-api-use`. [`OPTIONAL_CARETAKERS.md`](OPTIONAL_CARETAKERS.md) has ideas for more |
 | **Factory improvers** | Look at the factory itself, and you decide what changes: `conduct-factory-retrospective`, `run-factory-trial` |
 
-**To ask for something,** say what you want to any agent in your project, and tell it to submit it. Or write an issue. To keep one for later, make a label `factory:hold` once and add it as you write the issue. The factory leaves it alone until you take the label off.
+**To ask for something,** say what you want to any agent in your project, and tell it to submit it. Or write an issue. To keep one for later, make a label `factory:hold` once and add it as you write the issue. The factory leaves it alone until you take the label off. It also waits while the issue's status on GitHub is "Draft", or while GitHub says that an open issue blocks it.
 
 **When it needs you,** it says so on the issue or pull request, under the heading "Needs a human", with the choices and the one it recommends. Answer in a comment, such as `1A, 2B`.
 

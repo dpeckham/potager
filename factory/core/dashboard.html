@@ -138,6 +138,9 @@ function banner(){const start=[`To start it, run this ${D?`on ${D.machine}, `:""
 function outdated(){const o=D.outdated;if(!o||loading||lost||silent||old)return"";if(o.waits)return el("p",{className:"note",textContent:o.say});
   return el("section",{className:"banner"},el("p",{},el("b",{textContent:o.say})),o.reasons.map(r=>el("p",{},`${r.why} ${r.do}`,r.run?el("code",{textContent:r.run}):"")))}
 
+// GitHub didn’t say which issues are drafts, so none is started.
+const unread=()=>D.unread&&!loading&&!lost&&!silent&&!old?el("section",{className:"banner"},el("p",{},el("b",{textContent:D.unread})),el("p",{textContent:"What was already being built goes on, and the factory keeps trying."})):"";
+
 // A newer factory: what is new in it, and a button that brings in exactly that one. What needs a person before that is in the notes, so they aren’t folded away.
 function newer(){const u=D.update;if(!u||loading||lost||silent||old)return"";const n=u.new,plainly=s=>s.replaceAll("`","");
   if(u.coming)return el("p",{className:"note coming"},"A newer factory is on its way: ",link(`${u.coming.number}. ${u.coming.title}`,u.coming.url),". Below is how far it is.",n&&n.commit!=u.coming.commit?` ${n.name} was found too. If it isn’t part of this one, it is offered again afterwards.`:"");
@@ -168,11 +171,12 @@ function progress(i){const now=i.steps.find(s=>s.state=="now"),failed=i.steps.so
   if(now)return[failed?"bad":"now",`${from}${failed?"It was sent back. ":""}${DOING[now.name]} on ${i.machine}${i.seconds==null?"":`, ${time(Math.max(0,Math.round(i.seconds+(Date.now()-new Date(D.at))/1000)))} so far`}`];return[failed?"bad":"note",from+i.say]}
 const lane=(kind,name,count,note,none,...cards)=>el("section",{className:"lane "+kind},el("h2",{},el("b",{textContent:count}),el("span",{},name,el("small",{textContent:note}))),count?cards:[el("p",{className:"empty",textContent:none}),...cards.slice(1)]);
 const places=()=>el("div",{className:"lanes","aria-busy":"true"},[["pending","Pending"],["working","Working on"],["done","Done"]].map(([kind,name])=>lane(kind,name,"…","asking GitHub","",el("div",{className:"card blank"}),el("div",{className:"card blank"}))));
-function lanes(){if(loading)return lost||silent?"":places();if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held).sort((a,b)=>b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck);
+function lanes(){if(loading)return lost||silent?"":places();if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held&&!i.draft).sort((a,b)=>!!a.blocked-!!b.blocked||b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),drafts=all.filter(i=>i.draft).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck&&!i.blocked);
   const later=held.length?[el("h3",{textContent:`On hold (${held.length})`}),el("div",{className:"note",textContent:"Take the label factory:hold off to go on with one."}),held.map(i=>el("div",{className:"card"},named(i)))]:"";
+  const unwritten=drafts.length?[el("h3",{textContent:`Drafts (${drafts.length})`}),el("div",{className:"note",textContent:"Give one another status on GitHub to have it built."}),drafts.map(i=>el("div",{className:"card"},named(i)))]:"";
   return el("div",{className:"lanes"},
     lane("pending","Pending",pending.length,"in the order they start","Open an issue on GitHub, and it appears here.",pending.map(i=>el("div",{className:"card"},named(i),
-      el("div",{className:"note"+(i.stuck?" stuck":""),textContent:i.stuck?`Stuck: ${i.say}`:(i==first?"Next":"In line")+(i.urgent?", urgent":"")}))),later),
+      el("div",{className:"note"+(i.stuck?" stuck":""),textContent:i.stuck?`Stuck: ${i.say}`:i.blocked?i.say:(i==first?"Next":"In line")+(i.urgent?", urgent":"")}))),later,unwritten),
     lane("working","Working on",working.length,D.merges?`merges to ${D.base} by itself when all steps pass`:"you merge it when all steps pass","Nothing right now.",working.map(i=>{const[kind,say]=progress(i);
       return el("div",{className:"card"},named(i),el("ol",{className:"steps"},i.steps.map(s=>el("li",{className:s.state,textContent:s.name,"aria-label":`${s.name}: ${{next:"not yet",now:"now",you:"waits for you",bad:"failed"}[s.state]||s.state}`}))),el("div",{className:"note "+kind,textContent:say}))})),
     lane("done","Done",D.done.length,"last 7 days","Nothing in the last 7 days.",D.done.slice(0,allDone?1/0:4).map(i=>el("div",{className:"card"},named(i),
@@ -239,7 +243,7 @@ const past=()=>fold("history","History",D.runs.length?plural(D.runs.length,"run"
     el("summary",{},`${r.agent}${r.trial?` (trial ${r.trial})`:""} ${OUTCOME[r.outcome]||r.outcome}: ${r.title||(r.said||"").split("\n")[0].slice(0,110)}`,el("div",{className:"note",textContent:`${when(r.at)}, ${time(Math.round(r.seconds))}${r.cost_usd?", "+money(r.cost_usd):""}`})),
     el("pre",{textContent:r.said||""}),detail(r),el("p",{},r.commit?[commit(r.commit,"The change"),", "]:"",link("What it was told and answered",D.web&&`${D.web}/tree/factory-records/${r.folder}`)))}));
 
-const page=()=>!D?[banner(),lanes()]:[banner(),outdated(),D.board?items("you").map(question):"",newer(),lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
+const page=()=>!D?[banner(),lanes()]:[banner(),unread(),outdated(),D.board?items("you").map(question):"",newer(),lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No factory runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
   fold("agents","Agents",`${D.agents.length} on, up to ${D.at_once} at work at once on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
 function draw(){if(D){document.title=D.project+" factory";document.getElementById("name").textContent=D.project+" factory"+(live?"":", as of "+when(D.at))}
   const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.localName=="summary"&&e.parentNode.id||e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;

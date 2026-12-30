@@ -15,7 +15,7 @@ import urllib.parse
 import webbrowser
 
 from . import asking, flow, loop, outdated, phases, records, trials, updates
-from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
+from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, TooOld, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
 from .server import Server
 
 # Read when the factory starts, so that they fit this code also after a newer one landed. The second is the page as it was before, for who prefers it.
@@ -44,9 +44,13 @@ def gather(github=True, fetched=True):
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
     now = shown = None
     if github:
-        with contextlib.suppress(Stuck):  # GitHub is away: the numbers are still worth showing
+        try:
             found = flow.now()
             now, shown = found, board(found)
+        except TooOld:  # not GitHub's doing, so the page says what it is
+            raise
+        except Stuck:  # GitHub is away: the numbers are still worth showing
+            pass
     reviewed = {p.merged: all(p.result(name) == "success" for name in flow.reviewers()) for p in now.merged} if now else {}
     history = [line.split("\0") for line in mirror("log", "--first-parent", "--reverse", "--format=%H%x00%s", BASE).splitlines()]
     titles = dict(history)
@@ -81,7 +85,7 @@ def gather(github=True, fetched=True):
     full, head = settings()["project"].get("full_check"), sha(BASE)
     untested = head[:9] if full and records.untested(head, full) else ""
     idle = turned_off()
-    return {"version": VERSION, "project": PROJECT.name, "board": shown, "before": None, "repairs": repairs(runs, undone),
+    return {"version": VERSION, "project": PROJECT.name, "board": shown, "unread": now.unread if now else "", "before": None, "repairs": repairs(runs, undone),
             "may_fix": any(s.get("may_fix") == "trivial" for s in agents().values()), "web": web(), "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
@@ -207,12 +211,12 @@ def board(now):
 
     gone = lambda by: by != MACHINE and by in machines and machines[by]["old"] >= flow.AWAY  # a claim of this machine counts only while its run is alive
 
-    def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None):
+    def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None, blocked=False, draft=False):
         pull = item if isinstance(item, flow.Pull) else None
         since = [claimed[name][1] for name in (flow.lock((agent, str(item.number))) for agent in busy) if name in claimed]
         groups[group].append({"number": item.number, "title": item.title, "url": item.url, "say": say, "machine": by,
                               "issue": pull.issue if pull else item.number, "opened_by": opened_by(pull) if pull else "", "urgent": flow.URGENT in item.labels,
-                              "lane": "pending" if pending else "working", "stuck": stuck, "held": held, "agents": list(busy), "seconds": round(max(since)) if since else None,
+                              "lane": "pending" if pending else "working", "stuck": stuck, "held": held, "blocked": blocked, "draft": draft, "agents": list(busy), "seconds": round(max(since)) if since else None,
                               "steps": steps("stuck" if stuck else group, pull, stage, busy), "decisions": asking.choices(item.last) if group == "you" and OURS in item.last and (stage.say if stage else say) == flow.question(item.last) else []})
 
     stages = {pull.number: flow.stage(pull, now.issues) for pull in now.pulls if not pull.draft}
@@ -245,6 +249,9 @@ def board(now):
         else:
             add(stage.group, pull, f"{stage.say}{', on ' + busy if busy else ''}.", busy, busy=working, stage=stage)
     proposed = {p.issue for p in now.pulls}
+    # One that is under way will be closed, and that breaks a circle
+    at_work = {job.resource for job in now.claims.locks.values()} | {*now.claims} | {name.removeprefix("factory/") for name in now.unknown}
+    circles = flow.circles({n: item for n, item in now.issues.items() if n not in proposed and flow.for_issue(n) not in at_work})
     for item in sorted(now.issues.values(), key=lambda i: (flow.URGENT not in i.labels, i.number)):  # as they are started
         if item.number in proposed:
             continue
@@ -262,12 +269,22 @@ def board(now):
                 if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else busy[:len(active)])
         elif f"factory/{resource}" in now.unknown:
             add("waiting", item, f"There is a pull request for it by somebody the factory doesn't know: {now.unknown[f'factory/{resource}']}. `.factory/factory check` says which apps those are.", stuck=True)
+        elif item.number in circles:
+            add("you", item, f"{flow.listing([f'#{n}' for n in circles[item.number]])} block each other in a circle, so none of them can ever start. Remove one of these “blocked by” links on GitHub.")
         elif item.held:
             add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
         elif item.altered:
             add("you", item, f"{item.altered}.")
         elif not item.wanted:
             add("you", item, "Its pull request was closed. Say what you would like instead, or close this too." if flow.BUILT in item.last else flow.question(item.last))
+        elif item.number in now.drafts:
+            add("waiting", item, "A draft. Give it another status on GitHub to have it built.", pending=True, draft=True)
+        elif item.blockers:
+            names = [name for name, _ in item.blockers]
+            unseen = " Remove the link to what the factory can't see once that is done." if flow.UNSEEN in names else ""
+            add("waiting", item, f"Waiting for {flow.listing(names)}, which {'is' if len(names) == 1 else 'are'} still open.{unseen}", pending=True, blocked=True)
+        elif now.unread:
+            add("waiting", item, "Not started, because GitHub didn't say whether it is a draft.", stuck=True, pending=True)
         elif not flow.of_kind("issue"):
             add("waiting", item, "No agent that builds is turned on.", stuck=True, pending=True)
         else:

@@ -319,8 +319,17 @@ def sha(ref):
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+class TooOld(Stuck):
+    """This machine's gh can't tell which issues block which. Building as if nothing were blocked would be worse than stopping."""
+
+
 def gh(*args, check=True, who="builder"):
-    return out(["gh", *args], PROJECT, as_app(who), check)
+    done = out(["gh", *args], PROJECT, as_app(who), check=False)
+    if done.returncode and 'Unknown JSON field: "blockedBy"' in done.stderr:
+        raise TooOld("`gh` on this machine is too old to tell which issues block which, so the factory stops here. Install version 2.94 or newer, such as with `mise install`, and start it again")
+    if check and done.returncode:
+        raise Stuck(f"`{' '.join(['gh', *map(str, args[:4])])}` failed: {last(done.stderr or done.stdout, 1500)}")
+    return done.stdout.strip() if check else done
 
 
 def web():
