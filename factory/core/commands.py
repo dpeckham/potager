@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from . import apps, dashboard, flow, phases, records, trials, updates
-from .basics import BASE, HERE, LOCAL, PROJECT, TAKEN, Stuck, agents, alive, app, as_app, builder, changed_here, folder, machine, mirror, not_here, off, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, NOTHING, PROJECT, TAKEN, Stuck, agents, alive, app, as_app, builder, changed_here, folder, machine, mirror, not_here, off, out, refresh, repositories, settings, sha, targeting, targets
 from .github import SERVER
 from .loop import Loop
 from .run import Run, summary
@@ -20,6 +20,15 @@ def main(args, usage):
         LOCAL.mkdir(exist_ok=True)
         return Loop().serve()
     if command == "run" and rest:
+        repos = targets(rest[0], agents().get(rest[0], {}))
+        if rest[1:2] == ["--repo"]:
+            if len(rest) != 3 or rest[2] not in repos:
+                raise Stuck(f"that repository isn't configured for {rest[0]}")
+            with targeting(rest[2]):
+                return Run(rest[0]).execute()
+        if repos != [""]:
+            results = [subprocess.run([sys.executable, HERE / "factory", "run", rest[0], "--repo", repo]).returncode for repo in repos]
+            return next((code for code in results if code not in (0, TAKEN, NOTHING)), min(results))
         number = int(rest[1].lstrip("#")) if len(rest) == 2 and rest[1].lstrip("#").isdigit() else None
         return Run(rest[0], number).execute()
     if command in COMMANDS:
@@ -53,6 +62,7 @@ def show_agents(names=""):
                 raise Stuck(f"[agents.{name}] in factory.toml has no `{key}`")
         if not re.fullmatch(r"issue|pull|failed|ready|merged|main|\d+(\.\d+)?[mhdw]", setup["when"]):
             raise Stuck(f"[agents.{name}] in factory.toml: `when` is issue, pull, failed, ready, merged, main, or a time such as 1d")
+        repositories(name, setup)
         flow.job((name, "1"))  # validate both lock settings
         if "label" in setup and (setup["when"] != "issue" or not isinstance(setup["label"], str)):
             raise Stuck(f"[agents.{name}] in factory.toml: `label` is the name of one label, for an agent that starts when = \"issue\"")

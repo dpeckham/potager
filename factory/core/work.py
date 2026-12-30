@@ -16,14 +16,14 @@ import urllib.request
 
 from . import flow, phases
 from .github import ALONE
-from .basics import (BASE, HERE, LOCAL, MACHINE, MIRROR, PROJECT, SAFE, SECRET, TAKEN, Stuck, alive, app, as_app, gh, lock, machine, mirror, out, refresh,
+from .basics import (BASE, HERE, LOCAL, MACHINE, mirror_path, storage, PROJECT, SAFE, SECRET, TAKEN, Stuck, alive, app, as_app, gh, lock, machine, mirror, out, refresh,
                      hidden, last, settings, sha)
 from .sandbox import Missing, confined
 
 # All that an agent and the project's own commands inherit from this machine.
 PLAIN = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ")
 FACTORY = r"\.factory/|\.agents/|\.claude/|\.github/|(?:AGENTS|CLAUDE)\.md\Z"  # what a change that touches .factory may also change
-KEPT = ("checkouts", "logins", "loop", "mirror.git", "runs")  # the factory's own folders in .factory/local. To a Mac, Logins is the same
+KEPT = ("checkouts", "logins", "loop", "mirror.git", "repos", "runs")  # the factory's own folders in .factory/local. To a Mac, Logins is the same
 UPLOADED = re.compile(r"https://github\.com/user-attachments/assets/[\w.-]+")
 TESTS = re.compile(r"(^|/)(tests?|specs?|__tests__|testing)/|(^|/)(test_|conftest)|[._-](tests?|specs?)\.[^/]*$", re.I)
 KINDS = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "video/mp4": ".mp4", "video/quicktime": ".mov"}
@@ -131,7 +131,7 @@ class Work:
 
     def checkout(self, start, alone=False):
         """`alone` is for doing a finished job again: nothing that came after it can be seen."""
-        home, number = LOCAL / "checkouts", 0
+        home, number = storage() / "checkouts", 0
         home.mkdir(exist_ok=True)
         with lock("checkouts"):
             while True:
@@ -153,7 +153,7 @@ class Work:
         for leftover in ("merge", "revert", "rebase", "cherry-pick"):
             self.git(leftover, "--abort", check=False)
         self.base = sha(start)
-        self.git("fetch", "-q", str(MIRROR), f"+{self.base}:{BASE}")
+        self.git("fetch", "-q", str(mirror_path()), f"+{self.base}:{BASE}")
         self.git("checkout", "-q", "-f", "--detach", BASE)
         self.git("clean", "-qfd")
         shutil.rmtree(self.place / ".git/show", ignore_errors=True)  # pictures of the job before
@@ -178,7 +178,7 @@ class Work:
         """git in a checkout. It does what the setup there says, which can be to start a program, and an agent can write that. So it is in the sandbox too."""
         place = place or self.place
         try:  # worked out here, because this is most of what a run starts, and tools/shield is a Python of its own each time
-            line, env = confined(["git", *SAFE, *args], [str(MIRROR)] if args[0] == "fetch" else [], [str(place)], self.env(), place)
+            line, env = confined(["git", *SAFE, *args], [str(mirror_path())] if args[0] == "fetch" else [], [str(place)], self.env(), place)
         except Missing as missing:
             raise Stuck(str(missing)) from None
         done = out(line, place, env, check=False)
@@ -192,17 +192,17 @@ class Work:
     def fetch(self):
         if not self.alone:
             self.base = sha(BASE)
-            self.git("fetch", "-q", "--force", str(MIRROR), f"+{self.base}:{BASE}")
+            self.git("fetch", "-q", "--force", str(mirror_path()), f"+{self.base}:{BASE}")
 
     def hand_over(self):
         """Brings the work to where no agent can reach. What is checked about it there is what lands, whatever git in the checkout says."""
         head = self.git("rev-parse", "HEAD")
         if not re.fullmatch(r"[0-9a-f]{40,64}", head):
             raise Stuck(f"the checkout has no commit: {hidden(head)[:200]}")
-        reader = shlex.join([*self.shield("--read", self.place, "--read", MIRROR), "git-upload-pack"])
+        reader = shlex.join([*self.shield("--read", self.place, "--read", mirror_path()), "git-upload-pack"])
         with lock("mirror"):
             out(["git", *SAFE, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--upload-pack", reader,
-                 str(self.place), f"+{head}:refs/factory/{self.id}"], MIRROR, self.env())
+                 str(self.place), f"+{head}:refs/factory/{self.id}"], mirror_path(), self.env())
         return head
 
     def env(self):
@@ -212,7 +212,7 @@ class Work:
         own = {**self.settings.get("env", {}), **self.machine.get("env", {})}
         return {**{k: os.environ[k] for k in PLAIN if k in os.environ}, **self.author, "GH_CONFIG_DIR": str(empty), **ALONE,
                 "FACTORY_REACH": json.dumps(self.reach()),
-                **{k: str(v).replace("{local}", str(LOCAL)) for k, v in own.items()}}
+                **{k: str(v).replace("{local}", str(storage())) for k, v in own.items()}}
 
     def reach(self):
         temporary = self.dir / "tmp"  # a Mac's sandbox has no temporary folder of its own to give
@@ -230,8 +230,8 @@ class Work:
         """A folder in .factory/local that a build may have for itself, such as a cache. It is made, because the sandbox leaves out what isn't there.
 
         The app's key and the logins are in there too, so it is never all of it, or a folder the factory uses."""
-        folder = Path(path.replace("{local}", str(LOCAL))).resolve()  # an agent can have put a link in a folder it may write in
-        inside = folder.relative_to(LOCAL).parts if folder.is_relative_to(LOCAL) else ()
+        folder = Path(path.replace("{local}", str(storage()))).resolve()  # an agent can have put a link in a folder it may write in
+        inside = folder.relative_to(storage()).parts if folder.is_relative_to(storage()) else ()
         if not inside or inside[0].lower() in KEPT or folder.exists() and not folder.is_dir():
             raise Stuck(f"[reach] can name a folder of its own in {{local}}, such as {{local}}/cache, but not {path}")
         folder.mkdir(parents=True, exist_ok=True)

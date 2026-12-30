@@ -54,6 +54,9 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 #   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
 #             A machine can have others of these three, under [agents] in its local/machine.toml: review-changes = { tool = "claude" }
 #   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
+#   repo    = ["acme/checkout", "acme/mobile"] runs a caretaker separately in each listed repository. Omit it or use [] for this one.
+#             The prompt, scripts, base branch name and check commands come from here. The apps need access to each target.
+#             Each target keeps its own run history and gets its own pull requests. It needn't have a factory installed.
 #   label   = "bug": for when = "issue". It takes the issues with this label, and the agents without one take the rest. If none is on for an issue, any other takes it
 #   folder  = "run-all-tests": uses the prompt and scripts of another agent, so that there can be a `run-all-tests-intel` and a `run-all-tests-arm`
 #   lock    = "write" (default) or "read" on the input issue or pull request. Readers can overlap. A writer needs it to itself.

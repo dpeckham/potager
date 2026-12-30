@@ -12,10 +12,13 @@ if sys.argv[1:3] == ["api", "user"]:  # the person's own login, which only names
 who = WHO.get(os.environ.get("GH_TOKEN"))
 if not who:
     sys.exit("this isn't the factory's app")
-if not os.environ.get("GH_REPO", "").endswith("/remote"):
+repo = os.environ.get("GH_REPO", "").split("/")[-1]
+if repo not in ("remote", "my.fork"):
     sys.exit("which repository?")  # in a fork, the real one can choose the wrong one
 path, args = os.environ["FAKE_GH"], sys.argv[1:]
-remote = os.path.join(os.path.dirname(path), OWNER, "remote.git")
+if repo == "my.fork":
+    path += ".fork"
+remote = os.path.join(os.path.dirname(path), OWNER, repo + ".git")
 if os.path.exists(path + ".slow"):  # GitHub takes its time, for as long as this file is there
     until = time.time() + 60
     while os.path.exists(path + ".slow") and time.time() < until:
