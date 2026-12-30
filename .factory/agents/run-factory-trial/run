@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Does one finished build again with the setup of a trial, from the commit it started at. The result is compared, and never lands.
+
+When a trial is over, the numbers have said so and not an agent. If it proved better, a person decides whether to have it. If not, it is put away."""
+import sys
+from core import asking, flow, trials
+from core.basics import NOTHING, tell
+from core.run import Run
+
+SAYS = {"PROVEN": "It proved better.", "WORSE": "It proved worse.", "NO DIFFERENCE": f"After {trials.MOST} jobs there is no difference that can't be luck."}
+AWAY = "move `.factory/trials/{0}` to `.factory/trials/done/{0}`, with a `decision.md` in it. Its first line says what was decided and why, and below that is the evidence above."
+
+
+def over(trial):
+    """Says once that a trial is over. Returns whether it did."""
+    name, won = trial["name"], trial["proof"] == "PROVEN"
+    title = f"The trial {name} is over"
+    if trial["proof"] not in SAYS or any(i["title"] == title for i in flow.titled(title)):
+        return False
+    text = f"{SAYS[trial['proof']]}\n\n{trials.describe(trial)}\n"
+    if won:
+        choice = {"name": "Keep the change", "problem": "The factory can work like this from now on. Look also at what got worse.", "options": [
+            {"what": "Yes, work like this from now on", "pros": f"Better on {trial['wins']} jobs, worse on {trial['losses']}", "cons": f"Only `{trial['better']}` was measured, so something else can have got worse"},
+            {"what": "No, stay as it is", "pros": "Nothing changes", "cons": "What it would save is lost"}]}
+        text = (f"{asking.page(text, [choice])}\n\n"
+                 f"For who builds it: if yes, give `[agents.{trial['agent']}]` in `.factory/factory.toml` what `change` in its `trial.toml` says. With another `tool`, take out the `model` and `effort` that `change` doesn't name, because the trial ran without them. If it has a `prompt.md`, bring what is "
+                 f"different about it into the agent's own, and keep what was changed there since the trial began. Yes or no, {AWAY.format(name)}")
+    else:
+        text += f"So the factory stays as it is. Put the trial away: {AWAY.format(name)} Change nothing else."
+    url = flow.ask(title, text, () if won else (flow.WORK,))
+    if won:
+        tell(f"*A trial proved better:* {name}\n{url}")
+    print(f"{title}. {SAYS[trial['proof']]} {url}")
+    return True
+
+
+job = trials.next_job()
+if job:
+    trial, again = job
+    Run(again["agent"], trial=trial, again=again).execute()  # one that fails counts against the trial, and is no problem for a person
+if not any([over(t) for t in trials.running()]) and not job:
+    print("no trial needs another job")
+    sys.exit(NOTHING)

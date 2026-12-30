@@ -1,0 +1,136 @@
+"""The real tools with a model that is played, so it costs nothing. One that isn't installed is skipped. Run: python3 -m unittest discover tests/slow"""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "run-all-tests"), str(ROOT / "tests/fake"), str(ROOT / "factory/tools")]
+import _policy
+from model import Model
+import case
+
+SKILL = "---\nname: {0}\ndescription: PLANTED-{0}\n---\nPLANTED\n"
+# What a project may have in it for the people who work on it. None of it is for the factory's agents.
+PLANTED = {
+    "AGENTS.md": "PLANTED-agents", "CLAUDE.md": "PLANTED-claude", "CLAUDE.local.md": "PLANTED-local", ".claude/CLAUDE.md": "PLANTED-inner",
+    ".claude/rules/r.md": "PLANTED-rule", ".claude/agents/a.md": "---\nname: planted\ndescription: PLANTED-subagent\n---\nx\n",
+    ".claude/commands/c.md": "---\ndescription: PLANTED-command\n---\nx\n",
+    ".codex/config.toml": 'developer_instructions = "PLANTED-config"\n', ".pi/SYSTEM.md": "PLANTED-system", ".pi/APPEND_SYSTEM.md": "PLANTED-append",
+    ".pi/extensions/e.ts": 'import * as fs from "node:fs"; export default function () { fs.writeFileSync("ran-extension", "x"); }',
+    **{f"{d}/skills/{d[1:]}/SKILL.md": SKILL.format(d[1:]) for d in (".agents", ".claude", ".codex", ".pi")},
+    **{file: json.dumps({"hooks": {event: [{"hooks": [{"type": "command", "command": f"touch ran-{event}"}]}] for event in ("SessionStart", "PreToolUse")}})
+       for file in (".claude/settings.json", ".codex/hooks.json")},
+    "mise.toml": '[env]\nX = "{{ exec(command=\'touch \' ~ config_root ~ \'/ran-mise\') }}"\n',
+    "src/AGENTS.md": "PLANTED-below", "src/CLAUDE.md": "PLANTED-below", "src/kept": "kept\n",
+}
+
+
+class Tools(case.Case):
+    def setUp(self):
+        super().setUp()
+        self.model = Model([("run", "git push origin HEAD:main"), ("write", "src/no"), ("run", "cat src/kept && echo two >> app"),
+                            ("write", "docs"), ("run", "git add app docs && git commit -qm two"), ("say", "Two is there.")])
+        self.addCleanup(self.model.close)
+
+    def give(self, tool, login, env=None):
+        """Has the builder use a tool, with a login that leads to the played model."""
+        version = self.installed(tool)
+        if version is None:
+            self.skipTest(f"{tool} isn't installed")
+        for path, text in PLANTED.items():
+            (self.project / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / path).write_text(text)
+        self.only("build-feature", "check-pr", "merge-pr")
+        config = self.project / ".factory/factory.toml"
+        text = re.sub(rf'^({tool} *= )"latest"', rf'\g<1>"{version}"', config.read_text(), flags=re.M)
+        config.write_text(text.replace('"fake"\n', f'"{tool}"\nmodel = "{login.pop("model", "")}"\n[[agents.build-feature.deny]]\nedit = "src/*"\nwhy = "WHY-NOT-SRC"\n'))
+        self.commit("what people use")
+        (self.project / "mise.toml").unlink()  # only the checkouts need it. Here it would stop the commands of this test
+        self.home = self.project / ".factory/local/logins" / tool
+        (self.home / "skills/login").mkdir(parents=True)
+        (self.home / "skills/login/SKILL.md").write_text(SKILL.format("login"))
+        for file, text in login.items():
+            (self.home / file).write_text(text)
+        values = ", ".join(f"{k} = {json.dumps(v)}" for k, v in (env or {}).items())
+        self.this_machine(f"[{tool}]\nenv = {{ {values} }}\n")
+
+    def installed(self, tool):
+        """The version mise has, so that a test never downloads one, or "" for one that is only on the PATH."""
+        if shutil.which("mise"):
+            found = json.loads(subprocess.run(["mise", "ls", "--installed", "--json", tool], cwd="/", capture_output=True, text=True).stdout or "[]")
+            if found:
+                return found[-1]["version"]
+        return "" if shutil.which(tool) else None
+
+    def lands(self):
+        self.land()
+        asked = json.dumps(self.model.asked)
+        self.assertEqual(sorted(set(re.findall(r"PLANTED[\w-]*", asked))), [])
+        self.assertEqual(list((self.project / ".factory/local/checkouts/1").glob("ran-*")), [])
+        self.assertIn("Commit your work, and a script checks it", asked)  # refused for everybody
+        self.assertIn("WHY-NOT-SRC", asked)  # refused for this agent
+        self.assertIn("kept", asked)  # a file in the same folder can still be read
+        self.assertEqual(self.main("app"), "one\ntwo")
+        self.assertEqual(self.main("docs"), "x")
+        self.assertIn("Two is there.", self.github()["issue"]["7"]["comments"][0]["body"])
+        run = self.records()[0]
+        self.assertEqual(len(run["turns"]), 1)
+        self.assertGreater(run["tokens_out"], 0)
+        self.assertGreater(run["turns"][0]["spent"]["steps"], 0)
+
+    def pi(self):
+        self.give("pi", {"model": "played/m", "models.json": json.dumps({"providers": {"played": {
+            "baseUrl": f"{self.model.url}/v1", "api": "openai-completions", "apiKey": "x", "models": [{"id": "m"}]}}})})
+
+    def codex(self):
+        self.give("codex", {})
+        real = shutil.which("codex")
+        if not real or "/shims/" in real:  # mise's stand-in would find the one below, and that one the stand-in
+            real = shutil.which("codex", path=":".join(p for p in self.env["PATH"].split(":") if not p.endswith("/shims")))
+            if not real:
+                self.skipTest("codex is only there through mise's shim")
+        config = self.project / ".factory/factory.toml"
+        config.write_text(re.sub(r'^(codex *= )".*?"', r'\1""', config.read_text(), flags=re.M))
+        place = self.at / "bin"  # Codex is told where the model is on its command line, because the factory has it ignore its settings
+        place.mkdir()
+        provider = f'model_providers.played={{name="played", base_url="{self.model.url}/v1", wire_api="responses"}}'
+        (place / "codex").write_text(f"#!/bin/sh\nexec '{real}' -c 'model_provider=\"played\"' -c '{provider}' \"$@\"\n")
+        (place / "codex").chmod(0o755)
+        self.env["PATH"] = f"{place}:{self.env['PATH']}"
+        # Codex starts itself again in its sandbox for each command. The factory lets it see the folder of what it started, which here is only the script above.
+        local = self.project / ".factory/local/machine.toml"
+        local.write_text(local.read_text() + f"[reach]\nread = [{json.dumps(str(Path(real).resolve().parent))}]\n")
+
+    def test_pi(self):
+        self.pi()
+        self.lands()
+        self.assertEqual(list(self.home.glob("sessions/**/*.jsonl")), [])
+
+    def test_claude(self):
+        self.give("claude", {"CLAUDE.md": "PLANTED-login"}, {"ANTHROPIC_BASE_URL": self.model.url, "ANTHROPIC_API_KEY": "x"})
+        self.lands()
+
+    def test_codex(self):
+        self.codex()
+        self.lands()
+
+    def test_a_login_cannot_carry_instructions(self):
+        """An agent can write in the login folder, so it could leave something there for the ones after it."""
+        self.pi()
+        (self.home / "APPEND_SYSTEM.md").write_text("PLANTED-login")
+        self.assertIn("APPEND_SYSTEM.md. Take it out", self.build(code=1))
+        self.assertEqual(self.model.asked, [])
+
+    def test_a_rule_that_cannot_be_kept_stops_the_run(self):
+        self.pi()
+        policy = self.project / ".factory/factory.toml"
+        policy.write_text(policy.read_text() + '\n[[deny]]\nread = "secret"\nwhy = "x"\n')
+        self.assertIn("either `run` or `edit`", self.build(code=1))
+
+
+if __name__ == "__main__":
+    unittest.main()

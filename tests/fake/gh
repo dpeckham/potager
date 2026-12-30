@@ -1,0 +1,197 @@
+#!/usr/bin/env -S python3 -S -E
+"""GitHub, as far as the factory uses it. Everything is in one JSON file, and the branches in the repository beside it.
+
+It keeps the rules that matter here: nobody approves their own pull request, and what is merged is what was looked at. With `protected` in the file, the
+base branch takes only what the approver approved. `people` says what each may do, `bots` which apps others have and whose they are, and with `organization` the owner is one, which is nobody. With
+`required`, the base branch takes only what these checks passed on."""
+import fcntl, json, os, sys, time
+WHO = {"app-token": "demo-factory", "approver-token": "demo-approver"}
+OWNER = "dana"  # the person whose repository it is, and who opened whatever doesn't say otherwise
+if sys.argv[1:3] == ["api", "user"]:  # the person's own login, which only names a new app
+    sys.exit(print(OWNER))
+who = WHO.get(os.environ.get("GH_TOKEN"))
+if not who:
+    sys.exit("this isn't the factory's app")
+if not os.environ.get("GH_REPO", "").endswith("/remote"):
+    sys.exit("which repository?")  # in a fork, the real one can choose the wrong one
+path, args = os.environ["FAKE_GH"], sys.argv[1:]
+remote = os.path.join(os.path.dirname(path), OWNER, "remote.git")
+if os.path.exists(path + ".slow"):  # GitHub takes its time, for as long as this file is there
+    until = time.time() + 60
+    while os.path.exists(path + ".slow") and time.time() < until:
+        time.sleep(.05)
+busy = open(path + ".lock", "w")
+fcntl.flock(busy, fcntl.LOCK_EX)  # the real one does one thing at a time too
+db = json.load(open(path))
+stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{time.time_ns() // 1000 % 1000000:06d}Z"
+apps = {**{app: OWNER for app in WHO.values()}, **db.get("bots", {})}  # an owner of nothing is what GitHub doesn't tell
+
+
+def git(*args, check=True):
+    import subprocess  # here, because most calls need no git, and are quicker without this
+    return subprocess.run(["git", "--git-dir", remote, "-c", "user.name=GitHub", "-c", "user.email=noreply@github.com", *args], capture_output=True, text=True, check=check).stdout.strip()
+
+
+def save():  # in one step, so that nobody reads half a file
+    json.dump(db, open(f"{path}.{os.getpid()}", "w"))
+    os.replace(f"{path}.{os.getpid()}", path)
+
+
+def option(name, default=""):
+    return args[args.index(name) + 1] if name in args else default
+
+
+def full(kind, n, i):
+    whole = {"number": int(n), "url": f"https://github.com/me/remote/{'pull' if kind == 'pr' else 'issues'}/{n}", "comments": [], "state": "OPEN", "body": "", "labels": [],
+             "createdAt": "2026-12-24T00:00:00Z", "id": f"{'P' if kind == 'pr' else 'I'}_{n}", "updatedAt": "2026-12-24T00:00:00Z", **i}
+    if kind == "issue":  # `blocked_by` has the numbers of the issues that block it
+        nodes = [{"number": b, "url": f"https://github.com/me/remote/issues/{b}", "state": db["issue"][str(b)].get("state", "OPEN")} for b in i.get("blocked_by", [])]
+        whole["blockedBy"] = {"nodes": nodes, "totalCount": len(nodes)}
+    if kind == "pr":
+        whole = {"headRefName": f"branch-{n}", "baseRefName": "main", "isDraft": False, "isCrossRepository": False, "reviews": [], **whole}
+        head = i.get("headRefOid") or git("rev-parse", "-q", "--verify", f"refs/heads/{whole['headRefName']}", check=False)
+        last = {s["context"]: s for s in db.get("statuses", {}).get(head, [])}
+        whole.update(headRefOid=head, statusCheckRollup=[*last.values(), *i.get("checks", [])])
+        whole["reviews"] = [{"authorAssociation": association(r), **r} for r in whole["reviews"]]
+        whole.setdefault("mergeStateStatus", "BLOCKED" if blocked(whole) else "CLEAN")
+    # As the real one writes them: an app is `app/name` where it opened something, and only `name` where it said something.
+    by = i.get("author", OWNER)
+    whole["author"] = {"login": f"app/{by}", "is_bot": True} if by in apps else {"login": by, "is_bot": False}
+    whole["comments"] = [{"authorAssociation": association(c), "viewerDidAuthor": c["author"]["login"] == who, "id": f"C_{kind}_{n}_{at}", **c} for at, c in enumerate(whole["comments"])]
+    return whole
+
+
+def people():
+    return db.get("people", {} if db.get("organization") else {OWNER: "admin"})
+
+
+def blocked(pull):
+    """Why the rules for the base branch don't let this in, or nothing."""
+    if db.get("protected") and not any(r.get("commit_id") == pull["headRefOid"] for r in pull["reviews"]):
+        return "At least 1 approving review is required by reviewers with write access."
+    passed = {c.get("name") for c in pull["statusCheckRollup"] if c.get("conclusion") == "SUCCESS"}
+    missing = [name for name in db.get("required", []) if name not in passed]
+    return f'Required status check "{missing[0]}" is expected.' if missing else ""
+
+
+def association(said):
+    who = said["author"]["login"]
+    return "NONE" if who not in people() else "OWNER" if who == OWNER else "MEMBER" if db.get("organization") else "COLLABORATOR"
+
+
+kind, verb, number = args[0], args[1], args[2] if len(args) > 2 else ""
+if kind == "api":
+    given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "-f")
+    if args[1] == "graphql" and "status {name}" in given["query"]:  # the status of each open issue
+        if "no_statuses" in db:
+            sys.exit(f"gh: {db['no_statuses']}")
+        nodes = [{"number": int(n), "status": {"name": i["status"]} if i.get("status") else None} for n, i in db.get("issue", {}).items() if i.get("state", "OPEN") == "OPEN"]
+        sys.exit(print(json.dumps({"data": {"repository": {"issues": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}})))
+    if args[1] == "graphql":  # who changed something last
+        who_ = lambda name: {"__typename": "Bot" if name in apps else "User", "login": name}
+        if "author" in given["query"]:  # who said each of these. `person` is on what is by somebody with the name of an app
+            ids, found = [a.removeprefix("ids[]=") for a in args if a.startswith("ids[]=")], []
+            for id in ids:
+                _, on, n, at = id.split("_")
+                said = db[on][n]["comments"][int(at)]
+                found.append({"id": id, "author": {"__typename": "User"} if said.get("person") else who_(said["author"]["login"])})
+            db["looked_up"] = db.get("looked_up", 0) + 1
+            save()
+            sys.exit(print(json.dumps({"data": {"nodes": found}})))
+        found = []
+        for edit in (db.get("edits", {}).get(a.removeprefix("ids[]="), {}) for a in args if a.startswith("ids[]=")):
+            found.append({"lastEditedAt": stamp() if "editor" in edit else None, "editor": who_(edit["editor"]) if "editor" in edit else None,
+                          "timelineItems": {"nodes": [{"actor": who_(edit["renamed"])}] if "renamed" in edit else []}})
+        print(json.dumps({"data": {"nodes": found}}))
+        sys.exit()
+    address, _, query = next(a for a in args[1:] if a.startswith(("repos/", "users/", "apps/")) or a == "markdown").partition("?")
+    parts, asked = address.split("/"), dict(a.split("=", 1) for a in query.split("&") if a)
+    if parts[0] == "markdown":
+        print(f'<img src="{db["picture"]}">' if "picture" in db else "")
+    elif parts[0] == "apps":
+        if not apps.get(parts[1]):
+            sys.exit("gh: Resource not accessible by integration (HTTP 403)")
+        print(json.dumps({"slug": parts[1], "owner": {"login": apps[parts[1]]}}))
+    elif parts[0] == "users":
+        if parts[1].removesuffix("[bot]") not in (*apps, *db.get("apps", [])):
+            sys.exit("gh: Not Found (HTTP 404)")
+        print(json.dumps({"login": parts[1], "type": "Bot"}))
+    elif parts[3:4] == ["collaborators"]:
+        found, size, page = [*people().items()], int(asked["per_page"]), int(asked["page"])
+        print(json.dumps([{"login": who, "type": "User", "role_name": role, "permissions": {"pull": True, "triage": role != "read", "push": role in ("write", "admin"), "admin": role == "admin"}}
+                          for who, role in found[(page - 1) * size:page * size]]))
+    elif parts[3:4] == ["issues"] and parts[5:] == ["assignees"]:
+        if given["assignees[]"] in people():  # the real one leaves out who can't be, and says nothing
+            one = db["issue" if parts[4] in db.get("issue", {}) else "pr"][parts[4]]
+            one["assignees"] = [*dict.fromkeys([*one.get("assignees", []), given["assignees[]"]])]
+            save()
+    elif parts[3:4] == ["statuses"]:
+        db.setdefault("statuses", {}).setdefault(parts[4], []).append({"context": given["context"], "state": given["state"].upper(), "startedAt": stamp(), "description": given["description"], "by": who})
+        save()
+    elif parts[3:4] == ["pulls"]:
+        pull = db["pr"][parts[4]]
+        if parts[5] == "comments":
+            found, size, page = pull.get("beside", []), min(int(asked.get("per_page", 30)), 100), int(asked.get("page", 1))  # kept oldest first
+            found = found[::-1] if asked.get("direction") == "desc" else found
+            print(json.dumps(found[(page - 1) * size:page * size]))
+        elif parts[5] == "reviews" and "event" in given:
+            if pull.get("author") == who:
+                sys.exit("gh: Can not approve your own pull request (HTTP 422)")
+            pull.setdefault("reviews", []).append({"commit_id": given["commit_id"], "state": "APPROVED", "body": given["body"], "author": {"login": who}, "submittedAt": stamp()})
+            save()
+        elif parts[5] == "reviews":
+            logins = {r["author"]["login"] for r in pull.get("reviews", [])}
+            users = {login: {"login": f"{login}[bot]" if login in apps else login} for login in logins}
+            print(json.dumps([{"commit_id": "", "user": users[r["author"]["login"]], **r} for r in pull.get("reviews", [])]))
+        elif parts[5] == "merge":
+            now = full("pr", parts[4], pull)
+            if now["headRefOid"] != given["sha"]:
+                sys.exit("gh: Head branch was modified. Review and try the merge again. (HTTP 409)")
+            if db.get("busy"):
+                db["busy"] -= 1
+                save()
+                sys.exit("gh: Base branch was modified. Review and try the merge again. (HTTP 405)")
+            if blocked(now):
+                sys.exit(f"gh: {blocked(now)} (HTTP 405)")
+            tree = git("merge-tree", "--write-tree", "refs/heads/main", given["sha"]).split()[0]
+            if db.get("linear") and given["merge_method"] != "squash":
+                sys.exit("gh: Merge commits are not allowed on this repository. (HTTP 405)")
+            both = [] if given["merge_method"] == "squash" else ["-p", given["sha"]]
+            commit = git("commit-tree", tree, "-p", "refs/heads/main", *both, "-m", given["commit_title"], "-m", given["commit_message"])
+            git("update-ref", f"refs/pull/{parts[4]}/head", given["sha"])
+            git("update-ref", "refs/heads/main", commit)
+            pull.update(state="MERGED", mergeCommit={"oid": commit}, headRefOid=given["sha"], mergedBy=who)
+            save()
+            print(json.dumps({"sha": commit, "merged": True}))
+    sys.exit()
+if kind == "label":
+    db.setdefault("labels", [])
+    db["labels"] = sorted({*db["labels"], number})
+    save()
+    sys.exit()
+if db.get("old_gh") and "blockedBy" in option("--json"):
+    sys.exit('Unknown JSON field: "blockedBy"\nAvailable fields:\n  number')
+if verb == "list":
+    state, head = option("--state").upper(), option("--head")
+    found = [f for f in (full(kind, n, i) for n, i in db.get(kind, {}).items()) if state in ("ALL", f["state"]) and head in ("", f.get("headRefName"))]
+    print(json.dumps([{**f, "comments": f["comments"][:100]} for f in found]))  # a list stops after a page
+    sys.exit()
+if verb == "create":
+    n = str(1 + max((int(n) for k in ("issue", "pr") for n in db.get(k, {})), default=0))
+    labels = [b for a, b in zip(args, args[1:]) if a == "--label"]
+    if not {*labels} <= {*db.get("labels", [])}:
+        sys.exit("could not add label: not found")
+    db.setdefault(kind, {})[n] = {"title": option("--title"), "body": option("--body"), "author": who, "createdAt": stamp(), "labels": [{"name": name} for name in labels],
+                                  **({"headRefName": option("--head"), "baseRefName": option("--base")} if kind == "pr" else {})}
+    save()
+    sys.exit(print(full(kind, n, db[kind][n])["url"]))
+item = db.get(kind, {}).get(number)
+if not item:
+    sys.exit(f"no {kind} {number}")
+if verb == "view":
+    print(json.dumps(full(kind, number, item)))
+elif verb == "comment":
+    item.setdefault("comments", []).append({"author": {"login": who}, "body": option("--body"), "createdAt": stamp()})
+elif verb == "close":
+    item["state"] = "CLOSED"
+save()

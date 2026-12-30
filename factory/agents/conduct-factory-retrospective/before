@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""What the factory did lately, and what was already tried. While a person hasn't answered the last suggestion, there isn't another."""
+import os
+import re
+import sys
+from core import dashboard, flow, phases, records, trials
+from core.basics import BASE, NOTHING, agents, mirror
+from core.run import summary
+
+me, runs = os.environ["FACTORY_AGENT"], records.runs()
+if not runs or not records.news(me):
+    print("nothing new since it last looked")
+    sys.exit(NOTHING)
+if flow.titled(f"{me} asks: ", "open"):
+    print("the last suggestion is still waiting for an answer")
+    sys.exit(NOTHING)
+print(f"""The factory is `.factory`: `factory.toml` has every setting, each agent has a folder in `.factory/agents` with what it is told, and
+`.factory/agents/_shared` is what they are all told.
+
+The person answers your suggestion in a comment, and then it is built. If it is about one of the agents that build, it can also be tried first. Then make
+that one of the options, and give the trial in full, so that it only has to be written down:
+
+{trials.HOW}
+
+## Each agent, in the last 30 days
+
+| Agent | Runs | Its work landed | Taken out again | Found nothing to do | Got stuck | Minutes | Cost |
+|---|---|---|---|---|---|---|---|""")
+undone = set(re.findall(r"reverts commit ([0-9a-f]{40})", mirror("log", "--format=%b", BASE)))
+for a in (dashboard.about(name, setup, runs, undone) for name, setup in agents().items()):
+    print(f"| {a['name']} | {a['runs']} | {a['landed']} | {a['undone']} | {a['nothing']} | {a['stuck']} | {a['seconds'] / 60:.0f} | ${a['cost']:.2f} |")
+print("""
+## The last runs, newest last
+
+`AI` is time spent waiting for the model. The rest is ordinary programs: what the agent ran, by what it was for, then the fast `check`, `landing`, and the
+`rest`, which is the checkout, GitHub and scripts. A faster model doesn't help with those, and a faster build doesn't help with the AI.
+""")
+for r in runs[-60:]:
+    spent = {}
+    for turn in r.get("turns", []):
+        for part in (turn.get("spent") or {}).get("on", []):
+            spent[part["what"][:100]] = spent.get(part["what"][:100], 0) + part["seconds"]
+    most = ", ".join(f"{s}s on `{w}`" for w, s in sorted(spent.items(), key=lambda x: -x[1])[:4] if s > 20)
+    print(f"- {r['at']} {summary(r)}, {r['outcome']}{' in the trial ' + r['trial'] if r.get('trial') else ''}: {r.get('title') or r.get('said', '').split(chr(10))[0][:120]}"
+          + (f". Time: {phases.told(r['phases'])}" if r.get("phases") else "") + (f". Longest: {most}" if most else ""))
+seen = dashboard.repairs(runs, undone)
+if seen["since"]:
+    print(f"""
+## Small repairs by the reviewer itself
+
+`may_fix` under `review-changes` allows them. Since {seen['since'][:10]}, scripts took {seen['kept']} of them, and refused {seen['refused']} as more than small. They are worth it if those pull requests
+have no more problems afterwards than the ones that were sent back, and take less time. With fewer than ten, it is too early to tell.
+
+| Pull requests | How many | Reviewed after | Problems found then | Serious | Taken out again | Time each | Cost each |
+|---|---|---|---|---|---|---|---|""")
+    for w in seen["ways"]:
+        print(f"| {w['way']} | {w['pulls']} | {w['reviewed']} | {w['problems']} | {w['serious']} | {w['undone']} | {w['seconds'] / 60 / max(1, w['pulls']):.0f} min | ${w['cost'] / max(1, w['pulls']):.2f} |")
+print("\n## Trials\n")
+print("\n".join([f"- {t['name']}, still running: {t['hunch']}" for t in trials.running()] + [f"- {t['name']}: {t['hunch']} {t.get('decision', '')}" for t in trials.finished()]) or "None.")

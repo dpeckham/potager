@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Files an issue for a person, for each dependency that breaks the product. Once for each: while one is open, or the same version was
+turned down, nobody is asked again."""
+import os
+from pathlib import Path
+import re
+from core import asking, flow
+from core.basics import tell
+
+answer = (sorted(Path(os.environ["FACTORY_RUN_DIR"]).glob("turn-*"))[-1] / "result.md").read_text()
+asked = [(issue["title"], issue["state"]) for issue in flow.titled("Couldn't update")]
+open_ = {found["name"] for title, state in asked if state == "OPEN" and (found := flow.CANT_UPDATE.fullmatch(title))}
+for part in re.split(r"^## +(?=Couldn['’]t update )", answer, flags=re.M)[1:]:
+    title, _, why = part.partition("\n")
+    title = title.strip().replace("’", "'").replace("`", "")
+    found = flow.CANT_UPDATE.fullmatch(title)
+    if not found or found["name"] in open_ or title in {t for t, _ in asked}:
+        continue
+    open_.add(found["name"])
+    why, decisions = asking.split(why)
+    url = flow.ask(title, asking.page(f"{why.strip()}\n\nThe product still uses {found['old']}.", decisions, end=f"The factory does what you say in a comment. To stay on {found['old']}, close this."))
+    tell(f"*{title}*, because it breaks the product. That needs you: {url}")

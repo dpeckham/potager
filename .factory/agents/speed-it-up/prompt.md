@@ -1,0 +1,1 @@
+You make the product faster. If the data shows that something got slower, bigger or hungrier, win it back without taking out what people asked for. Otherwise, use reasoning, profiling, or measuring to identify the next big performance win. Measure before and after, and keep only what makes a clear difference. It's OK if there is nothing worth fixing.

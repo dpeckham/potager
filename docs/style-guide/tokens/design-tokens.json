@@ -1,0 +1,577 @@
+{
+  "$description": "Values of the factory's dashboard (factory/core/dashboard.html) and of the diagram in DESIGN.md. The code is what runs: when it changes, change these.",
+  "color": {
+    "$type": "color",
+    "light": {
+      "bg": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "hex": "#ffffff"
+        }
+      },
+      "ink": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.098,
+            0.098,
+            0.098
+          ],
+          "hex": "#191919"
+        }
+      },
+      "soft": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.4,
+            0.4,
+            0.4
+          ],
+          "hex": "#666666"
+        }
+      },
+      "line": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.8941,
+            0.8941,
+            0.8941
+          ],
+          "hex": "#e4e4e4"
+        }
+      },
+      "fill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9647,
+            0.9647,
+            0.9647
+          ],
+          "hex": "#f6f6f6"
+        }
+      },
+      "series": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1451,
+            0.4902,
+            0.8784
+          ],
+          "hex": "#257de0"
+        }
+      }
+    },
+    "dark": {
+      "bg": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.098,
+            0.098,
+            0.098
+          ],
+          "hex": "#191919"
+        }
+      },
+      "ink": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9373,
+            0.9373,
+            0.9373
+          ],
+          "hex": "#efefef"
+        }
+      },
+      "soft": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.6118,
+            0.6118,
+            0.6118
+          ],
+          "hex": "#9c9c9c"
+        }
+      },
+      "line": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.2,
+            0.2,
+            0.2
+          ],
+          "hex": "#333333"
+        }
+      },
+      "fill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1412,
+            0.1412,
+            0.1412
+          ],
+          "hex": "#242424"
+        }
+      },
+      "series": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.2,
+            0.549,
+            0.9294
+          ],
+          "hex": "#338ced"
+        }
+      }
+    },
+    "status": {
+      "$description": "The same in light and dark. For dots only, never for text, and always beside words.",
+      "good": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0392,
+            0.6745,
+            0.1373
+          ],
+          "hex": "#0aac23"
+        }
+      },
+      "warn": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9843,
+            0.702,
+            0.0824
+          ],
+          "hex": "#fbb315"
+        }
+      },
+      "bad": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.8627,
+            0.2353,
+            0.2392
+          ],
+          "hex": "#dc3c3d"
+        }
+      },
+      "none": {
+        "$description": "The soft colour of the current theme. This is its light value.",
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.4,
+            0.4,
+            0.4
+          ],
+          "hex": "#666666"
+        }
+      }
+    },
+    "diagram": {
+      "person-fill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.8588,
+            0.9059,
+            1.0
+          ],
+          "hex": "#dbe7ff"
+        }
+      },
+      "person-stroke": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.1451,
+            0.3882,
+            0.9216
+          ],
+          "hex": "#2563eb"
+        }
+      },
+      "factory-fill": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.9451,
+            0.9451,
+            0.9451
+          ],
+          "hex": "#f1f1f1"
+        }
+      },
+      "factory-stroke": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.4667,
+            0.4667,
+            0.4667
+          ],
+          "hex": "#777777"
+        }
+      },
+      "text": {
+        "$value": {
+          "colorSpace": "srgb",
+          "components": [
+            0.0667,
+            0.0667,
+            0.0667
+          ],
+          "hex": "#111111"
+        }
+      }
+    }
+  },
+  "font": {
+    "family": {
+      "$type": "fontFamily",
+      "ui": {
+        "$value": [
+          "system-ui",
+          "sans-serif"
+        ]
+      }
+    },
+    "size": {
+      "$type": "dimension",
+      "chart": {
+        "$value": {
+          "value": 11,
+          "unit": "px"
+        }
+      },
+      "tip": {
+        "$value": {
+          "value": 12,
+          "unit": "px"
+        }
+      },
+      "group": {
+        "$value": {
+          "value": 13,
+          "unit": "px"
+        }
+      },
+      "body": {
+        "$value": {
+          "value": 14,
+          "unit": "px"
+        }
+      },
+      "section": {
+        "$value": {
+          "value": 17,
+          "unit": "px"
+        }
+      },
+      "title": {
+        "$value": {
+          "value": 20,
+          "unit": "px"
+        }
+      },
+      "advice": {
+        "$value": {
+          "value": 26,
+          "unit": "px"
+        }
+      }
+    },
+    "weight": {
+      "$type": "fontWeight",
+      "regular": {
+        "$value": 400
+      },
+      "medium": {
+        "$value": 500
+      },
+      "semibold": {
+        "$value": 600
+      },
+      "bold": {
+        "$value": 700
+      }
+    }
+  },
+  "typography": {
+    "$type": "typography",
+    "body": {
+      "$value": {
+        "fontFamily": "{font.family.ui}",
+        "fontSize": "{font.size.body}",
+        "fontWeight": "{font.weight.regular}",
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        },
+        "lineHeight": 1.5
+      }
+    },
+    "title": {
+      "$value": {
+        "fontFamily": "{font.family.ui}",
+        "fontSize": "{font.size.title}",
+        "fontWeight": "{font.weight.bold}",
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        },
+        "lineHeight": 1.5
+      }
+    },
+    "section": {
+      "$value": {
+        "fontFamily": "{font.family.ui}",
+        "fontSize": "{font.size.section}",
+        "fontWeight": "{font.weight.bold}",
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        },
+        "lineHeight": 1.5
+      }
+    },
+    "group": {
+      "$value": {
+        "fontFamily": "{font.family.ui}",
+        "fontSize": "{font.size.group}",
+        "fontWeight": "{font.weight.semibold}",
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        },
+        "lineHeight": 1.5
+      }
+    },
+    "advice": {
+      "$value": {
+        "fontFamily": "{font.family.ui}",
+        "fontSize": "{font.size.advice}",
+        "fontWeight": "{font.weight.semibold}",
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        },
+        "lineHeight": 1.5
+      }
+    },
+    "current-number": {
+      "$value": {
+        "fontFamily": "{font.family.ui}",
+        "fontSize": "{font.size.title}",
+        "fontWeight": "{font.weight.semibold}",
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        },
+        "lineHeight": 1.5
+      }
+    },
+    "tip": {
+      "$value": {
+        "fontFamily": "{font.family.ui}",
+        "fontSize": "{font.size.tip}",
+        "fontWeight": "{font.weight.regular}",
+        "letterSpacing": {
+          "value": 0,
+          "unit": "px"
+        },
+        "lineHeight": 1.5
+      }
+    }
+  },
+  "space": {
+    "$type": "dimension",
+    "2": {
+      "$value": {
+        "value": 2,
+        "unit": "px"
+      }
+    },
+    "4": {
+      "$value": {
+        "value": 4,
+        "unit": "px"
+      }
+    },
+    "6": {
+      "$value": {
+        "value": 6,
+        "unit": "px"
+      }
+    },
+    "8": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "10": {
+      "$value": {
+        "value": 10,
+        "unit": "px"
+      }
+    },
+    "12": {
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "14": {
+      "$value": {
+        "value": 14,
+        "unit": "px"
+      }
+    },
+    "16": {
+      "$value": {
+        "value": 16,
+        "unit": "px"
+      }
+    },
+    "18": {
+      "$value": {
+        "value": 18,
+        "unit": "px"
+      }
+    },
+    "20": {
+      "$value": {
+        "value": 20,
+        "unit": "px"
+      }
+    },
+    "22": {
+      "$value": {
+        "value": 22,
+        "unit": "px"
+      }
+    },
+    "28": {
+      "$value": {
+        "value": 28,
+        "unit": "px"
+      }
+    },
+    "32": {
+      "$value": {
+        "value": 32,
+        "unit": "px"
+      }
+    },
+    "40": {
+      "$value": {
+        "value": 40,
+        "unit": "px"
+      }
+    },
+    "80": {
+      "$value": {
+        "value": 80,
+        "unit": "px"
+      }
+    }
+  },
+  "radius": {
+    "$type": "dimension",
+    "control": {
+      "$value": {
+        "value": 6,
+        "unit": "px"
+      }
+    },
+    "card": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    }
+  },
+  "size": {
+    "$type": "dimension",
+    "page-max": {
+      "$value": {
+        "value": 1180,
+        "unit": "px"
+      }
+    },
+    "chart-min": {
+      "$value": {
+        "value": 320,
+        "unit": "px"
+      }
+    },
+    "card-min": {
+      "$value": {
+        "value": 200,
+        "unit": "px"
+      }
+    },
+    "tip-max": {
+      "$value": {
+        "value": 280,
+        "unit": "px"
+      }
+    },
+    "sign": {
+      "$value": {
+        "value": 12,
+        "unit": "px"
+      }
+    },
+    "sign-small": {
+      "$value": {
+        "value": 8,
+        "unit": "px"
+      }
+    },
+    "border": {
+      "$value": {
+        "value": 1,
+        "unit": "px"
+      }
+    },
+    "series-line": {
+      "$value": {
+        "value": 2,
+        "unit": "px"
+      }
+    },
+    "was-line": {
+      "$value": {
+        "value": 1.5,
+        "unit": "px"
+      }
+    },
+    "touch-min": {
+      "$value": {
+        "value": 44,
+        "unit": "px"
+      },
+      "$description": "What a control should reach on a touch screen. The dashboard's buttons are about 31px tall today."
+    }
+  }
+}
