@@ -167,6 +167,14 @@ For a person who can write to a repository where `.factory` is already, and want
    then does, unless the build passed the same one already. The dashboard says so when none does it.
    It can't turn on what `factory.toml` leaves off. A person can still run any agent by hand, with `.factory/factory run NAME` or **Run now**.
    When the project gives an agent another name, the old one here stops nothing any more. `.factory/factory check` says so. The second way doesn't have that problem.
+   **An agent can use another tool or model on their machine,** such as when they have no login for the one that the project chose:
+   ```toml
+   [agents]
+   review-changes = { tool = "claude" }   # also `model` and `effort`
+   ```
+   The agent is on then. With another tool, the project's `model` and `effort` for it don't count here, because they were for the first one. `recheck = { tool = "claude" }` in there
+   changes who looks at what a reviewer repaired. Nothing else about an agent can differ between machines, and this one then does no trials of it. If the reviewer becomes the same
+   tool as the builder, say so: a second tool finds what the first one doesn't.
 4. **Do steps 8 and 9.** If the person runs another factory on this machine, give this one its own page, as `port = 8701` under `[dashboard]` in `machine.toml`.
 5. **Look at what waits already,** with `.factory/factory status`, before you start it with `.factory/factory`: it begins at once.
 

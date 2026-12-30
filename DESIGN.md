@@ -388,6 +388,8 @@ check = "mise exec -- make test"   # without this, the project's own
 - **The project says which agents there are, and each machine which of them it starts by itself.** `[agents]` in `machine.toml` can leave any of them to others, or all but some. It can't turn on
   one that `factory.toml` leaves off, because what an agent does lands for everybody, and a gate that only one machine knows would hold nobody else back. A gate that is off on a machine
   is still needed there: another has to do it, unless the build passed the same check already.
+- **A machine can choose the tool, model and effort of an agent, and nothing else about it.** Those are what a person pays for and has a login for. What the agent is told, may do and
+  is held to is the project's, so what lands was judged by the same rules wherever it was made.
 - **It listens to whoever can write to the repository and to their factories' apps, and to nobody else.** GitHub knows who can, so the factory has no list of its own, and
   who loses that access loses the factory too. They can have code built and merged, on the project's machines and at its cost. If two people answer a question
   differently, the last answer counts. An organization's moderators can change what others wrote without being able to write to the repository, so an

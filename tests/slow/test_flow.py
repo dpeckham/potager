@@ -1131,7 +1131,11 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         self.assertIn("build-feature is turned off on every machine that could do it", self.board()["waiting"][7])
 
     def test_what_a_machine_says_about_agents_is_checked(self):
-        for said, wrong in {"update-doc = false": "update-doc is off under [agents] in .factory/local/machine.toml, and there is no such agent", 'update-docs = "off"': "each agent is true or false"}.items():
+        for said, wrong in {"update-doc = false": "update-doc is off under [agents] in .factory/local/machine.toml, and there is no such agent", 'update-docs = "off"': "each agent is true or false",
+                            '"*" = { tool = "fake" }': '"*" is true or false', 'update-doc = { tool = "fake" }': "update-doc is changed under [agents]",
+                            'check-pr = { tool = "fake" }': "is a script, with no tool to change", 'update-docs = { when = "1w" }': "can only change effort, model, tool",
+                            'update-docs = { model = 5 }': "can only change effort, model, tool", 'review-changes = { recheck = { recheck = "x" } }': "can only change effort, model, tool", 'review-changes = { recheck = "fake" }': "can only change effort, model, tool",
+                            'update-docs = { tool = "cluade" }': 'names the tool "cluade"'}.items():
             with self.subTest(said):
                 self.this_machine(f"[agents]\n{said}\n")
                 self.assertIn(wrong, self.run_(code=1))
@@ -1153,6 +1157,22 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         path = self.project / ".factory/local/machine.toml"
         path.write_text("agents = false\n" + path.read_text().split("\n\n", 1)[1])
         self.assertIn("is a table", self.run_("agents", code=1))
+
+    def test_an_agent_can_have_another_tool_on_a_machine(self):
+        self.setting(('[agents.build-feature]', '[agents.build-feature]\nmodel = "large"'))
+        fake = self.project / ".factory/tools/fake"
+        other = self.project / ".factory/tools/other"
+        self.agent('echo two >> app; echo "model: $FACTORY_MODEL" >> app; keep two')
+        shutil.copy(fake, other)
+        fake.write_text("#!/bin/sh\nexit 1\n")
+        self.commit("another tool")
+        self.this_machine('[agents]\n"*" = false\nbuild-feature = { tool = "other" }\n')
+        self.assertEqual(self.looks(), [["build-feature", "7"]])  # it is on, although the rest is off
+        said = self.run_("agents")
+        self.assertRegex(said, r"build-feature +issue +other ")
+        self.assertIn("With another tool, model or effort on this machine only, in .factory/local/machine.toml: build-feature", said)
+        self.build()
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "show", f"{self.head()}:app").splitlines(), ["one", "two", "model:"])  # the model was for the first tool
 
     def test_the_page_says_where_an_agent_is_off(self):
         self.setting(('[agents.revise-pr]', '[agents.revise-more]\nabout = "x"\nwhen = "failed"\nfolder = "revise-pr"\ntool = "claude"\n\n[agents.revise-pr]'),

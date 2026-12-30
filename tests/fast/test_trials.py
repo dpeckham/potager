@@ -7,8 +7,22 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "factory"))
 from core import records, trials
-from core.basics import MACHINE
+from core.basics import MACHINE, another_way
 from core.run import Run
+
+
+class AnotherWay(unittest.TestCase):
+    def test_what_was_for_one_tool_does_not_go_to_another(self):
+        setup = {"when": "merged", "tool": "codex", "model": "large", "effort": "high", "recheck": {"model": "small"}}
+        self.assertEqual(another_way(setup, {"tool": "claude"}), {"when": "merged", "tool": "claude"})
+        self.assertEqual(another_way(setup, {"tool": "claude", "model": "other"}), {"when": "merged", "tool": "claude", "model": "other"})
+        self.assertEqual(another_way(setup, {"tool": "codex", "effort": "low"}), {**setup, "effort": "low"})
+        self.assertEqual(another_way({**setup, "recheck": {"tool": "pi"}}, {"tool": "claude"})["recheck"], {"tool": "pi"})
+
+    def test_a_recheck_keeps_what_is_not_changed(self):
+        setup = {"tool": "codex", "recheck": {"tool": "claude", "model": "large"}}
+        self.assertEqual(another_way(setup, {"recheck": {"effort": "low"}})["recheck"], {"tool": "claude", "model": "large", "effort": "low"})
+        self.assertEqual(another_way(setup, {"recheck": {"tool": "pi"}})["recheck"], {"tool": "pi"})
 
 
 class Proof(unittest.TestCase):
@@ -38,6 +52,10 @@ class NextJob(unittest.TestCase):
 
     def test_a_builder_that_is_off_on_this_machine_does_nothing_again(self):
         with mock.patch.object(trials, "not_here", return_value={"build-feature"}):
+            self.assertFalse(self.picked())
+
+    def test_a_builder_with_another_tool_on_this_machine_does_nothing_again(self):
+        with mock.patch.object(trials, "changed_here", return_value={"build-feature": {"tool": "pi"}}):
             self.assertFalse(self.picked())
 
     def test_records_with_true_or_false_for_a_version_are_judged_by_their_files(self):

@@ -1,6 +1,6 @@
 # The factory for this project. This file and everything beside it is the project's own copy: change what you like.
 # Every setting for all who run it is here. What is only yours or your machine's, such as your GitHub Apps, your logins, whose requests you build and
-# which agents your machine leaves to others, goes in local/machine.toml, which git ignores.
+# which agents your machine leaves to others or runs with another tool or model, goes in local/machine.toml, which git ignores.
 
 [project]
 base       = "main"   # the branch work lands in
@@ -52,6 +52,7 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 #             "main"    something landed, or a time: 30m, 6h, 1d, 1w
 #   tool    = one of the launchers in tools/: claude, codex or pi
 #   model   = the tool's name for it, and effort = how hard it thinks. Without them it is the tool's own choice
+#             A machine can have others of these three, under [agents] in its local/machine.toml: review-changes = { tool = "claude" }
 #   on      = "intel": only on a machine that says it `is` this in local/machine.toml. While there is none, the work waits
 #   label   = "bug": for when = "issue". It takes the issues with this label, and the agents without one take the rest. If none is on for an issue, any other takes it
 #   folder  = "run-all-tests": uses the prompt and scripts of another agent, so that there can be a `run-all-tests-intel` and a `run-all-tests-arm`

@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from . import apps, dashboard, flow, phases, records, trials, updates
-from .basics import BASE, HERE, LOCAL, PROJECT, TAKEN, Stuck, agents, alive, app, as_app, builder, folder, machine, mirror, not_here, off, out, refresh, settings, sha
+from .basics import BASE, HERE, LOCAL, PROJECT, TAKEN, Stuck, agents, alive, app, as_app, builder, changed_here, folder, machine, mirror, not_here, off, out, refresh, settings, sha
 from .github import SERVER
 from .loop import Loop
 from .run import Run, summary
@@ -66,6 +66,9 @@ def show_agents(names=""):
         print(f"Off, until .factory/factory.toml turns them on: {', '.join(off())}")
     if not names and not_here():  # with --names a mistake in machine.toml would count as one of the new factory
         print(f"Off on this machine only, in .factory/local/machine.toml: {', '.join(sorted(not_here()))}")
+    changed = sorted({*changed_here()} & {*agents()}) if not names else []
+    if changed:
+        print(f"With another tool, model or effort on this machine only, in .factory/local/machine.toml: {', '.join(changed)}")
 
 
 def status():
