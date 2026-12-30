@@ -4,6 +4,7 @@ from GitHub, git and the records, again and again while somebody looks.
 A person can do two things on it: press Run now, which leaves a request for the factory that runs here, and Update, which asks for a newer factory."""
 import contextlib
 import datetime
+import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler
 import json
@@ -39,13 +40,14 @@ def gather(github=True, fetched=True):
     month = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(records.FULL)).strftime("%Y-%m-%dT%H:%M:%SZ")
     wanted = {p.name for p in loop.asked()}  # before what runs: one that starts in between is in the second
     state = loop.live()
-    every, measured, releases, weights = records.runs(), records.measured(), records.releases(), settings().get("numbers", {})
+    every, numbers, releases, weights = records.runs(), records.numbers(), records.releases(), settings().get("numbers", {})
+    measured = records.measured(numbers)
     runs = [r for r in every if r["at"] >= month]
     by_commit = {r["commit"]: r for r in runs if r.get("commit")}
     now = shown = None
     if github:
         try:
-            found = flow.now()
+            found = flow.now(together=True)
             now, shown = found, board(found)
         except TooOld:  # not GitHub's doing, so the page says what it is
             raise
@@ -68,7 +70,7 @@ def gather(github=True, fetched=True):
         key = tuple(what.get(k, "") for k in ("of", "machine", "agent", "name"))
         return graphs.setdefault(key, {**{k: what.get(k, "") for k in ("of", "machine", "agent", "name", "unit", "better", "group")},
                                        "counts": weights.get(what["name"], "important"), "month": [], "day": [], "week": []})
-    for r in records.numbers():
+    for r in numbers:
         if r["at"] >= month and r["commit"] in titles:
             what, value = next(records.values({"numbers": [r]}))
             graph(what)["month"].append({"at": r["at"], "title": titles[r["commit"]], "value": value})
@@ -79,7 +81,7 @@ def gather(github=True, fetched=True):
     for size in ("day", "week"):
         for date, row in records.averages(size):
             graph(row)[size].append({"at": date, "title": f"{size.title()} of {date}: the average of {row['n']}", "value": round(row["sum"] / row["n"], 2)})
-    for new, old, verdict in records.compared():
+    for new, old, verdict in records.compared(measured, releases):
         graph({**new, "of": "number", "agent": ""}).update(verdict=verdict, was=old["value"])
     worse = [g for g in graphs.values() if g.get("verdict") == "worse"]
     full, head = settings()["project"].get("full_check"), sha(BASE)
@@ -90,7 +92,7 @@ def gather(github=True, fetched=True):
             "releases": [{"name": n, "commit": c, "at": at} for n, c, at in releases],
             "measured": [c for c in order if c in seen], "changes": changes[::-1], "graphs": list(graphs.values()), "advice": advise(worse, changes, seen, untested, unheard=not now and bool(flow.reviewers())),
             "live": bool(state), "outdated": outdated.notice(state) if github and fetched else None, "factory": factory(state), "update": update(now) if now and fetched else None, "machine": MACHINE, "others": sorted(name for name, m in flow.hosts().items() if name != MACHINE and m["old"] < flow.AWAY),
-            "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone), "idle": idle.get(name, ""), **schedule(name, setup, every, state, wanted, now, idle.get(name, ""))} for name, setup in agents().items()],
+            "at_once": machine().get("at_once", 2), "merges": bool(flow.of_kind("ready")), "base": base(), "off": off(), "done": done(every, undone), "agents": [{**about(name, setup, runs, undone, every, order), "idle": idle.get(name, ""), **schedule(name, setup, every, state, wanted, now, idle.get(name, ""))} for name, setup in agents().items()],
             "delivered": sum(r["outcome"] == "landed" and bool(r.get("asked")) and not r.get("trial") for r in runs),
             "trials": trials.running(), "finished": trials.finished(), "phases": phases.PHASES,
             "runs": [{**{k: r.get(k) for k in ("at", "agent", "folder", "title", "url", "outcome", "seconds", "cost_usd", "said", "trial", "commit", "phases", "checks", "pull", "tidied", "found")},
@@ -347,11 +349,11 @@ def repairs(runs, undone):
             "since": min((r["at"] for r in tried), default="")}
 
 
-def about(name, setup, runs, undone):
+def about(name, setup, runs, undone, every=None, order=()):
     mine = [r for r in runs if r["agent"] == name and not r.get("trial")]
     count = lambda what: sum(r["outcome"] == what for r in mine)
     own = {r["commit"] for r in runs if r["outcome"] == "landed" and records.maker(r) == name and r.get("commit")}
-    behind = len(records.news(name)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
+    behind = len(records.news(name, every, order)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
     timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
     return {"name": name, "about": setup["about"], "when": setup["when"], "label": setup.get("label", ""), "early": setup.get("before_merge", []), "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
             "landed": len(own), "nothing": count("nothing"), "stuck": count("stuck"), "undone": len(own & undone),
@@ -552,8 +554,14 @@ def serve(*args):
 
         def give(self, code, kind, text):
             body = text.encode()
+            # A month of runs is a lot of text, which matters where this is looked at from another machine
+            small = len(body) > 1400 and "gzip" in self.headers.get("Accept-Encoding", "")
+            if small:
+                body = gzip.compress(body, 5)
             self.send_response(code)
             self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            if small:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

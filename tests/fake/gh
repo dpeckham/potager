@@ -98,9 +98,11 @@ if kind == "api":
             db["looked_up"] = db.get("looked_up", 0) + 1
             save()
             sys.exit(print(json.dumps({"data": {"nodes": found}})))
-        edit = db.get("edits", {}).get(given["id"], {})
-        print(json.dumps({"data": {"node": {"lastEditedAt": stamp() if "editor" in edit else None, "editor": who_(edit["editor"]) if "editor" in edit else None,
-                                            "timelineItems": {"nodes": [{"actor": who_(edit["renamed"])}] if "renamed" in edit else []}}}}))
+        found = []
+        for edit in (db.get("edits", {}).get(a.removeprefix("ids[]="), {}) for a in args if a.startswith("ids[]=")):
+            found.append({"lastEditedAt": stamp() if "editor" in edit else None, "editor": who_(edit["editor"]) if "editor" in edit else None,
+                          "timelineItems": {"nodes": [{"actor": who_(edit["renamed"])}] if "renamed" in edit else []}})
+        print(json.dumps({"data": {"nodes": found}}))
         sys.exit()
     address, _, query = next(a for a in args[1:] if a.startswith(("repos/", "users/", "apps/")) or a == "markdown").partition("?")
     parts, asked = address.split("/"), dict(a.split("=", 1) for a in query.split("&") if a)

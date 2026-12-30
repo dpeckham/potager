@@ -10,6 +10,7 @@ repository and the factory's own apps are listened to. Whatever anybody else ope
   a commit status    `factory/<agent>` on the newest commit of a pull request: what that agent made of exactly this version
   a comment          says why. One with WAITING in it is a question, and nothing happens until a person answers
 """
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import datetime
 import fnmatch
@@ -27,7 +28,7 @@ BUILT = "<!-- factory: built -->"
 FOUND = re.compile(r"<!-- factory: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT, HOLD, BUG = "factory:work", "factory:urgent", "factory:hold", "bug"  # labels. The first is on what the factory asks of itself. The others are for people too
 FOR = re.compile(rf"<!-- factory: for ([\w-]+) -->{re.escape(OURS)}\s*\Z")  # on work that the factory asks of itself: who asked for what led to it. Only at the end, where no agent writes
-EDITS = """query($id: ID!) {node(id: $id) {
+EDITS = """query($ids: [ID!]!) {nodes(ids: $ids) {
   ... on Comment {lastEditedAt editor {__typename login}}
   ... on Issue {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}
   ... on PullRequest {timelineItems(last: 1, itemTypes: RENAMED_TITLE_EVENT) {nodes {... on RenamedTitleEvent {actor {__typename login}}}}}}}"""
@@ -165,14 +166,26 @@ def app_called(login):
     return not done.returncode
 
 
-@functools.cache
+EDITORS = {}  # {(id, *version): what `editors` gives}
+
+
 def editors(id, *version):
     """Who changed the text of something on GitHub last, and who its title: (kind, name) for each, or nothing if nobody did. `version` is anything that is
     different after a change, so that it is looked up again."""
-    found = json.loads(gh("api", "graphql", "-f", f"query={EDITS}", "-f", f"id={id}"))["data"]["node"]
+    look_up_editors([(id, *version)])
+    return EDITORS[id, *version]
+
+
+def look_up_editors(asked):
+    """Asks GitHub about many at once, as `look_up_authors` does. `asked` has (id, *version) for each."""
+    asked = [key for key in asked if key not in EDITORS]
     name = lambda one: (one["__typename"], one["login"]) if one else ("", "")
-    renamed = (found.get("timelineItems") or {}).get("nodes")
-    return name(found.get("editor")) if found.get("lastEditedAt") else None, name(renamed[-1].get("actor")) if renamed else None
+    for at in range(0, len(asked), PAGE):
+        some = asked[at:at + PAGE]
+        found = json.loads(gh("api", "graphql", "-f", f"query={EDITS}", *(part for key in some for part in ("-f", f"ids[]={key[0]}"))))["data"]["nodes"]
+        for key, one in zip(some, found):
+            renamed = (one.get("timelineItems") or {}).get("nodes")
+            EDITORS[key] = name(one.get("editor")) if one.get("lastEditedAt") else None, name(renamed[-1].get("actor")) if renamed else None
 
 
 def altered(id, *version):
@@ -289,9 +302,14 @@ class Item:
         answered = (who for _, who, text in reversed(self.said) if OURS not in text)
         return next((who.lower() for who in (self.asked_by, *answered) if person(who)), "")
 
+    @property
+    def version(self):
+        """What `editors` is asked about its text and title, or nothing for what GitHub gave no id."""
+        return (self.data["id"], self.data.get("updatedAt"), self.title, self.body) if self.data.get("id") else None
+
     def parts(self):
         """Which of its text and title somebody changed who isn't listened to."""
-        return altered(self.data["id"], self.data.get("updatedAt"), self.title, self.body) if self.data.get("id") else []
+        return altered(*self.version) if self.version else []
 
     @property
     def altered(self):
@@ -429,20 +447,29 @@ def without_strangers(kind, fields, found):
     return found
 
 
-def now():
-    """Issues are read first, and what is at work last. So whatever is finished meanwhile is seen as done, or as still going, and not as new."""
-    issues = {i.number: i for i in map(Item, listed("issue", "open", ISSUE, "--limit", "100000"))}
+def now(together=False):
+    """Issues are read first, and what is at work last. So whatever is finished meanwhile is seen as done, or as still going, and not as new.
+
+    With `together`, what was merged is asked for beside the rest, which is quicker. A merge in between can then be missing until the next look, so it is only
+    for showing, and not for deciding what to start."""
+    bots(), people()  # signed in, and known, before two ask at once
+    with ThreadPoolExecutor(2) as pool:
+        past = pool.submit(merged) if together and reviewers() else None
+        issues = {i.number: i for i in map(Item, listed("issue", "open", ISSUE, "--limit", "100000"))}
+        drafting = pool.submit(drafts)  # only after the issues, so that a new draft can't be among them and not be known as one
+        found = everybodys("pr", "open", PULL, "--limit", "1000")
+        pulls = [Pull(p) for p in without_strangers("pr", PULL, found)]
     try:
-        drafted, unread = drafts(), ""
+        drafted, unread = drafting.result(), ""
     except Stuck as stuck:  # what is under way goes on all the same
         drafted, unread = set(), str(stuck)
-    found = everybodys("pr", "open", PULL, "--limit", "1000")
-    pulls = [Pull(p) for p in without_strangers("pr", PULL, found)]
+    look_up_editors([item.version for item in issues.values() if item.version])
     known, branches_ = {p.number for p in pulls}, proposed(found)
     for item in (*issues.values(), *pulls):
         item.requested_by  # looked up here, so that who has all this needs nothing more from GitHub
     unknown = {branch: p["url"] for branch, p in branches_.items() if branch.startswith("factory/") and p["number"] not in known}
-    return Now(issues, sorted(pulls, key=lambda p: p.number), merged() if reviewers() else [], claims(branches_), unknown, drafted, unread)
+    done = past.result() if past else merged() if reviewers() else []
+    return Now(issues, sorted(pulls, key=lambda p: p.number), done, claims(branches_), unknown, drafted, unread)
 
 
 def drafts():
