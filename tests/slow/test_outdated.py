@@ -133,6 +133,7 @@ class Permissions(Looks):
         self.says("finished build-feature 7")
         self.assertEqual(self.page("lacking"), [])
         self.assertNotIn("lacks", self.log.read_text())
+        self.until(lambda: "two" in self.main("app"), "merged what was built")  # it moves main, so a push before that can be refused
         self.sh("git", "pull", "-q", "origin", "main", cwd=self.other)  # with what the build landed
         self.land(".factory/core/basics.py", replace=('"checks": "read",', '"checks": "read", "workflows": "write",'))
         self.says("reloaded")
