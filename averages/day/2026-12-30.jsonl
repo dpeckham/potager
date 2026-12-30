@@ -20,3 +20,4 @@
 {"of": "agent", "name": "cost", "agent": "review-changes", "sum": 1.7434, "n": 5}
 {"of": "agent", "name": "minutes", "agent": "revise-pr", "sum": 1.7, "n": 1}
 {"of": "agent", "name": "cost", "agent": "revise-pr", "sum": 0.1047, "n": 1}
+{"of": "agent", "name": "minutes", "agent": "check-pr", "sum": 0.3833, "n": 1}
