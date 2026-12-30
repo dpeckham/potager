@@ -1,0 +1,1 @@
+Go on: you chose to leave things as they are, so I changed nothing and you will notice no difference. The agent that speeds up the factory still can't see the history of past runs, so a large slowdown in real agent runs could go unnoticed by it.
