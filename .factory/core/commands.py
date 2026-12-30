@@ -77,7 +77,10 @@ def status():
         if alive(path.read_text()):
             print("running", path.parent.name)
     refresh()
-    for group in dashboard.board(flow.now()):
+    found = flow.now()
+    if found.unread:
+        print(f"\n{found.unread}")
+    for group in dashboard.board(found):
         print(f"\n{group['name']}" + ("" if group["items"] else ": nothing"))
         for item in group["items"]:
             print(f"  {item['title']}: {item['say']}")

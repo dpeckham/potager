@@ -95,8 +95,8 @@ function detail(r){const turns=r.turns.map((t,i)=>({...t,name:"Turn\u00a0"+(i+1)
 const plural=(n,one,many)=>`${n} ${n==1?one:many||one+"s"}`;
 // Everything on its way, as GitHub has it now. What waits for a person comes first, and is said even when there is nothing.
 function board(){if(!D.board)return[el("p",{className:"soft",textContent:"GitHub can’t be reached, so what is on its way isn’t known."})];
-  return D.board.filter(g=>g.items.length||g.key=="you").flatMap(g=>[el("h3",{},el("span",{className:"dot sign "+({you:"warn",waiting:"none",moving:"good"}[g.key])}),`${g.name} (${g.items.length})`),
-    g.items.length?el("div",{className:"board"},table(["What","Where it is"],g.items.map(i=>[link(`#${i.number} ${i.title}`,i.url),i.say]))):el("p",{textContent:"Nothing."})])}
+  return [...(D.unread?[el("p",{textContent:D.unread})]:[]),...D.board.filter(g=>g.items.length||g.key=="you").flatMap(g=>[el("h3",{},el("span",{className:"dot sign "+({you:"warn",waiting:"none",moving:"good"}[g.key])}),`${g.name} (${g.items.length})`),
+    g.items.length?el("div",{className:"board"},table(["What","Where it is"],g.items.map(i=>[link(`#${i.number} ${i.title}`,i.url),i.say]))):el("p",{textContent:"Nothing."})])]}
 // Whether the reviewer's own small repairs are worth having. It shows what happened, and a person decides.
 function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!D.may_fix&&!tried)return[];
   return[el("h3",{textContent:"The reviewer’s own repairs, last 30 days"}),
