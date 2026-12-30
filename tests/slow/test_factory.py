@@ -1,6 +1,7 @@
 """The longer ways along the whole path, and what can go wrong on them. Run: python3 -m unittest discover tests/slow"""
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import gzip
 import json
 import os
 from pathlib import Path
@@ -876,6 +877,9 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
             with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"Host": host})) as answer:
                 return answer.read().decode()
         self.assertIn("<!doctype html>", get("/"))
+        with urllib.request.urlopen(urllib.request.Request(f"http://localhost:{port}/api", headers={"Accept-Encoding": "gzip, br"})) as answer:  # as a browser asks
+            self.assertEqual(answer.headers["Content-Encoding"], "gzip")
+            self.assertEqual(json.loads(gzip.decompress(answer.read()))["delivered"], 1)
         self.assertIn('href="/old"', get("/"))
         self.assertIn("New view", get("/old"))
         self.assertEqual(json.loads(get("/api"))["delivered"], 1)
@@ -957,7 +961,7 @@ for by, branches in (('', ['factory/update-docs']), ('other', [])):
 import sys; sys.path.insert(0, '.factory')
 from core import dashboard, records
 found = records.compared()
-records.compared = lambda: [({**new, 'name': 'new'}, old, verdict) for new, old, verdict in found]
+records.compared = lambda *_: [({**new, 'name': 'new'}, old, verdict) for new, old, verdict in found]
 print([g['name'] for g in dashboard.gather(False)['graphs'] if 'verdict' in g])
 """
         self.assertEqual(self.sh("python3", "-c", script), "['new']")
