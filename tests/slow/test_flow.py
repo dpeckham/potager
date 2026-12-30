@@ -1134,7 +1134,7 @@ print(json.dumps({{i['number']: i['say'] for g in dashboard.board(flow.now()) fo
         for said, wrong in {"update-doc = false": "update-doc is off under [agents] in .factory/local/machine.toml, and there is no such agent", 'update-docs = "off"': "each agent is true or false",
                             '"*" = { tool = "fake" }': '"*" is true or false', 'update-doc = { tool = "fake" }': "update-doc is changed under [agents]",
                             'check-pr = { tool = "fake" }': "is a script, with no tool to change", 'update-docs = { when = "1w" }': "can only change effort, model, tool",
-                            'update-docs = { model = 5 }': "can only change effort, model, tool", 'review-changes = { recheck = { recheck = {} } }': "can only change effort, model, tool",
+                            'update-docs = { model = 5 }': "can only change effort, model, tool", 'review-changes = { recheck = { recheck = "x" } }': "can only change effort, model, tool", 'review-changes = { recheck = "fake" }': "can only change effort, model, tool",
                             'update-docs = { tool = "cluade" }': 'names the tool "cluade"'}.items():
             with self.subTest(said):
                 self.this_machine(f"[agents]\n{said}\n")
