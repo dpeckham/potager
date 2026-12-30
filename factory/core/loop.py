@@ -15,7 +15,7 @@ import time
 import uuid
 
 from . import flow, outdated, records
-from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, not_here, out, refresh, sha, tell, working
+from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, not_here, out, refresh, sha, tell, working, targeting, targets
 from .github import Away, Refused
 
 UNITS = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
@@ -51,16 +51,34 @@ def scheduled(when):
     return when[-1:] in UNITS and when[:-1].replace(".", "", 1).isdigit()
 
 
+def last_start(name, runs, previous):
+    return max([datetime.datetime.fromisoformat(r["at"]).timestamp() for r in runs if r["agent"] == name] + [previous[1]])
+
+
 def due_at(name, when, runs, started):
     """(the last time a scheduled agent started, or 0, and when it is due again), in seconds since 1970."""
-    last = max([datetime.datetime.fromisoformat(r["at"]).timestamp() for r in runs if r["agent"] == name] + [started.get(name, ("", 0))[1]])
+    last = last_start(name, runs, started.get(name, ("", 0)))
     return last, last + float(when[:-1]) * UNITS[when[-1]]
 
 
-def is_due(name, when, started):
+def schedule_key(name, repo):
+    return f"{name}@{repo}" if repo else name
+
+
+def target(what):
+    return what[2] if len(what) == 3 and what[1] == "--repo" else ""
+
+
+def key(what):
+    return schedule_key(what[0], target(what))
+
+
+def is_due(what, when, started, head):
+    previous = started.get(key(what), ("", 0))
     if when == "main":
-        return started.get(name, ("",))[0] != sha(BASE)
-    return time.time() >= due_at(name, when, records.runs(), started)[1]
+        return previous[0] != head
+    name = what[0]
+    return time.time() >= due_at(name, when, records.runs(), {name: previous})[1]
 
 
 def live():
@@ -91,6 +109,7 @@ def ask_to_run(name):
 class Loop:
     def __init__(self):
         self.running, self.started, self.tried, self.crashes, self.stopping, self.page = {}, {}, {}, 0, False, None
+        self.requests = {}
         mine = LOCAL / "machine-id"  # tells this machine from another one that has the same name
         if not mine.is_file():
             LOCAL.mkdir(exist_ok=True)
@@ -103,7 +122,7 @@ class Loop:
         self.lacking, self.compared, self.warned = None, 0, ""  # what `flow.lacking` found, or None when GitHub didn't say; when; and what was printed
 
     def start(self, *what):
-        log = LOCAL / "loop" / f"{'-'.join(what)}.log"
+        log = LOCAL / "loop" / ("-".join(what).replace("/", "+") + ".log")
         log.parent.mkdir(exist_ok=True)
         with open(log, "a") as f:
             self.running[what] = subprocess.Popen(["nice", sys.executable, str(HERE / "factory"), "run", *what], cwd=PROJECT, stdout=f, stderr=f, start_new_session=True)
@@ -127,7 +146,7 @@ class Loop:
             if code is not None:
                 del self.running[what]
                 if code == TAKEN:  # another machine was first. For some jobs, such as measuring, it is this one's turn afterwards
-                    self.started.pop(what[0], None)
+                    self.started.pop(key(what), None)
                 elif code != NOTHING:
                     print(f"{time.strftime('%H:%M')} finished {' '.join(what)}", flush=True)
                 self.crashes = self.crashes + 1 if code not in (0, 1, NOTHING, TAKEN) else 0
@@ -212,24 +231,53 @@ class Loop:
         waiting = flow.jobs(now, am)  # people first, then what needs the machine to itself
         afterwards = flow.unreviewed(now, am)
         wanted = []  # what a person pressed Run now for goes before everything, and waits for a slot like everything
+        idle = not_here()
+        claims, heads = {"": now.claims}, {"": sha(BASE)}
         for path in asked():
             setup = known.get(path.name)
             if setup and scheduled(setup["when"]) and flow.runs_on(setup, am):
-                wanted.append(((path.name,), None))
-            else:  # the settings changed since
+                self.requests.setdefault(path.name, set(targets(path.name, setup)))
+            else:
                 path.unlink(missing_ok=True)
-        idle = not_here()
         for name, setup in sorted(known.items(), key=lambda a: not a[1].get("alone")):
-            if name not in idle and setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and ((name,), None) not in wanted and is_due(name, setup["when"], self.started):
-                if not setup.get("alone"):  # reviews go between measuring and the agents that look after something
-                    waiting, afterwards = waiting + afterwards, []
-                waiting.append(((name,), None))
+            when = setup["when"]
+            if name in idle or when in ("issue", "pull", "failed", "ready", "merged") or not flow.runs_on(setup, am):
+                continue
+            for repo in targets(name, setup):
+                # Even this repo needs an explicit target, or the CLI would run the whole list again.
+                what = (name, "--repo", repo) if setup.get("repo") else (name,)
+                requested = repo in self.requests.get(name, ())
+                if what in self.running:
+                    continue
+                if repo and not requested and scheduled(when):
+                    # A daily caretaker needn't fetch every target every thirty seconds.
+                    if time.time() < due_at(key(what), when, [], self.started)[1]:
+                        continue
+                with targeting(repo):
+                    try:
+                        if repo not in heads:
+                            refresh()
+                            branches = flow.branches()
+                            pulls = flow.everybodys("pr", "open", "headRefName,isCrossRepository", "--limit", "1000") if branches else []
+                            claims[repo] = flow.claims(flow.proposed(pulls), heads=branches)
+                            heads[repo] = sha(BASE)
+                        if not requested and not is_due(what, when, self.started, heads[repo]):
+                            continue
+                    except Stuck as error:
+                        print(f"{name} in {repo or PROJECT.name}: {error}", flush=True)
+                        continue
+                if requested:
+                    wanted.append((what, None))
+                else:
+                    if not setup.get("alone"):
+                        waiting, afterwards = waiting + afterwards, []
+                    waiting.append((what, None))
         for what, why in wanted + waiting + afterwards:
             # What only checks or merges is almost done and somebody waits for it, so there is always room for one of those beside long builds.
             if len(self.running) >= most + quick(what) or quick(what) and len(self.running) >= most and any(quick(w) for w in self.running):
                 continue
             job = flow.job(what)
-            if now.claims.blocker(job) or any(job.conflicts(flow.job(other)) for other in self.running):
+            if claims[target(what)].blocker(job) or any(target(other) == target(what) and job.conflicts(flow.job(other)) for other in self.running):
                 continue
             tried = self.tried.get(what)
             if why is not None and tried and tried[0] == why and time.time() - tried[1] < AGAIN:
@@ -237,11 +285,14 @@ class Loop:
             alone = known[what[0]].get("alone")  # it needs the machine to itself, so what runs is finished first and nothing new starts
             if alone and self.running:
                 break
-            self.started[what[0]], self.tried[what] = (sha(BASE), time.time()), (why, time.time())
+            self.started[key(what)], self.tried[what] = (heads[target(what)], time.time()), (why, time.time())
             self.start(*what)
             self.save()  # before the request goes, so that the dashboard never sees neither
-            if len(what) == 1:
-                (ASKED / what[0]).unlink(missing_ok=True)
+            if what[0] in self.requests:
+                self.requests[what[0]].discard(target(what))
+                if not self.requests[what[0]]:
+                    del self.requests[what[0]]
+                    (ASKED / what[0]).unlink(missing_ok=True)
             if alone:
                 break
 

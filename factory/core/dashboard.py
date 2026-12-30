@@ -16,7 +16,7 @@ import urllib.parse
 import webbrowser
 
 from . import asking, flow, loop, outdated, phases, records, trials, updates
-from .basics import BASE, HERE, MACHINE, MIRROR, OURS, PROJECT, Stuck, TooOld, agents, base, machine, mirror, not_here, off, refresh, settings, sha, web
+from .basics import BASE, HERE, MACHINE, mirror_path, OURS, PROJECT, Stuck, TooOld, agents, base, machine, mirror, not_here, off, refresh, settings, sha, targeting, targets, web
 from .server import Server
 
 # Read when the factory starts, so that they fit this code also after a newer one landed. The second is the page as it was before, for who prefers it.
@@ -379,10 +379,25 @@ def schedule(name, setup, every, state, wanted, now, idle=""):
     words, trigger = WHEN.get(when, (f"every {when}", ""))
     found = {"schedule": words, "scheduled": loop.scheduled(when), "alone": bool(setup.get("alone")), "on": setup.get("on", ""),
              "here": flow.runs_on(setup, {*machine().get("is", [])}), "next": {"state": "event", "say": trigger}}
-    last = max([r["at"] for r in every if r["agent"] == name and not r.get("trial")], default="")
-    if name in started and when != "main":  # a run that found nothing to do leaves no record, but it did run
-        last = max(last, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started[name][1])))
-    found["last"] = last
+    if setup.get("repo"):
+        found["repo"] = setup["repo"]
+        repos = targets(name, setup)
+        times = []
+        for repo in repos:
+            with targeting(repo):
+                history = every if not repo else records.runs() if mirror_path().is_dir() else []
+            previous = started.get(loop.schedule_key(name, repo), ("", 0))
+            times.append(loop.last_start(name, history, previous))
+        # Show the latest run, but schedule the first repository due.
+        found["last"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(times))) if max(times) else ""
+        every, started = [], {name: ("", min(times))}
+        if "" not in repos:
+            now = None
+    else:
+        last = max([r["at"] for r in every if r["agent"] == name and not r.get("trial")], default="")
+        if name in started and when != "main":  # a run that found nothing to do leaves no record, but it did run
+            last = max(last, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started[name][1])))
+        found["last"] = last
     if found["scheduled"]:
         # A pull request it opened keeps its claim, with no machine: it isn't at work, but it can't start again yet.
         claim = flow.lock((name,))
@@ -496,7 +511,7 @@ def serve(*args):
 
     def known_here():
         """What can be shown before GitHub answers."""
-        if not MIRROR.is_dir():
+        if not mirror_path().is_dir():
             raise Stuck("Nothing was fetched from GitHub yet")
         return gather(github=False)
 

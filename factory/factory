@@ -28,6 +28,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ["PYTHONPATH"], os.environ["PYTHONDONTWRITEBYTECODE"] = sys.path[0], "1"
 
+os.environ.pop("FACTORY_TARGET", None)  # only a caretaker’s scripts inherit its target
 from core import commands  # noqa: E402
 from core.basics import Stuck  # noqa: E402
 

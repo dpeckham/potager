@@ -18,7 +18,7 @@ import sys
 import time
 
 from . import asking, flow, phases, records, trials, updates
-from .basics import BASE, HERE, LOCAL, MACHINE, MIRROR, NOTHING, OURS, PERSONS, PROJECT, REFUSED, TESTS, Stuck, agents, another_way, app, as_app, base, dumps, folder, gh, hidden, last, mirror, not_here, objects, off, out, persons_git, refresh, settings, sha, tell
+from .basics import BASE, HERE, LOCAL, MACHINE, mirror_path, NOTHING, OURS, PERSONS, PROJECT, REFUSED, TESTS, Stuck, agents, another_way, app, as_app, base, dumps, folder, gh, hidden, last, mirror, not_here, objects, off, out, persons_git, refresh, settings, sha, tell
 from .github import SERVER
 from .work import Work, with_pictures
 
@@ -207,7 +207,7 @@ class Run(Work):
         tree, conflicts = updates.merged(self.start, updates.asked_for(self.item))
         self.texts["asked.md"], self.record["start"] = asked, self.start
         with_it = mirror("commit-tree", tree, "-p", self.start, "-m", self.item.title)
-        self.git("fetch", "-q", str(MIRROR), with_it)
+        self.git("fetch", "-q", str(mirror_path()), with_it)
         if conflicts:
             self.say(f"git can't settle {', '.join(conflicts)}, so the agent does")
             files = "\n".join(f"- `{path}`: {why}" for path, why in conflicts.items())
@@ -526,7 +526,7 @@ class Run(Work):
         where = f"This was merged as {pull.merged[:12]}. `git diff {pull.merged}^1 {pull.merged}` shows it. Change nothing: what you find is built by another agent."
         if own:
             repairs = [c for _, _, said in pull.said if flow.TIDIED in said for c in re.findall(r"\b[0-9a-f]{40}\b", said)]
-            self.git("fetch", "-q", str(MIRROR), pull.sha)  # what was squashed isn't on the base branch
+            self.git("fetch", "-q", str(mirror_path()), pull.sha)  # what was squashed isn't on the base branch
             where += f" A reviewer made a small repair to it, and nobody has looked at that. Look at it first: `git show {' '.join(repairs)}`."
         problems = self.verdict(setup, where)
         story = self.asked_in or pull

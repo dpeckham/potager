@@ -1,5 +1,6 @@
 """What everything here shares: this project, its settings, git and GitHub."""
 import contextlib
+import contextvars
 import fcntl
 import functools
 import json
@@ -15,7 +16,7 @@ from .github import ALONE, SERVER, App, Refused
 
 HERE = Path(__file__).resolve().parent.parent
 PROJECT, LOCAL = HERE.parent, HERE / "local"
-MIRROR = LOCAL / "mirror.git"
+TARGET = contextvars.ContextVar("target", default=os.environ.get("FACTORY_TARGET", ""))
 SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false",
         "-c", "user.name=factory", "-c", "user.email=factory@localhost"]
 SECRET = re.compile(r"-----BEGIN ([A-Z ]*PRIVATE KEY)(?:-----[\s\S]*?(?:-----END \1-----|\Z))?|"
@@ -99,6 +100,43 @@ def agents():
 TESTS = {"run-all-tests", "tests"}  # the folder of the agent that runs all the tests. The second is what it was called before
 
 
+def storage():
+    """Mirrors and reusable checkouts must never mix code from different repositories."""
+    return LOCAL / "repos" / TARGET.get().lower() if TARGET.get() else LOCAL
+
+
+def mirror_path():
+    return storage() / "mirror.git"
+
+
+@contextlib.contextmanager
+def targeting(repo):
+    token = TARGET.set(repo)
+    try:
+        yield
+    finally:
+        TARGET.reset(token)
+
+
+def repositories(name, setup):
+    repos = setup.get("repo", [])
+    if not isinstance(repos, list) or any(not isinstance(r, str) or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", r)
+                                          or r.split("/")[1] in (".", "..") for r in repos):
+        raise Stuck(f"[agents.{name}] repo must be a list of OWNER/NAME repositories")
+    if repos and setup.get("when") in ("issue", "pull", "failed", "ready", "merged"):
+        raise Stuck(f"[agents.{name}] repo is only for caretakers")
+    return repos
+
+
+def targets(name, setup):
+    """An empty name stands for this project, including when it was listed explicitly."""
+    repos = repositories(name, setup)
+    if not repos:
+        return [""]
+    here = repository().lower()
+    return list(dict.fromkeys("" if r.lower() == here else r.lower() for r in repos))
+
+
 def builder():
     """The agent that builds what issues ask for. With several, it is the first that isn't only for a label."""
     found = [(bool(setup.get("label")), name) for name, setup in agents().items() if setup.get("when") == "issue"]
@@ -152,7 +190,7 @@ def check_way(name, how):
 @functools.cache
 def was_agent(name):
     """Did the project have an agent of this name once? Then a person didn't misspell it."""
-    return MIRROR.is_dir() and bool(mirror("log", "-1", "--format=%h", "-S", f"[agents.{name}]", BASE, "--", ".factory/factory.toml", check=False).stdout.strip())
+    return mirror_path().is_dir() and bool(mirror("log", "-1", "--format=%h", "-S", f"[agents.{name}]", BASE, "--", ".factory/factory.toml", check=False).stdout.strip())
 
 
 def with_setting(text, table, key, value):
@@ -198,6 +236,8 @@ APPS = {"builder": "client_id", "approver": "approver"}  # the factory's two app
 
 def repository():
     """The project on GitHub, as OWNER/NAME."""
+    if TARGET.get():
+        return TARGET.get()
     found = re.search(r"([^/:]+/[^/:]+?)(?:\.git)?/?$", origin())
     if not found:
         raise Stuck(f"the remote `origin` isn't on GitHub: {origin()}")
@@ -232,27 +272,30 @@ def needs(who, alone=False):
 
 
 def app(who="builder"):
-    return the_app(who)
+    return the_app(who, TARGET.get())
 
 
 @functools.cache
-def the_app(who):
+def the_app(who, target):
     """The builder writes: branches, pull requests, comments. The approver judges: results of checks, approvals, merges.
 
     They are two because GitHub lets nobody approve their own pull request. Without an approver the builder does both, and approves nothing."""
     if nameless():  # an approver that is left out without a word would mean that nothing is approved
         raise Stuck(nameless())
     if who == "approver" and not client_id(who):
-        return the_app("builder")
+        return the_app("builder", target)
     if not client_id(who):
         raise Stuck("the factory works as a GitHub App of its own, and `client_id` under [github] in .factory/local/machine.toml doesn't name one yet. `.factory/factory apps` makes it")
-    return App(client_id(who), key_of(who), repository())
+    return App(client_id(who), key_of(who), target or repository())
 
 
 def as_app(who="builder"):
     """The environment for whatever the factory does on GitHub."""
     try:
-        return app(who).env()
+        env = app(who).env()
+        if TARGET.get():  # scripts that import core work on the same repository
+            env["FACTORY_TARGET"] = TARGET.get()
+        return env
     except Refused as refused:
         raise Stuck(str(refused)) from refused
 
@@ -275,8 +318,9 @@ def as_person():
 
 @contextlib.contextmanager
 def lock(name):
-    LOCAL.mkdir(exist_ok=True)
-    with open(LOCAL / f"{name}.lock", "w") as f:
+    home = storage() if name == "mirror" else LOCAL
+    home.mkdir(parents=True, exist_ok=True)
+    with open(home / f"{name}.lock", "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
@@ -299,13 +343,13 @@ def working(pid):
 def mirror(*args, check=True, feed=None, env=None):
     """git as the factory's app. It never runs inside a checkout, where an agent could have changed git's setup."""
     own = as_app() if args[0] in ("push", "fetch", "commit-tree", "tag") else {**os.environ, **ALONE}
-    return out(["git", *SAFE, *args], MIRROR, env={**own, **(env or {})}, check=check, feed=feed)
+    return out(["git", *SAFE, *args], mirror_path(), env={**own, **(env or {})}, check=check, feed=feed)
 
 
 def refresh():
     with lock("mirror"):
-        if not MIRROR.is_dir():
-            out(["git", "init", "-q", "--bare", MIRROR])
+        if not mirror_path().is_dir():
+            out(["git", "init", "-q", "--bare", mirror_path()])
         mirror("config", "remote.origin.url", f"{SERVER}/{app().repository}.git")
         mirror("fetch", "-q", "--atomic", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/pull/*/head:refs/pull/*", "+refs/tags/*:refs/tags/*",
                "+refs/factory-hosts/*:refs/factory-hosts/*", "+refs/factory-claims/*:refs/factory-claims/*",
