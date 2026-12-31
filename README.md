@@ -1,9 +1,11 @@
-# The factory
+# Potager
+
+**potager** *(noun)* — `/pɔ.ta.ʒe/` (`poh-tah-ZHAY`, English `/ˌpɒt.əˈʒeɪ/` or `/poʊˈtɑː.ʒeɪ/`). Short for the French *jardin potager*: a small, structured kitchen garden tended for daily use, combining practicality with deliberate design. The name draws on [@poteto](https://github.com/poteto)'s garden analogy for agent-driven codebases—tending an environment rather than running an assembly line.
 
 People decide what they want and what ships. Agents do the rest.
 
 - [`GOAL.md`](GOAL.md) says what we want and why, and [`DESIGN.md`](DESIGN.md) how.
-- **To install it,** open your project in any agent and say: *Install the factory from <this repository's address>.* [`INSTALL.md`](INSTALL.md) tells it how.
+- **To install it,** open your project in any agent and say: *Install the factory from `https://github.com/dpeckham/potager`.* [`INSTALL.md`](INSTALL.md) tells it how.
 
 **Who it listens to:** everybody who can write to the repository, and the GitHub Apps of their factories. What anybody else opens or writes is left alone, so the repository can be public.
 
