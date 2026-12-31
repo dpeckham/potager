@@ -17,8 +17,6 @@ CONFIG = ".potager/potager.toml"
 KEPT, AGAIN = 3600, 600  # seconds until the dashboard looks for a newer version again, and until it does when that didn't work
 PATIENCE = 120  # seconds that the source has to answer when nobody is there to see that it doesn't
 GETS = {".potager": "potager", ".agents/skills": "skills"}  # what a project gets: where it is there, and where in the repository of the potager
-SUBMIT, REMINDER = ".agents/skills/submit/SKILL.md", ".agents/skills/submit/reminder.md"
-REMINDER_BRANCH = "potager/submit-reminder"
 
 
 def look(agent="", patience=None):
@@ -211,6 +209,10 @@ def index():
     with tempfile.TemporaryDirectory() as at:
         apart = {"GIT_INDEX_FILE": f"{at}/index", "GIT_DIR": mirror("rev-parse", "--absolute-git-dir"), "GIT_WORK_TREE": at}
         yield lambda *args, **how: mirror(*args, env=apart, **how)
+
+
+SUBMIT, REMINDER = ".agents/skills/submit/SKILL.md", ".agents/skills/submit/reminder.md"
+REMINDER_BRANCH = "potager/submit-reminder"
 
 
 def remind(git, tree):
