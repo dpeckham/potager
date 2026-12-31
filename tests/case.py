@@ -70,7 +70,7 @@ class Case(unittest.TestCase):
         self.at, self.remote, self.project = at, at / "dana/remote.git", at / "demo"  # dana's repository
         self.env = dict(os.environ, FAKE_GH=str(self.at / "gh.json"), PATH=f"{ROOT}/tests/fake:{os.environ['PATH']}", GH_TOKEN="write-token",
                         GIT_CONFIG_GLOBAL=str(self.at / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", GITHUB_API_URL=github_app.URL, GITHUB_SERVER_URL=f"file://{self.at}", PYTHONDONTWRITEBYTECODE="1",
-                        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.file://{at}/no-source.insteadOf", GIT_CONFIG_VALUE_0="https://github.com/dpeckham/factory")  # no test asks the real one what is new
+                        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.file://{at}/no-source.insteadOf", GIT_CONFIG_VALUE_0="https://github.com/dpeckham/potager")  # no test asks the real one what is new
         if sys.platform == "darwin" and not CAN_CONFINE:
             self.env["PATH"] = f"{ROOT}/tests/fake/sandboxed:{self.env['PATH']}"
 
