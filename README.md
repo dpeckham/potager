@@ -1,6 +1,6 @@
 # Potager
 
-**potager** *(noun)* — `/pɔ.ta.ʒe/` (`poh-tah-ZHAY`, English `/ˌpɒt.əˈʒeɪ/` or `/poʊˈtɑː.ʒeɪ/`). French for a kitchen garden: a structured garden where vegetables, herbs, and flowers are cultivated together in geometric beds for daily kitchen use, combining practicality with deliberate design.
+**potager** *(noun)* — `/pɔ.ta.ʒe/` (`poh-tah-ZHAY`, English `/ˌpɒt.əˈʒeɪ/` or `/poʊˈtɑː.ʒeɪ/`). Short for the French *jardin potager*: a small, structured kitchen garden tended for daily use, combining practicality with deliberate design. The name draws on [@poteto](https://github.com/poteto)'s garden analogy for agent-driven codebases—tending an environment rather than running an assembly line.
 
 People decide what they want and what ships. Agents do the rest.
 
