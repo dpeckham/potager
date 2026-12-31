@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Potager</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#191919;--soft:#666;--line:#e4e4e4;--fill:#f6f6f6;--series:#257de0;--good:#0aac23;--warn:#fbb315;--bad:#dc3c3d}
+@media(prefers-color-scheme:dark){:root{--bg:#191919;--ink:#efefef;--soft:#9c9c9c;--line:#333;--fill:#242424;--series:#338ced}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:28px 20px 80px}
+h1{font-size:20px;margin:0}h2{font-size:17px;margin:40px 0 4px}h3{font-size:13px;margin:22px 0 8px;color:var(--soft);font-weight:600}
+p{margin:4px 0}.soft{color:var(--soft)}a{color:inherit;text-underline-offset:2px}
+.top{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:baseline}
+.advice{margin:18px 0 6px;font-size:26px;font-weight:600;display:flex;gap:10px;align-items:center}
+.sign{display:inline-block;width:12px;height:12px;border-radius:50%;flex:none}
+.good{background:var(--good)}.warn{background:var(--warn)}.bad{background:var(--bad)}.none{background:var(--soft)}
+.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:28px 32px}
+.chart b{font-weight:600}.now{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.verdict{display:inline-flex;gap:6px;align-items:center;color:var(--soft)}.verdict .sign{width:8px;height:8px}
+svg{display:block;width:100%;height:auto;overflow:visible;outline-offset:4px}
+svg text{fill:var(--soft);font-size:11px}
+.wide{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:7px 14px 7px 0;border-top:1px solid var(--line);vertical-align:top}th{color:var(--soft);font-weight:500;border:0;white-space:nowrap}
+td.n,th.n{text-align:right;white-space:nowrap}td:last-child,th:last-child{padding-right:0}
+details{margin:8px 0}summary{cursor:pointer;color:var(--soft)}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0;max-width:90ch}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:6px;max-width:280px;font-size:12px;display:none;z-index:2}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+.board th:first-child{width:45%}h3 .dot{width:8px;height:8px;margin-right:7px}
+.pick{display:flex;flex-wrap:wrap;gap:6px;margin:40px 0 -24px}.pick button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.next{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:10px;margin-bottom:14px}
+.next>div{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--fill)}
+.filter{display:flex;gap:6px;margin:0 0 8px}.filter button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.agents td:first-child{width:36%;min-width:220px}.switch{border:1px solid var(--line);border-radius:6px;padding:4px 10px;margin-left:10px;color:var(--ink);text-decoration:none}button:disabled{cursor:default;color:var(--soft)}
+@media print{#tip,button{display:none}}
+</style></head><body><main id="main"></main><div id="tip" role="status"></div>
+<script>
+const D=/*DATA*/null;
+// Everything here comes from the project, so it is only ever put in as text.
+const el=(tag,props={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props))k in e?e[k]=v:e.setAttribute(k,v);e.append(...kids.flat().filter(k=>k!==null&&k!==undefined&&k!==""));return e};
+const svg=(tag,props={},text)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const[k,v]of Object.entries(props))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;return e};
+const num=v=>v==null?"":Math.abs(v)>=100?Math.round(v).toLocaleString("en"):String(+v.toFixed(Math.abs(v)<10?2:1));
+const money=v=>v?"$"+v.toFixed(2):"",time=s=>s>=3600?(s/3600).toFixed(1)+" h":s>=60?Math.round(s/60)+" min":s+" s";
+const when=t=>t?new Date(t).toLocaleString("en",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
+const link=(text,url)=>url&&url.startsWith("https://")?el("a",{href:url,target:"_blank",rel:"noreferrer",textContent:text}):el("span",{textContent:text});
+const amount=(v,unit)=>unit=="$"?"$"+v.toFixed(2):`${num(v)} ${unit||""}`.trim();
+const commit=(c,text)=>link(text||c.slice(0,9),D.web&&`${D.web}/commit/${c}`);
+const tip=document.getElementById("tip");
+const table=(heads,rows)=>el("div",{className:"wide"},el("table",{},el("thead",{},el("tr",{},heads.map(h=>el("th",{className:h[0]=="#"?"n":"",textContent:h.replace("#","")})))),
+  el("tbody",{},rows.map(r=>el("tr",{},r.map((c,i)=>el("td",{className:heads[i][0]=="#"?"n":""},c instanceof Node?c:String(c??""))))))));
+
+// One line, one scale, and time along the bottom. The dashed line is the value at the last release; a thin upright line is a release.
+function line(points,{unit="",was=null,label}){
+  const W=340,H=136,L=6,R=54,T=16,B=20,root=svg("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":label,tabindex:0});
+  points=points.map(p=>({...p,t:+new Date(p.at)}));
+  const all=points.map(p=>p.value).concat(was??[]);let lo=Math.min(...all),hi=Math.max(...all);const least=Math.abs(hi)*.1||1;
+  if(hi-lo<least){const mid=(hi+lo)/2;lo=mid-least/2;hi=mid+least/2} // so that a wobble doesn't look like a cliff
+  const pad=(hi-lo)*.12;lo-=pad;hi+=pad;
+  const from=points[0].t,to=points[points.length-1].t,x=t=>to>from?L+(W-L-R)*(t-from)/(to-from):W-R,y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
+  const short=to-from<2*864e5?{hour:"numeric",minute:"2-digit"}:{month:"short",day:"numeric"},date=t=>new Date(t).toLocaleString("en",short);
+  root.append(svg("line",{x1:L,x2:W-R,y1:H-B,y2:H-B,stroke:"var(--line)"}));
+  if(to>from)root.append(svg("text",{x:L,y:H-5},date(from)));root.append(svg("text",{x:W-R,y:H-5,"text-anchor":"end"},date(to)));
+  let edge=-99;D.releases.forEach(r=>{const t=+new Date(r.at);if(t<from||t>to||to==from)return;const at=x(t);root.append(svg("line",{x1:at,x2:at,y1:T-3,y2:H-B,stroke:"var(--line)"}));if(at-edge>46){root.append(svg("text",{x:at,y:T-6,"text-anchor":at<30?"start":"middle"},r.name));edge=at}});
+  if(was!=null)root.append(svg("line",{x1:L,x2:W-R,y1:y(was),y2:y(was),stroke:"var(--soft)","stroke-width":1.5,"stroke-dasharray":"6 4"}));
+  root.append(svg("path",{d:points.map((p,i)=>(i?"L":"M")+x(p.t)+" "+y(p.value)).join(""),fill:"none",stroke:"var(--series)","stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"}));
+  const end=points.length-1,last=points[end];root.append(svg("circle",{cx:x(last.t),cy:y(last.value),r:4,fill:"var(--series)",stroke:"var(--bg)","stroke-width":2}));
+  root.append(svg("text",{x:x(last.t)+9,y:y(last.value)+4},num(last.value)));
+  const cross=svg("line",{y1:T,y2:H-B,stroke:"var(--soft)",visibility:"hidden"}),dot=svg("circle",{r:5,fill:"var(--series)",stroke:"var(--bg)","stroke-width":2,visibility:"hidden"});root.append(cross,dot);
+  let at=end;const show=(i,cx,cy)=>{at=i;const p=points[i];for(const k of["x1","x2"])cross.setAttribute(k,x(p.t));dot.setAttribute("cx",x(p.t));dot.setAttribute("cy",y(p.value));cross.setAttribute("visibility","visible");dot.setAttribute("visibility","visible");
+    tip.replaceChildren(el("b",{textContent:amount(p.value,unit)}),el("div",{textContent:p.title}),p.at.length>10?el("div",{textContent:when(p.at)}):"");tip.style.display="block";
+    tip.style.left=Math.max(8,Math.min(cx+14,innerWidth-tip.offsetWidth-8))+"px";tip.style.top=Math.max(8,cy-tip.offsetHeight-12)+"px"};
+  const hide=()=>{tip.style.display="none";cross.setAttribute("visibility","hidden");dot.setAttribute("visibility","hidden")};
+  root.onpointermove=e=>{const b=root.getBoundingClientRect(),px=(e.clientX-b.left)*W/b.width;let near=0;points.forEach((p,i)=>{if(Math.abs(x(p.t)-px)<Math.abs(x(points[near].t)-px))near=i});show(near,e.clientX,e.clientY)};
+  root.onpointerleave=root.onblur=hide;
+  root.onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();const b=root.getBoundingClientRect(),i=Math.max(0,Math.min(end,at+d));show(i,b.left+x(points[i].t)*b.width/W,b.top)}};
+  return root}
+// The last month as it happened. Further back, the average of each day or week.
+const RANGES={"Last 30 days":["month",31],"3 months":["day",92],"6 months":["week",183],"12 months":["week",366]};
+let range=Object.keys(RANGES).find(r=>r==location.hash.slice(1).replaceAll("-"," "))||"Last 30 days";
+const SIGN={better:["good","better"],worse:["bad","worse"],same:["none","no real change"]};
+function chart(g,name){const [size,days]=RANGES[range],points=g[size].filter(p=>+new Date(D.at)-new Date(p.at)<days*864e5),now=g.month[g.month.length-1]||points[points.length-1],s=SIGN[g.verdict];
+  if(!now)return"";
+  return el("div",{className:"chart"},el("div",{},el("b",{textContent:name||g.name})),el("div",{className:"top"},el("span",{className:"now",textContent:amount(now.value,g.unit)}),
+    s&&D.releases.length?el("span",{className:"verdict"},el("span",{className:"sign "+s[0]}),`${s[1]}${g.verdict=="same"?"":`, was ${num(g.was)}`}`):""),
+    points.length?line(points,{unit:g.unit,was:D.releases.length?g.was:null,label:`${g.name}, ${range}`}):el("p",{className:"soft",textContent:"Nothing in this time."}))}
+// Where the time went. What has no phases is from before they were kept, and is left out: that isn't the same as no time.
+const PHASE={reading:"Reading",editing:"Editing",building:"Building",testing:"Testing",other:"Other",check:"Fast check",landing:"Landing",rest:"The rest"};
+const added=o=>Object.values(o).reduce((n,v)=>n+v,0),mins=s=>s?s<3?"< 0.1 min":(s<600?(s/60).toFixed(1):Math.round(s/60).toLocaleString("en"))+" min":"",share=(s,all)=>s?`${mins(s)} (${Math.round(100*s/all)}%)`:"";
+function split(first,rows,more=[],about=()=>[]){const timed=rows.filter(r=>r.phases),used=D.phases.filter(k=>k!="ai"&&timed.some(r=>r.phases[k]));
+  return table([first,...timed.length?["#The AI","#Programs",...used.map(k=>"#"+PHASE[k])]:[],...more],rows.map(r=>{const p=r.phases||{},all=added(p),ai=p.ai||0;
+    return[r.name,...timed.length?[share(ai,all),share(all-ai,all),...used.map(k=>mins(p[k]))]:[],...about(r)]}))}
+function timings(){const rows=D.agents.filter(a=>a.phases),old=D.agents.reduce((n,a)=>n+a.runs-a.timed,0);if(!rows.length)return"";
+  return[el("h3",{textContent:"Where the time went, last 30 days"}),split("Agent",rows),el("p",{className:"soft",textContent:"Programs are everything but the AI, and the columns after it say which. A test that has to compile first is all testing. The rest is the checkout, GitHub and the agents’ own scripts."+(old?` ${old} run${old==1?" is":"s are"} left out, from before this was kept.`:"")})]}
+function detail(r){const turns=r.turns.map((t,i)=>({...t,name:"Turn\u00a0"+(i+1)})),sum=k=>turns.reduce((n,t)=>n+(t[k]||0),0),KEYS=["tokens_in","tokens_cached","tokens_out","cost_usd"];
+  if(!r.phases&&!KEYS.some(sum))return"";const paid=KEYS.some(sum);
+  return[split("",[{...Object.fromEntries(KEYS.map(k=>[k,sum(k)])),phases:r.phases,name:"All"},...turns],paid?["#Tokens in","#Cached","#Out","#Cost"]:[],t=>paid?[num(t.tokens_in),num(t.tokens_cached),num(t.tokens_out),money(t.cost_usd)]:[]),
+    (r.checks||[]).length?el("p",{className:"soft",textContent:"Fast check: "+r.checks.map(c=>`${c.passed?"passed":"failed"} after ${c.seconds<60?c.seconds+" s":mins(c.seconds)}`).join(", then ")+"."}):""]}
+const plural=(n,one,many)=>`${n} ${n==1?one:many||one+"s"}`;
+// Everything on its way, as GitHub has it now. What waits for a person comes first, and is said even when there is nothing.
+function board(){if(!D.board)return[el("p",{className:"soft",textContent:"GitHub can’t be reached, so what is on its way isn’t known."})];
+  return [...(D.unread?[el("p",{textContent:D.unread})]:[]),...D.board.filter(g=>g.items.length||g.key=="you").flatMap(g=>[el("h3",{},el("span",{className:"dot sign "+({you:"warn",waiting:"none",moving:"good"}[g.key])}),`${g.name} (${g.items.length})`),
+    g.items.length?el("div",{className:"board"},table(["What","Where it is"],g.items.map(i=>[link(`#${i.number} ${i.title}`,i.url),i.say]))):el("p",{textContent:"Nothing."})])]}
+// Whether the reviewer's own small repairs are worth having. It shows what happened, and a person decides.
+function repairs(){const d=D.repairs,tried=d.kept+d.refused;if(!D.may_fix&&!tried)return[];
+  return[el("h3",{textContent:"The reviewer’s own repairs, last 30 days"}),
+    table(["What happened to it","#Landed","#Reviewed after","#Problems found then","#Serious ones","#Taken out again","#Work on each","#Cost of each"],
+      d.ways.map(w=>[w.way,w.pulls,w.reviewed,w.problems,w.serious,w.undone,w.pulls?time(Math.round(w.seconds/w.pulls)):"",w.pulls?money(w.cost/w.pulls):""])),
+    el("p",{className:"soft",textContent:(tried?`It tried ${plural(tried,"repair")}, and ${d.refused} ${d.refused==1?"was":"were"} refused as not small. `:"It hasn’t tried one yet. ")+"It is worth it while its repairs are found wrong no more often than the others, and take less work than sending things back. Turn it off with may_fix = \"never\" in .potager/potager.toml."})]}
+// Every agent, what starts it and when it starts next. Those that run by the clock can be started by hand, where the potager runs.
+const SHOW={All:()=>true,Scheduled:a=>a.scheduled,"Event-driven":a=>!a.scheduled},ORDER=["running","queued","due","upcoming","event","off"];
+let show="All";try{const kept=sessionStorage.getItem("agents");if(kept in SHOW)show=kept}catch{}
+const redraw=()=>{const y=scrollY;draw();scrollTo(0,y)};
+const span=s=>{const m=Math.max(1,Math.round(s/60)),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?`${d}d${h?` ${h}h`:""}`:h?`${h}h${m%60?` ${m%60}m`:""}`:`${m}m`};
+function upNext(a){const n=a.next;
+  if(n.state=="running")return["Running now",""];if(n.state=="queued")return["Queued",a.held?"after its pull request closes":"next free slot"];
+  if(n.state=="off")return["Turned off",""];
+  if(n.state=="due")return["Due now",n.overdue==null?"hasn’t run yet":`overdue by ${span(n.overdue)}`];
+  if(n.state=="upcoming")return["In "+span((new Date(n.at)-new Date(D.at))/1000),when(n.at)];
+  return[n.say,""]}
+const soonest=()=>[...D.agents].sort((a,b)=>ORDER.indexOf(a.next.state)-ORDER.indexOf(b.next.state)||(b.next.overdue??Infinity)-(a.next.overdue??Infinity)||(a.next.at||"").localeCompare(b.next.at||""));
+const nextCell=a=>{const[main,more]=upNext(a);return el("div",{},el("div",{textContent:main}),more?el("div",{className:"soft",textContent:more}):"")};
+let problem="";
+async function runNow(a){const was=a.next;a.next={state:"queued"};problem="";redraw();
+  try{const r=await fetch("/api/run/"+encodeURIComponent(a.name),{method:"POST",headers:{"X-Potager":"run"}});if(!r.ok)throw new Error(r.statusText)}
+  catch(e){a.next=was;problem=`${a.name} couldn’t be queued: ${e.message}.`;redraw()}}
+function runButton(a){if(!D.live||!a.scheduled)return"";const busy=a.next.state=="running",queued=a.next.state=="queued";
+  return el("button",{textContent:busy?"Running…":"Run now",disabled:busy||queued||!a.here,title:a.here?"":`Runs only on a machine that is ${a.on}`,"aria-label":`Run ${a.name} now`,onclick:()=>runNow(a)})}
+function agentList(){const all=soonest(),clock=all.filter(a=>a.scheduled&&a.next.state!="off"),rows=all.filter(SHOW[show]),button=D.live&&rows.some(a=>a.scheduled);
+  return[clock.length?[el("h3",{textContent:"Next scheduled runs"}),el("div",{className:"next"},clock.slice(0,4).map(a=>el("div",{},el("b",{textContent:a.name}),nextCell(a))))]:"",
+    el("h3",{textContent:"Agents"}),el("div",{className:"filter",role:"group","aria-label":"Which agents"},Object.keys(SHOW).map(k=>el("button",{textContent:k,"aria-pressed":k==show,onclick:()=>{show=k;try{sessionStorage.setItem("agents",k)}catch{}redraw()}}))),
+    problem?el("p",{role:"alert",textContent:problem}):"",
+    el("div",{className:"agents"},table(["Agent","Schedule","Last run","Next run",...button?[""]:[]],rows.map(a=>[
+      el("div",{},el("b",{textContent:a.name}),el("div",{className:"soft",textContent:a.about}),el("div",{className:"soft",textContent:[a.tool?`${a.tool} ${a.model}`.trim():"script",a.alone?"alone":"",a.on?`only on ${a.on}`:"",{here:"turned off on this machine",everywhere:"turned off, so no machine starts it now"}[a.idle]].filter(Boolean).join(" · ")})),
+      a.schedule,when(a.last)||"never",nextCell(a),...button?[runButton(a)]:[]])))]}
+const section=(title,note,...kids)=>[el("h2",{textContent:title}),note?el("p",{className:"soft",textContent:note}):"",...kids];
+
+function page(){
+const sign={"Thumbs up":"good","Thumbs down":"bad","Needs more thought":"warn"}[D.advice.say]||"none",late=D.changes.filter(c=>!c.measured).length,unseen=D.changes.filter(c=>c.reviewed===false).length;
+const lastRelease=D.releases[D.releases.length-1],RANK=["critical","important","nice"],numbers=D.graphs.filter(g=>g.of=="number").sort((a,b)=>RANK.indexOf(a.counts)-RANK.indexOf(b.counts));
+const groups=[...new Set(numbers.map(g=>g.group))],machines=new Set(numbers.map(g=>g.machine)),behind=D.agents.filter(a=>a.behind),paid=D.agents.reduce((n,a)=>n+a.cost,0)+D.runs.reduce((n,r)=>n+(r.trial?r.cost_usd||0:0),0);
+const asked=(key,name,unit)=>D.graphs.filter(g=>g.of=="request"&&g.name==key).map(g=>{ // what is right the first time or not reads as a line only when it is added up
+  if(key=="first"){let sum=0;g={...g,month:g.month.map((p,i)=>({...p,value:(sum+=p.value)/(i+1)}))}}return chart({...g,unit},name)});
+const work=D.agents.filter(a=>a.tool).flatMap(a=>[["minutes","time of each run","min"],["cost","cost of each run","$"]].flatMap(([key,name,unit])=>
+  D.graphs.filter(g=>g.of=="agent"&&g.agent==a.name&&g.name==key&&g.week.length&&(g.month.length>1||g.day.length>1)).map(g=>chart({...g,unit},`${a.name}: ${name}`))));
+const pick=el("div",{className:"pick",role:"group","aria-label":"How far back"},Object.keys(RANGES).map(r=>el("button",{textContent:r,"aria-pressed":r==range,onclick:()=>{history.replaceState(null,"","#"+r.replaceAll(" ","-"));const y=scrollY;range=r;draw();scrollTo(0,y)}})));
+return[
+  el("div",{className:"top"},el("h1",{textContent:D.project}),el("span",{className:"soft"},"As of "+when(D.at)," ",location.protocol.startsWith("http")?el("a",{href:"/",className:"switch",textContent:"New view"}):"")),
+  el("div",{className:"advice"},el("span",{className:"sign "+sign}),D.advice.say),el("p",{textContent:D.advice.why+" You decide."}),
+  section("On its way","",...board()),
+  section("In the next release",lastRelease?`${D.changes.length} change${D.changes.length==1?"":"s"} since ${lastRelease.name}.${late?` Not measured yet: ${late}.`:""}${unseen?` Not reviewed yet: ${unseen}.`:""}`:"There is no release yet.",
+    D.changes.length?table(["Change","By","Version"],D.changes.map(c=>[el("span",{},link(c.title,c.url),c.undone?" (taken out again)":"",c.measured?"":" (not measured yet)",c.reviewed===false?" (not reviewed yet)":""),c.agent||"a person",commit(c.commit)])):"",
+    behind.length?el("p",{className:"soft",textContent:"Not looked at yet: "+behind.map(a=>`${a.name} is ${a.behind} behind`).join(", ")+"."}):""),
+  pick,
+  section("The product",numbers.length?{month:"Every version that was measured.",day:"The average of each day.",week:"The average of each week."}[RANGES[range][0]]+(lastRelease?" The dashed line is where it was at the last release.":""):"Nothing has been measured yet. Add a probe to .potager/probes.",
+    ...groups.flatMap(n=>[el("h3",{textContent:n}),el("div",{className:"charts"},numbers.filter(g=>g.group==n).map(g=>chart(g,machines.size>1?`${g.name} (${g.machine})`:g.name)))])),
+  section("The potager",`${D.delivered} requests delivered in the last 30 days. Every run together took ${time(D.runs.reduce((n,r)=>n+r.seconds,0))} and ${money(paid)||"no recorded cost"}.`,
+      ...agentList(),
+    el("div",{className:"charts",style:"margin-top:22px"},asked("waited","From “I want this” to “I have it”","min"),asked("minutes","Work on each request","min"),asked("ai","The AI’s part of it","min"),asked("programs","The programs’ part of it","min"),asked("check","The fast check, one of those programs","min"),asked("cost","Cost of each request","$"),asked("first","Right first time","%")),
+    el("h3",{textContent:"Activity and cost, last 30 days"}),table(["Agent","#Runs","#Landed","#Found nothing","#Stuck","#Undone","#Time","#Cost"],D.agents.map(a=>[a.name,a.runs,a.landed,a.nothing,a.stuck,a.undone,a.runs?time(a.seconds):"",money(a.cost)])),
+    timings(),...repairs(),work.length?el("h3",{textContent:"Each agent"}):"",el("div",{className:"charts"},work)),
+  section("Trials",D.trials.length+D.finished.length?"A change to the potager, on the same jobs as the potager as it is. It takes over only when the difference can't be luck.":"No change to the potager is being tried.",
+    ...D.trials.map(t=>el("div",{},el("h3",{textContent:t.name}),el("p",{textContent:t.hunch}),el("p",{textContent:`Better on ${t.wins} jobs, worse on ${t.losses}. ${{PROVEN:"Proven better.",WORSE:"Proven worse.","NO DIFFERENCE":"No difference that can't be luck."}[t.proof]||`Not proven yet: the evidence is ${num(t.odds)}, and 20 is needed.`}`}),
+      table(["Job",`#${t.better} now`,`#${t.better} in the trial`],t.pairs.map(p=>[`#${p.number} ${p.title}`,num(p.a),p.failed?"failed":num(p.b)])))),
+    ...D.finished.map(t=>el("p",{},el("b",{textContent:t.name+": "}),t.hunch+" ",el("span",{className:"soft",textContent:t.decision})))),
+  section("Runs","",...D.runs.slice(0,60).map(r=>el("details",{},el("summary",{},`${when(r.at)} · ${r.agent}${r.trial?` (trial ${r.trial})`:""} · ${r.outcome} · ${time(r.seconds)}${r.cost_usd?" · "+money(r.cost_usd):""} · ${r.title||(r.said||"").split("\n")[0].slice(0,110)}`),
+    el("pre",{textContent:r.said||""}),detail(r),el("p",{},r.commit?commit(r.commit,"The change"):"",r.commit?" · ":"",link("What it was told and answered",D.web&&`${D.web}/tree/potager-records/${r.folder}`)))))
+].flat(3).filter(Boolean)}
+document.title=D.project+" potager";
+const draw=()=>document.getElementById("main").replaceChildren(...page());draw();
+// Sooner while something waits to start, so that it is seen to.
+if(location.protocol.startsWith("http")){const at=Date.now(),tick=()=>{const due=Date.now()-at>=(D.agents.some(a=>a.next.state=="queued"&&!a.held)?10000:60000);
+  if(due&&![...document.querySelectorAll("details")].some(d=>d.open))location.reload();else setTimeout(tick,2000)};tick()}
+</script></body></html>
