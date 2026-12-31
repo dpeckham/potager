@@ -1,6 +1,6 @@
 # Working on the potager
 
-`potager/` and `skills/` are the product: what a project gets when it installs the potager. `.factory/` is this repository's own copy, which builds it (until migrated to `.potager/`).
+`potager/` and `skills/` are the product: what a project gets when it installs the potager. `.potager/` is this repository's own copy, which builds it.
 One change can't alter both.
 
 ## Images on GitHub
