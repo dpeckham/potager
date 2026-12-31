@@ -1,17 +1,17 @@
 # Optional caretakers
 
-The factory ships with a small set of caretakers, all switched off, in [`factory/factory.toml`](factory/factory.toml): `update-dependencies`, `update-docs`, `find-security-holes`, `run-all-tests`, `tidy-up`, `speed-it-up`, and `optimize-external-api-use`. They cover the basics. To turn one on, take the comment marks off its block in `.factory/factory.toml`. `update-factory` looks after the factory itself: it brings in newer versions of it.
+The potager ships with a small set of caretakers, all switched off, in [`potager/potager.toml`](potager/potager.toml): `update-dependencies`, `update-docs`, `find-security-holes`, `run-all-tests`, `tidy-up`, `speed-it-up`, and `optimize-external-api-use`. They cover the basics. To turn one on, take the comment marks off its block in `.potager/potager.toml`. `update-potager` looks after the potager itself: it brings in newer versions of it.
 
-Below are more caretakers that apply to almost any software project. Paste any prompt into an agent in your project—the [`add-agent`](skills/add-agent/SKILL.md) skill handles the setup in `.factory`. Start light, and delete what stops pulling its weight.
+Below are more caretakers that apply to almost any software project. Paste any prompt into an agent in your project—the [`add-agent`](skills/add-agent/SKILL.md) skill handles the setup in `.potager`. Start light, and delete what stops pulling its weight.
 
 ## Brand and style guide
 
-The first time, looks for a style guide the project already has and uses it, or writes one in `docs/style-guide/` from what the product already looks like. Afterwards, files an issue for the most important places where the product has drifted from it, one at a time. It comes with the factory, switched off like the others.
+The first time, looks for a style guide the project already has and uses it, or writes one in `docs/style-guide/` from what the product already looks like. Afterwards, files an issue for the most important places where the product has drifted from it, one at a time. It comes with the potager, switched off like the others.
 
 **Suggested schedule:** Weekly (`1w`), or `pull` to check every pull request against the guide.
 
 ```text
-Turn on the `keep-it-on-brand` agent in the factory: take the comment marks off `[agents.keep-it-on-brand]` in `.factory/factory.toml`.
+Turn on the `keep-it-on-brand` agent in the potager: take the comment marks off `[agents.keep-it-on-brand]` in `.potager/potager.toml`.
 ```
 
 ## Upgrades and backwards compatibility
@@ -21,7 +21,7 @@ Checks migrations, saved state, config files, public APIs, CLI flags, and file f
 **Suggested schedule:** Weekly (`1w`), or on `main` if you release often, gated on new commits.
 
 ```text
-Add a weekly `compat` caretaker agent to the factory to catch changes since the last release that break upgrades, migrations, saved state, or public interfaces.
+Add a weekly `compat` caretaker agent to the potager to catch changes since the last release that break upgrades, migrations, saved state, or public interfaces.
 ```
 
 ## Test quality and coverage gaps
@@ -31,7 +31,7 @@ Inspects newly landed work for untested critical paths, missing edge cases, and 
 **Suggested schedule:** Weekly (`1w`), gated on recent non-test changes.
 
 ```text
-Add a weekly `coverage` caretaker agent to the factory to find untested critical paths and flaky tests in recently changed code and add the highest-value tests.
+Add a weekly `coverage` caretaker agent to the potager to find untested critical paths and flaky tests in recently changed code and add the highest-value tests.
 ```
 
 ## Deprecations and end-of-life runtimes
@@ -41,7 +41,7 @@ Stays ahead of deprecation warnings and approaching end-of-life runtimes before 
 **Suggested schedule:** Weekly (`1w`), gated on deprecation warnings.
 
 ```text
-Add a weekly `deprecations` caretaker agent to the factory to address deprecation warnings and keep runtimes supported in small, safe increments.
+Add a weekly `deprecations` caretaker agent to the potager to address deprecation warnings and keep runtimes supported in small, safe increments.
 ```
 
 ## License and supply-chain compliance
@@ -51,7 +51,7 @@ Verifies that direct and transitive dependency licenses are compatible with the 
 **Suggested trigger:** Daily (`1d`) or on `main`, gated on changes to dependency manifests or lockfiles.
 
 ```text
-Add a `licenses` caretaker agent to the factory (daily, gated on manifest or lockfile changes) to check dependency license compatibility, attribution files, and lockfile hygiene.
+Add a `licenses` caretaker agent to the potager (daily, gated on manifest or lockfile changes) to check dependency license compatibility, attribution files, and lockfile hygiene.
 ```
 
 ## Third-party terms of service
@@ -61,7 +61,7 @@ Tracks external APIs, data feeds, SDKs, and platforms the product uses, flagging
 **Suggested schedule:** Weekly (`1w`), gated on new commits.
 
 ```text
-Add a weekly `tos` caretaker agent to the factory to track third-party APIs and services we use, keep a short record of reviewed constraints, and flag usages that may conflict with their Terms of Service.
+Add a weekly `tos` caretaker agent to the potager to track third-party APIs and services we use, keep a short record of reviewed constraints, and flag usages that may conflict with their Terms of Service.
 ```
 
 ## Architectural drift and consolidation
@@ -71,5 +71,5 @@ Looks across modules for structural rot that local `tidy-up` passes miss: compet
 **Suggested schedule:** Every two weeks (`2w`), gated on enough landed changes to warrant a pass.
 
 ```text
-Add a biweekly `architecture` caretaker agent to the factory to spot cross-module structural drift—competing patterns, circular dependencies, boundary violations, or dead feature flags—and consolidate one clear issue per run.
+Add a biweekly `architecture` caretaker agent to the potager to spot cross-module structural drift—competing patterns, circular dependencies, boundary violations, or dead feature flags—and consolidate one clear issue per run.
 ```

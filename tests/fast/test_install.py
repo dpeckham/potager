@@ -1,4 +1,4 @@
-"""What INSTALL.md tells a person to give an app that they make by hand is what the factory asks for."""
+"""What INSTALL.md tells a person to give an app that they make by hand is what the potager asks for."""
 from pathlib import Path
 import re
 import sys
@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = (ROOT / "INSTALL.md").read_text()
-sys.path.insert(0, str(ROOT / "factory"))
+sys.path.insert(0, str(ROOT / "potager"))
 from core.basics import needs
 
 CALLED = {"Commit statuses": "statuses"}  # where GitHub's page and its API have different names

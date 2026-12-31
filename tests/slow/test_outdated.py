@@ -1,4 +1,4 @@
-"""What a factory says when it isn't the newest one on the base branch: where it runs, and on the dashboard."""
+"""What a potager says when it isn't the newest one on the base branch: where it runs, and on the dashboard."""
 import json
 from pathlib import Path
 import subprocess
@@ -14,7 +14,7 @@ import github_app
 
 
 class Looks(Case):
-    """A factory that runs, and somebody else who changes it on the base branch."""
+    """A potager that runs, and somebody else who changes it on the base branch."""
     agents = "check-pr", "merge-pr"
 
     def setUp(self):
@@ -27,7 +27,7 @@ class Looks(Case):
         self.other, self.log = self.at / "other", self.at / "loop.log"
         self.sh("git", "clone", "-q", self.remote, self.other)
 
-    def land(self, file=".factory/news.md", text=None, replace=None, date="2026-12-26T12:00:00"):
+    def land(self, file=".potager/news.md", text=None, replace=None, date="2026-12-26T12:00:00"):
         """Somebody else changes this file on the base branch."""
         path = self.other / file
         path.write_text(path.read_text().replace(*replace) if replace else text or f"{time.time_ns()}\n")
@@ -37,7 +37,7 @@ class Looks(Case):
 
     def start(self, *args):
         with open(self.log, "a") as f:
-            process = subprocess.Popen([str(self.project / ".factory/factory"), *args], cwd=self.project, env=self.env, stdout=f, stderr=f)
+            process = subprocess.Popen([str(self.project / ".potager/potager"), *args], cwd=self.project, env=self.env, stdout=f, stderr=f)
 
         def end():
             process.terminate()
@@ -60,7 +60,7 @@ class Looks(Case):
 
     def look(self):
         """Makes the loop look at once."""
-        queue = self.project / ".factory/local/loop/asked"
+        queue = self.project / ".potager/local/loop/asked"
         queue.mkdir(parents=True, exist_ok=True)
         (queue / f"nobody-{time.time_ns()}").touch()  # always another one, since only a change makes it look
 
@@ -70,7 +70,7 @@ class Looks(Case):
             try:
                 with urllib.request.urlopen(f"http://localhost:{self.port}/api?now", timeout=60) as answer:
                     return json.loads(answer.read())
-            except OSError:  # it is starting, or the factory reloads
+            except OSError:  # it is starting, or the potager reloads
                 return None
         return self.until(ask, "answered")[part]
 
@@ -84,20 +84,20 @@ class Looks(Case):
         self.until(lambda: self.page() is None, "lost its notice")
 
     def notice(self, state=None):
-        return json.loads(self.sh("python3", "-c", "import json, sys; sys.path.insert(0, '.factory'); from core import basics, outdated; basics.refresh(); "
+        return json.loads(self.sh("python3", "-c", "import json, sys; sys.path.insert(0, '.potager'); from core import basics, outdated; basics.refresh(); "
                                                    f"print(json.dumps(outdated.notice({state!r})))").splitlines()[-1])
 
 
 class Permissions(Looks):
-    """An app that lacks a permission is warned about, and the factory goes on."""
+    """An app that lacks a permission is warned about, and the potager goes on."""
     agents = "build-feature", "check-pr", "merge-pr"
 
     def setUp(self):
         super().setUp()
         (self.at / "go").touch()  # a build needn't wait
-        config = self.project / ".factory/factory.toml"
+        config = self.project / ".potager/potager.toml"
         config.write_text(config.read_text().replace('notify     = ""', 'notify     = "capture"'))
-        capture = self.project / ".factory/tools/capture"
+        capture = self.project / ".potager/tools/capture"
         capture.write_text(f'#!/bin/sh\ncat >> "{self.at}/notice"\necho ---sent--- >> "{self.at}/notice"\n')
         capture.chmod(0o755)
         self.commit("tell somebody")
@@ -114,9 +114,9 @@ class Permissions(Looks):
         with mock.patch.dict(github_app.MAY):
             del github_app.MAY["actions"]
             self.start()
-            self.says("demo-factory[bot], the builder, lacks a permission on GitHub: actions (read).")
+            self.says("demo-potager[bot], the builder, lacks a permission on GitHub: actions (read).")
             self.says("https://github.com/settings/installations/5")
-            self.says("/settings/apps/demo-factory/permissions")
+            self.says("/settings/apps/demo-potager/permissions")
             self.says("finished build-feature 7")
             self.warns(1)
             self.assertEqual(self.page("lacking")[0]["missing"], ["actions (read)"])
@@ -135,7 +135,7 @@ class Permissions(Looks):
         self.assertNotIn("lacks", self.log.read_text())
         self.until(lambda: "two" in self.main("app"), "merged what was built")  # it moves main, so a push before that can be refused
         self.sh("git", "pull", "-q", "origin", "main", cwd=self.other)  # with what the build landed
-        self.land(".factory/core/basics.py", replace=('"checks": "read",', '"checks": "read", "workflows": "write",'))
+        self.land(".potager/core/basics.py", replace=('"checks": "read",', '"checks": "read", "workflows": "write",'))
         self.says("reloaded")
         self.says("lacks a permission on GitHub: workflows (write).")
         self.warns(2)  # the builder and the approver
@@ -166,7 +166,7 @@ class Waiting(Looks):
 
     def test_it_is_called_off_when_somebody_works_in_the_checkout(self):
         self.sh("git", "switch", "-qc", "mine", "HEAD~1")
-        (self.project / ".factory/core/loop.py").write_text("import no_such_module\n")
+        (self.project / ".potager/core/loop.py").write_text("import no_such_module\n")
         self.shows("1 change behind main", "on the branch mine", "aren't committed")
         self.end_the_build()
         self.shows("on the branch mine")
@@ -176,15 +176,15 @@ class Waiting(Looks):
         self.says("reloaded")
         self.clears()
 
-    def test_settings_that_are_half_written_do_not_end_the_factory(self):
-        with open(self.project / ".factory/factory.toml", "a") as f:
+    def test_settings_that_are_half_written_do_not_end_the_potager(self):
+        with open(self.project / ".potager/potager.toml", "a") as f:
             f.write("\n[half")
         self.end_the_build()
-        self.says("factory.toml: ")
+        self.says("potager.toml: ")
         with self.assertRaises(subprocess.TimeoutExpired):  # it goes on, also after it had time to notice that the build ended
             self.process.wait(6)
         self.assertNotIn("reloaded", self.log.read_text())
-        self.sh("git", "checkout", "-q", ".factory/factory.toml")
+        self.sh("git", "checkout", "-q", ".potager/potager.toml")
         self.says("reloaded")
         self.clears()
 
@@ -215,21 +215,21 @@ class Outdated(Looks):
         self.sh("git", "fetch", "-q")
         self.sh("git", "reset", "-q", "--hard", "origin/main")
         self.clears()
-        (self.project / ".factory/more.md").write_text("in the way\n")  # git refuses to write over it
-        self.land(".factory/more.md")
+        (self.project / ".potager/more.md").write_text("in the way\n")  # git refuses to write over it
+        self.land(".potager/more.md")
         self.says("can't be pulled")
         self.until(lambda: "more.md" in json.dumps(self.page()), "named the file")
-        (self.project / ".factory/more.md").unlink()
+        (self.project / ".potager/more.md").unlink()
         self.clears()
 
     def test_a_new_version_that_does_not_start(self):
         self.start()
         self.says("Ctrl-C stops it")
         self.clears()
-        self.land(".factory/core/loop.py", replace=("import uuid\n", "import uuid\nimport no_such_module\n"))
+        self.land(".potager/core/loop.py", replace=("import uuid\n", "import uuid\nimport no_such_module\n"))
         self.says("the new one doesn't start")
         self.shows("1 change behind main", "Each run uses the new one already", "no_such_module")
-        self.land(".factory/core/loop.py", replace=("import no_such_module\n", "import colorsys\n"))
+        self.land(".potager/core/loop.py", replace=("import no_such_module\n", "import colorsys\n"))
         self.says("reloaded")
         self.clears()
 
@@ -238,10 +238,10 @@ class Outdated(Looks):
         self.start()
         self.says("Ctrl-C stops it")
         mine, old = '"loop.json", LOCAL / "loop" / "asked"', '"loop.json", LOCAL / "asked"'
-        self.land(".factory/core/loop.py", replace=(mine, old))
+        self.land(".potager/core/loop.py", replace=(mine, old))
         self.says("would delete")
         self.shows("1 change behind main", "it can't take over", "move that folder away")
-        self.land(".factory/core/loop.py", replace=(old, mine + "  # newer"))
+        self.land(".potager/core/loop.py", replace=(old, mine + "  # newer"))
         self.says("reloaded")
         self.clears()
 
@@ -251,7 +251,7 @@ class Outdated(Looks):
         self.start("dashboard", "--quiet")
         self.assertIsNone(self.page())  # the product alone
         self.land()
-        self.shows("1 change behind main", "No factory runs here")
+        self.shows("1 change behind main", "No potager runs here")
         self.assertEqual(self.sh("git", "rev-parse", "HEAD"), before)
         self.sh("git", "pull", "-q", "--ff-only", "origin", "main")
         self.until(lambda: self.page() is None, "lost its notice")
@@ -263,7 +263,7 @@ class Outdated(Looks):
 
     def test_only_what_is_missing_counts(self):
         self.sh("git", "switch", "-qc", "mine")
-        (self.project / ".factory/mine.md").write_text("mine\n")
+        (self.project / ".potager/mine.md").write_text("mine\n")
         self.sh("git", "add", "-A")
         self.sh("git", "commit", "-qm", "ahead")
         self.assertIsNone(self.notice())  # it has a change of its own, and lacks none

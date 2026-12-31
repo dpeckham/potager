@@ -1,35 +1,35 @@
 # Brand and style guide
 
-How the factory looks and reads today. It describes what is in the repository; where the code and this guide differ, see
+How the potager looks and reads today. It describes what is in the repository; where the code and this guide differ, see
 [Gaps](#gaps-inconsistencies--what-we-should-fix). Values are in [`tokens/design-tokens.json`](tokens/design-tokens.json), rules for agents in
 [`STYLE_RULES.md`](STYLE_RULES.md).
 
 ## Identity
 
-**The product is "the factory".** A person says what they want and what ships; agents do the rest. It is written in lower case in a sentence ("the factory"),
-and capitalised only where a sentence or heading starts. The command is `factory`, the folder `.factory`. Its accounts on GitHub are `NAME[bot]`.
+**The product is "the potager".** A person says what they want and what ships; agents do the rest. It is written in lower case in a sentence ("the potager"),
+and capitalised only where a sentence or heading starts. The command is `potager`, the folder `.potager`. Its accounts on GitHub are `NAME[bot]`.
 
 There is no logo, wordmark, icon, favicon, bundled font or brand colour. The look is deliberately plain: black, white, greys, one blue for data and three
-status colours. The dashboard's heading is **the project's name**, not the factory's: the page belongs to the project.
+status colours. The dashboard's heading is **the project's name**, not the potager's: the page belongs to the project.
 
 ## Surfaces
 
 | Surface | Where it comes from |
 |---|---|
-| Dashboard, a web page on desktop and, over a private network, on phones | `factory/core/dashboard.html`, `dashboard.py` |
-| Terminal: help, progress, errors, `status`, `release` | `factory/factory`, `factory/core/` |
-| Issues, pull requests and comments on GitHub | `factory/core/run.py`, `flow.py`, `factory/agents/` |
-| Messages to people, through Slack | `tell()` in `factory/core/basics.py`, `factory/tools/slack` |
+| Dashboard, a web page on desktop and, over a private network, on phones | `potager/core/dashboard.html`, `dashboard.py` |
+| Terminal: help, progress, errors, `status`, `release` | `potager/potager`, `potager/core/` |
+| Issues, pull requests and comments on GitHub | `potager/core/run.py`, `flow.py`, `potager/agents/` |
+| Messages to people, through Slack | `tell()` in `potager/core/basics.py`, `potager/tools/slack` |
 | What people read: README, GOAL, DESIGN, INSTALL, skills | the root and `skills/` |
 
 ## Voice
 
 - **Plain words for someone who doesn't read code.** "What needs you", "Right first time", "Where the time went".
 - **Short sentences, said directly, with contractions:** "Can't tell yet", "GitHub can’t be reached, so what is on its way isn’t known."
-- **Say why, and what to do next.** "It runs only on a machine that is intel." "Run git push origin --delete refs/factory-claims/issue-12 to let another machine start again."
+- **Say why, and what to do next.** "It runs only on a machine that is intel." "Run git push origin --delete refs/potager-claims/issue-12 to let another machine start again."
 - **Say when you don't know,** and say "Nothing." rather than leaving an empty space.
 - **The person decides.** Advice ends "You decide." and never blocks.
-- **The person is "you"; the factory and its agents are "it".** Agent names are lower case: build, gate, fix, merge, review.
+- **The person is "you"; the potager and its agents are "it".** Agent names are lower case: build, gate, fix, merge, review.
 - No jargon where a plain word works, no exclamation marks, no emoji, no praise or apology.
 
 ### Words that carry meaning
@@ -53,7 +53,7 @@ status colours. The dashboard's heading is **the project's name**, not the facto
 |---|---|
 | Status dot | A circle drawn in CSS (`.sign`), 12px beside the advice, 8px beside a verdict or group heading |
 | Charts | SVG drawn by the page itself |
-| Flowchart in `DESIGN.md` | Mermaid. Blue is a person, grey is the factory |
+| Flowchart in `DESIGN.md` | Mermaid. Blue is a person, grey is the potager |
 | `design/*.png` | Sketches from when the design was being chosen. History, not brand assets: don't copy their colours or components |
 
 ## Colour
@@ -75,7 +75,7 @@ upright `line`.
 
 **Status:** `--good #0aac23`, `--warn #fbb315`, `--bad #dc3c3d`. Dots only, never text, and always beside words that say the same.
 
-**Diagram:** person `#dbe7ff` with `#2563eb`; factory `#f1f1f1` with `#777`; text `#111`.
+**Diagram:** person `#dbe7ff` with `#2563eb`; potager `#f1f1f1` with `#777`; text `#111`.
 
 ### Contrast, measured
 
@@ -106,7 +106,7 @@ One family, the system's: `system-ui, sans-serif`. `pre` uses it too. Line heigh
 
 **Sentence case everywhere:** headings, buttons, table headings. No capitals for emphasis, no letter spacing.
 
-The terminal uses the person's own font and colours. The factory adds none.
+The terminal uses the person's own font and colours. The potager adds none.
 
 ## Space, shape and touch
 
@@ -148,13 +148,13 @@ This product is about telling someone how things stand, so:
 
 ## Writing for the terminal, GitHub and Slack
 
-- **Terminal:** progress lines are a lower-case clause without a full stop ("nothing new since it last looked"). Errors start `factory:` and say what to do.
+- **Terminal:** progress lines are a lower-case clause without a full stop ("nothing new since it last looked"). Errors start `potager:` and say what to do.
   Commands, files and settings go in backticks.
 - **GitHub comments:** open with a bold plain sentence when a person has to notice ("**Not ready yet**, says gate: …"), fold long output in `<details>`, and end
   with what the run took in `<sub>`.
 - **When it waits for a person:** the heading "Needs a human: 2 decisions", why it stopped, and how to answer: "comment with your choices, such as `1A, 2B`".
   Then each decision, numbered: a short name, the problem in plain words, and at most three options with their pros and cons, the recommended one first.
-  Every option has a real downside. `factory/core/asking.py` lays it out. With nothing to choose, it ends "Answer in a comment, and the factory goes on."
+  Every option has a real downside. `potager/core/asking.py` lays it out. With nothing to choose, it ends "Answer in a comment, and the potager goes on."
 - **Slack:** one bold lead with the number and title, the reason, then the link.
 - **Never a secret.** Everything that leaves goes through `hidden()`.
 
@@ -169,7 +169,7 @@ No `P0` was found: all text meets 4.5:1 in both themes and no state is shown by 
 | `P1` | Button borders are 1.3:1 (light) and 1.4:1 (dark), so an unpressed button barely looks like one | `button` style |
 | `P1` | Sizes are all in `px`, so the browser's own font size setting is ignored (zoom still works) | `dashboard.html` styles |
 | `P2` | Backticks show as typed in the advice: "\`full_check\` hasn't passed…" | `advise` in `dashboard.py` |
-| `P2` | "1 requests delivered", "Better on 1 jobs" | "The factory" and "Trials" in `dashboard.html` |
+| `P2` | "1 requests delivered", "Better on 1 jobs" | "The potager" and "Trials" in `dashboard.html` |
 | `P2` | Lengths of time are written three ways: `1.5 h`, `2.5 min`, `1h 30m` | `time`, `mins`, `span` |
 | `P2` | Both `'` and `’` are used in words on the same page | `dashboard.html`, `dashboard.py` |
 | `P2` | On touch, tapping a chart shows no point; dragging is needed | `line` in `dashboard.html` |

@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Has anything landed, or does something the product depends on have a vulnerability that wasn't known before? If neither, no agent is woken.
+
+osv-scanner looks through the lock files of every language, and only reads them. It sends the names and versions in them to osv.dev, which knows the
+vulnerabilities. mise gets it, unless it is on the PATH already."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from core import records
+from core.basics import BASE, LOCAL, NOTHING, last
+from core.work import Work
+
+CLEAN, FOUND, NO_PACKAGES = 0, 1, 128  # what osv-scanner exits with. Anything else means that it couldn't look
+MOST = 100  # how many the agent is told about at once
+
+name, pull, run = os.environ["POTAGER_AGENT"], os.environ.get("POTAGER_COMMIT", ""), Path(os.environ["POTAGER_RUN_DIR"])
+
+
+def scanner():
+    """Where osv-scanner is. mise never looks from a checkout, where an agent could have told it what to run."""
+    found = shutil.which("osv-scanner")
+    if found:
+        return found
+    if not shutil.which("mise"):
+        raise OSError("mise isn't installed, and it is what gets osv-scanner")
+    done = subprocess.run(["mise", "exec", "osv-scanner@latest", "--", "sh", "-c", "command -v osv-scanner"], cwd="/", text=True, capture_output=True)
+    if done.returncode:
+        raise OSError(f"mise couldn't get osv-scanner: {last(done.stderr, 800)}")
+    return done.stdout.strip()
+
+
+def vulnerable():
+    """Every known vulnerability in what the product depends on, one line each."""
+    program, work = scanner(), Work("audit")
+    try:
+        work.checkout(pull or BASE)
+        report = work.dir / "tmp/found.json"
+        code, log = work.shielded([program, "scan", "source", "-r", "--no-ignore", "--no-call-analysis=go", "--format", "json", "--output-file", report, work.place], "audit")
+        if code in (CLEAN, NO_PACKAGES):
+            return []
+        if code != FOUND:
+            raise OSError(f"osv-scanner failed with {code}: {last(log, 800)}")
+        return sorted({f"{package['package']['name']} {package['package']['version']} in {os.path.relpath(source['source']['path'], work.place)}: {', '.join(sorted(group['ids']))}"
+                       for source in json.loads(report.read_text())["results"] for package in source["packages"] for group in package.get("groups", [])})
+    finally:
+        work.close()
+
+
+new, wrong, found = pull or records.news(name), "", []
+try:
+    found = vulnerable()
+except (OSError, ValueError, KeyError) as error:
+    wrong = str(error)
+    if not new:  # nobody else would say that it wasn't looked at
+        sys.exit(f"what the product depends on couldn't be checked for known vulnerabilities: {wrong}")
+seen = LOCAL / f"{name}.seen.json"  # what the agent was told before. `after` writes it, once the agent has looked
+before = json.loads(seen.read_text()) if seen.is_file() else []
+if not new and not set(found) - set(before):
+    print("nothing landed since it last looked, and no new vulnerability is known")
+    sys.exit(NOTHING)
+if wrong:
+    print(f"A script couldn't check what the product depends on for known vulnerabilities, so do that yourself. It said: {wrong}")
+    sys.exit(0)
+(run / "vulnerabilities.json").write_text(json.dumps(found))
+if not found:
+    print("A script checked the lock files with osv-scanner, and found no known vulnerability in what the product depends on.")
+    sys.exit(0)
+print("A script checked the lock files with osv-scanner, and found these known vulnerabilities in what the product depends on:\n")
+for line in sorted(found, key=lambda f: f in before)[:MOST]:
+    print(f"- {line}{' (you were told about this before)' if line in before else ''}")
+if len(found) > MOST:
+    print(f"\nThere are {len(found) - MOST} more.")

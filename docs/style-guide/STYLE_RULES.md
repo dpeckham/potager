@@ -1,6 +1,6 @@
 # Style rules for agents
 
-For any change to something a person sees or reads: `factory/core/dashboard.html`, terminal output, GitHub and Slack messages, docs and skills.
+For any change to something a person sees or reads: `potager/core/dashboard.html`, terminal output, GitHub and Slack messages, docs and skills.
 Why, and the values: [`BRAND_AND_STYLE_GUIDE.md`](BRAND_AND_STYLE_GUIDE.md), [`tokens/design-tokens.json`](tokens/design-tokens.json).
 
 ## Words
@@ -11,7 +11,7 @@ Why, and the values: [`BRAND_AND_STYLE_GUIDE.md`](BRAND_AND_STYLE_GUIDE.md), [`t
 - MUST NOT add to the five release verdicts, or make advice block anything.
 - MUST say why something can't be done, and what to do about it.
 - MUST match the singular and plural to the number.
-- MUST write "the factory" in lower case within a sentence.
+- MUST write "the potager" in lower case within a sentence.
 - MUST NOT put Markdown in text the page shows as plain text.
 
 ## Dashboard
@@ -30,7 +30,7 @@ Why, and the values: [`BRAND_AND_STYLE_GUIDE.md`](BRAND_AND_STYLE_GUIDE.md), [`t
 
 ## Terminal, GitHub and Slack
 
-- Terminal progress is a lower-case clause without a full stop. Errors are raised as `Stuck`, which prints `factory:`.
+- Terminal progress is a lower-case clause without a full stop. Errors are raised as `Stuck`, which prints `potager:`.
 - What waits for a person goes through `asking.page()`: the heading "Needs a human", how to answer, and numbered decisions with options, pros and cons. Long output goes in `<details>`.
 - Everything sent out goes through `hidden()`.
 

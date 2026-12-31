@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Runs every probe on each version that landed since the last time, on this machine, and keeps the numbers.
+
+A probe is any program in .potager/probes. It runs in a checkout of the product and prints one JSON object a line:
+  {"name": "open a roadbook", "value": 212, "unit": "ms", "better": "lower", "noise": 10, "group": "Speed"}
+`better` is lower, higher or neither. A difference within `noise` counts as none.
+"""
+import sys
+from core import records
+from core.basics import BASE, MACHINE, NOTHING, mirror, sha
+from core.measure import measure
+
+done = [c for c, _ in records.measured().get(MACHINE, [])]
+todo = mirror("rev-list", "--first-parent", "--reverse", f"{done[-1]}..{BASE}").split() if done else [sha(BASE)]
+if not todo:
+    print("already measured")
+    sys.exit(NOTHING)
+for commit in todo:
+    rows, broken = measure(commit)
+    if rows:
+        records.add({"numbers": rows})
+    if rows or broken:
+        print(f"Measured {len(rows)} numbers at {commit[:12]}." + "".join(f"\n{b}" for b in broken))

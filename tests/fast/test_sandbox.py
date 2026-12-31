@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "factory"))
+sys.path.insert(0, str(ROOT / "potager"))
 from core import sandbox
 
 
@@ -25,7 +25,7 @@ class Sandbox(unittest.TestCase):
     def confined(self, system, path=None, **reach):
         reach = {"write": [str(self.at / "project/local/tmp")], "cover": [str(self.at / "project")], **reach}
         with mock.patch.object(sandbox.platform, "system", return_value=system):
-            return sandbox.confined(["true"], [], [str(self.checkout)], {"PATH": path or str(self.at / "bin"), "HOME": "/h", "FACTORY_REACH": json.dumps(reach)}, self.checkout)
+            return sandbox.confined(["true"], [], [str(self.checkout)], {"PATH": path or str(self.at / "bin"), "HOME": "/h", "POTAGER_REACH": json.dumps(reach)}, self.checkout)
 
     def test_the_project_is_hidden_and_the_checkout_in_it_is_not(self):
         line, env = self.confined("Linux")
@@ -41,7 +41,7 @@ class Sandbox(unittest.TestCase):
     def test_mise_installs_in_the_checkout_and_nothing_is_told_of_the_rules(self):
         _, env = self.confined("Linux")
         self.assertEqual((env["MISE_DATA_DIR"], env["MISE_SHARED_INSTALL_DIRS"]), (f"{self.checkout}/.git/mise", "/h/.local/share/mise/installs"))
-        self.assertNotIn("FACTORY_REACH", env)
+        self.assertNotIn("POTAGER_REACH", env)
 
     def test_without_a_sandbox_nothing_is_started(self):
         with self.assertRaisesRegex(sandbox.Missing, "needs bwrap, which isn't installed"):

@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""The base branch always works. If the fast check fails on it, the change that broke it comes out again, through a pull request like any other.
+
+Usually there is nothing to do: what was merged is exactly what a gate looked at. It can still break when somebody pushes to it, or on a kind of machine
+that has no gate.
+"""
+import sys
+from core import flow, records
+from core.basics import BASE, MACHINE, NOTHING, PROJECT, Stuck, base, machine, mirror, settings, sha, tell
+from core.work import Work
+
+BACK = 10  # how many changes it looks back for one that works
+
+project, head = settings()["project"], sha(BASE)
+if not project.get("check"):
+    print("there is no fast check")
+    sys.exit(NOTHING)
+known = {r["commit"]: r.get("pull") for r in records.runs() if r["outcome"] == "landed" and r.get("commit")}
+# What has the same files as the pull request it came from was looked at by the gate already.
+gated = any(s.get("when") == "pull" and not s.get("check") and flow.runs_on(s, machine().get("is", [])) for s in settings()["agents"].values())
+asked = sha(f"refs/pull/{known[head]}") if known.get(head) else ""
+if gated and asked and mirror("rev-parse", f"{head}^{{tree}}") == mirror("rev-parse", f"{asked}^{{tree}}"):
+    print("a gate looked at exactly this")
+    sys.exit(NOTHING)
+
+
+def trouble(commit):
+    work = Work("revert-broken-main")
+    try:
+        work.checkout(commit)
+        return work.fast_check()
+    finally:
+        work.close()
+
+
+wrong = trouble(head) and trouble(head)  # twice, because taking out a good change over a check that sometimes fails is worse
+if not wrong:
+    sys.exit(NOTHING)
+line = mirror("rev-list", "--first-parent", f"-{BACK}", BASE).split()
+broke = next((after for after, commit in zip(line, line[1:]) if not trouble(commit)), None)
+if not broke:
+    raise SystemExit(f"the check fails on `{base()}`, and on the {len(line) - 1} versions before it too. Perhaps it is this machine.\n\n{wrong}")
+title, branch = mirror("log", "-1", "--format=%s", broke), f"potager/take-out-{broke[:12]}"
+if branch.removeprefix("potager/") in flow.branches():
+    print("it is being taken out already")
+    sys.exit(NOTHING)
+work = Work("revert-broken-main")
+try:
+    work.checkout(BASE)
+    parents = mirror("log", "-1", "--format=%P", broke).split()
+    if work.git("revert", "--no-edit", *(["-m", "1"] if len(parents) > 1 else []), broke, check=False).returncode:
+        raise Stuck(f"`{base()}` is broken since {title}, and that can't be taken out by itself any more.\n\n{wrong}")
+    still = work.problem(r".")  # it may touch anything that the change touched
+    if still:
+        raise Stuck(f"`{base()}` is broken since {title}, and taking that out isn't enough.\n\n{still}")
+    commit = work.deliver(branch, "")
+finally:
+    work.close()
+text = (f"The fast check fails on `{base()}` since this landed, on {MACHINE}. This reverts commit {broke}.\n\n"
+        f"<details><summary>What the check said</summary>\n\n{wrong}\n\n</details>")
+flow.propose(branch, f"Take out: {title}", text)  # once it has landed, `merge-pr` asks for it to be built again
+tell(f"`{base()}` was broken by *{title}*, so that is being taken out, and then built again.")
+print(f"Took out {broke[:12]}, {title}, because the check failed with it.")

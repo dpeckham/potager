@@ -126,7 +126,7 @@ def build():
     contents = "".join(f'<a href="#{slug(t)}">{html.escape(t)}</a>' for t in
                        re.findall(r"^## (.+)$", (ROOT / "BRAND_AND_STYLE_GUIDE.md").read_text(encoding="utf-8"), re.M))
     page = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Factory style guide</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Potager style guide</title>
 <style>
 body{{margin:0 auto;max-width:60rem;padding:2rem 1.25rem 5rem;font:1rem/1.55 system-ui,sans-serif;background:#fff;color:#191919;overflow-wrap:break-word}}
 h1{{font-size:1.7rem}}h2{{margin-top:2.5rem}}a{{color:inherit}}code{{font-size:.9em;background:#f6f6f6;padding:0 .2em}}
