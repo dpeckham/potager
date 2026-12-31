@@ -57,6 +57,7 @@ def full(kind, n, i):
     # As the real one writes them: an app is `app/name` where it opened something, and only `name` where it said something.
     by = i.get("author", OWNER)
     whole["author"] = {"login": f"app/{by}", "is_bot": True} if by in apps else {"login": by, "is_bot": False}
+    whole["labels"] = whole["labels"][:100]
     whole["comments"] = [{"authorAssociation": association(c), "viewerDidAuthor": c["author"]["login"] == who, "id": f"C_{kind}_{n}_{at}", **c} for at, c in enumerate(whole["comments"])]
     return whole
 
@@ -120,6 +121,10 @@ if kind == "api":
         found, size, page = [*people().items()], int(asked["per_page"]), int(asked["page"])
         print(json.dumps([{"login": who, "type": "User", "role_name": role, "permissions": {"pull": True, "triage": role != "read", "push": role in ("write", "admin"), "admin": role == "admin"}}
                           for who, role in found[(page - 1) * size:page * size]]))
+    elif parts[3:4] == ["issues"] and parts[5:] == ["labels"]:
+        labels = db["issue" if parts[4] in db.get("issue", {}) else "pr"][parts[4]]["labels"]
+        size, page = int(asked["per_page"]), int(asked["page"])
+        print(json.dumps(labels[(page - 1) * size:page * size]))
     elif parts[3:4] == ["issues"] and parts[5:] == ["assignees"]:
         if given["assignees[]"] in people():  # the real one leaves out who can't be, and says nothing
             one = db["issue" if parts[4] in db.get("issue", {}) else "pr"][parts[4]]

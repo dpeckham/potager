@@ -1,6 +1,6 @@
 ---
 name: submit
-description: Use when a person has decided they want something built, changed, fixed or taken out, in the product or in the potager that builds it, and says so ("I want this one", "send it", "fix this", "builds take forever"), or wants an idea kept for later ("save this for later"). Hands their decision to the potager as a GitHub issue or a pull request.
+description: Use before opening a GitHub issue or pull request, or when someone wants Potager to build, fix, pause, resume or save work for later. Check [issues] or [pull_requests] in .potager/potager.toml for require_label and hold_label before filing. Apply the project's labels at creation.
 ---
 
 # Submit
@@ -9,7 +9,19 @@ Hand what the person decided to the potager. It builds from what you write, with
 never need to hear about branches, issues or pull requests.
 
 **If it was only talked about or drawn, file an issue.** If it was built here and they have used it and like it, open a pull request
-with the code, against the branch that the potager's work lands in. Don't merge it: the potager checks it, repairs it if it has to, and merges it. Unrelated wants go separately; several changes to one part of the product go together.
+with the code, against the branch that the potager's work lands in. Leave it for the checks and whoever merges here. Unrelated wants go separately.
+Several changes to one part of the product go together.
+
+**Read `.potager/potager.toml` first.** Use `[issues]` for an issue and `[pull_requests]` for a pull request. Each has its own optional
+`require_label` and `hold_label`. Only issues have a default hold label, `potager:hold`. Neither has a required label by default.
+Make missing labels first. Include the labels as you file it (`--label` with `gh`), because work can start within a minute.
+
+- **Build this, or have the potager take a pull request.** Add the required label if configured. Leave it off work intended for people.
+- **Save this for later.** File an issue with the hold label, even if it was built here. Tell them that only what you write and show is kept.
+- **Build a saved issue.** On the existing issue, add any required label and remove the hold in the same edit.
+- **Pause or resume.** A hold wins. Keep any required label in place and add or remove the hold on the item itself. Once a pull request is open,
+  change its labels directly. If it has no hold label configured, remove its required label to pause and put it back to resume. If neither
+  label is configured, tell the person that labels can't pause that pull request. Work already running continues.
 
 Say what they want, why, and what they hope it will do for them or their customers. Include the pictures, what they turned down and why, and
 anything about how it felt to use that they cared about. Keep their own words where they matter. Describe what it should do, not how to code it.
@@ -18,12 +30,6 @@ If something doesn't work as it should, add the label `bug`. If it is something 
 
 If it can't wait, because people can't work or something is doing harm, add the label `potager:urgent`. If it is only about one kind of machine that the potager
 runs on, add `on:` and that kind, as in `on:intel`.
-
-If they want it kept for later, file an issue, also when it was built here: a pull request would be merged. Tell them that the code isn't kept then, only
-what you write and show. Add the label `potager:hold` as you file it, not afterwards, because a build can start within a minute. The potager leaves the issue
-alone until the label is off, so take it off when they say they want it now.
-
-Make a label that isn't there yet.
 
 If it is about something people see and there is no picture yet, think of making one: how it is now, how they want it, or both. It is a suggestion. Leave it
 out if the words are clear, and don't hold up something urgent for it.

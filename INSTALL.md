@@ -9,6 +9,8 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
 2. **Copy it.** `potager/` becomes `.potager/` at the project's root, with its `LICENSE`: the potager is MIT licensed, and the notice stays with every
    copy. Each folder in `skills/` goes to `.agents/skills/`. Where a tool in use here looks elsewhere, link to that copy, as in
    `.claude/skills/submit -> ../../.agents/skills/submit`.
+   Append the short reminder in `.agents/skills/submit/reminder.md` to the project's root `AGENTS.md`, creating it if needed.
+   Do the same for `CLAUDE.md` if it exists or the project uses Claude. Keep the project's instructions and links intact. Skip a file that already points to the submit skill.
 3. **Fill in `.potager/potager.toml`.**
    - `base` is the branch work lands in. The project's remote `origin` must be on GitHub. In a fork, that is the fork: the potager never
      touches the project it was forked from. GitHub turns issues off in a new fork, and the potager takes its work from them, so have the person turn them on
@@ -17,6 +19,9 @@ The project gets its own copy, and it is theirs to change. Put nothing outside t
      by people who can only read or triage. Show the person who that is, because each of them can have code built and merged:
      `gh api --paginate repos/OWNER/NAME/collaborators --jq '.[] | select(.permissions.push) | .login'`.
      An account that a program uses counts as a person, so one that comments by itself should be a GitHub App, or not be able to write.
+   - With an existing backlog, recommend opting in before turning workers on. The commented `[issues]` and `[pull_requests]` blocks let the team choose
+     independently. Use `potager:go` to select work and `potager:hold` to pause it, or names the team already uses. Omit `require_label` where the team
+     wants all eligible work taken up. Only issues have a default hold label. Leave `merge-pr` off if they merge by hand.
    - `merge` is how work lands: `"merge"`, or `"squash"` where the repository allows only that. `gh api repos/OWNER/NAME --jq '.allow_merge_commit, .allow_squash_merge'`
      says what it allows. The base branch can allow less: one that requires a linear history takes no merge commits, and
      `gh api repos/OWNER/NAME/rules/branches/BASE` shows the rules that a ruleset has for it.
@@ -207,8 +212,9 @@ protected, add `potager/check-pr-intel` to the checks it requires.
 
 ## Updating
 
-`.potager/potager updates` says whether there is a newer one, and what is new in it. It tells of releases only, unless `follow = "latest"` is under `[upstream]` in
-`potager.toml`.
+`.potager/potager updates` says whether there is a newer one, and what is new in it. By default, `follow = "stable"` under `[upstream]` in
+`potager.toml` looks for a Git tag like `v0.5.0` newer than the installed version. With `follow = "latest"` it picks up changes to `potager/`
+or `skills/` on the source's default branch as soon as they land.
 
 The dashboard says so too, and there the person can press **Update** at the machine where their potager runs.
 
@@ -217,6 +223,11 @@ do, so tell them that first. Then it files an issue for exactly that version, an
 changed stays. Where git can't keep both, the agent that builds does, and if that can't either, it asks on the issue. With more than one machine, step 8 below comes before the merge.
 A setting that is new under `[upstream]` isn't added, because that section is the project's: the notes of the release say if one matters.
 It needs an agent that builds to be on, `commit` under `[upstream]`, and a machine that can read the repository named there.
+
+The update that introduces the reminder from step 2 adds it to the project's agent instructions, keeping what the project wrote.
+Older updaters can only bring in `.potager` and `.agents/skills`. In that case the skill already carries the label guidance, and when the new potager
+starts it opens one follow-up pull request for the missing reminder. It goes through the project's usual checks and merge settings.
+Closing the pull request declines it. Fresh installs and projects that removed the submit skill get no follow-up.
 
 To have it done without a click, turn on `update-potager`. It has a `follow` of its own, and leaves every version whose releases have notes to the person. A release's notes are the
 text of its annotated tag below the first line, and are for what a person has to do.
@@ -229,7 +240,7 @@ A copy from before `--apply` existed is updated by hand once, and so is one with
 2. Bring in what is new and keep what the project changed. Apply the difference between the two versions of `potager/` to `.potager`, and that of `skills/` to the
    project's skills. In `potager.toml`, the agents that are on conflict, because they come commented out: make the same change in their blocks by hand.
    Agents that are on stay on, also where the new `potager.toml` has them off. New ones stay off unless the person wants them. If the new version now does
-   the same thing itself, drop the project's.
+   the same thing itself, drop the project's. Include the reminder from step 2 of installation if the project uses the submit skill.
 3. Older versions pushed straight to the base branch, with one app. From 0.4 everything goes through a pull request, so do step 4 again for the second app
    and the new permissions, and take the builder off the list of who may push to the base branch.
 4. The agents that come with the potager got new names after 0.4.0. The old ones go on working, so ask the person whether to change them. If so, rename the folder in

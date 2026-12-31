@@ -1194,12 +1194,117 @@ print(json.dumps([[i['stuck'] for g in found['board'] for i in g['items'] if i['
         self.assertEqual((stuck, agents["update-docs"], agents["docs-intel"], agents["revise-pr"]), ([False], ["", "due"], ["everywhere", "off"], ["everywhere", "event"]))  # one that repairs is enough
         self.assertEqual(seen(arm=["revise-pr", "revise-more"])[0], [True])
 
+    def test_pickup_of_issues_checks_both_labels_after_claiming_and_keeps_routing(self):
+        self.setting(("[numbers]", '[issues]\nrequire_label = "Ready to build"\nhold_label = "Later"\n\n[numbers]'))
+        go, hold, bug = {"name": "ready to build"}, {"name": "Later"}, {"name": "bug"}
+        self.github(issue={"7": {"title": "Bug", "labels": [bug, {"name": "potager:urgent"}]}, "8": {"title": "Soon", "labels": [go, hold]},
+                           "9": {"title": "Blocked", "labels": [go], "blocked_by": [7]}, "10": {"title": "Draft", "labels": [go], "status": "Draft"},
+                           "11": {"title": "Later", "labels": [hold]}, "12": {"title": "On a Mac", "labels": [go, {"name": "on:mac"}]}})
+        self.assertEqual(self.jobs(), [])
+        self.assertEqual(self.on_board(7)["lane"], "backlog")
+        self.assertEqual(self.on_board(8)["lane"], "held")
+        self.assertIn("Ready to build", self.build(code=1))
+        self.assertIn("label Later", self.build(8, code=1))
+        self.assertNotIn("pr", self.github())
+        self.change("issue", "7", labels=[go, bug, {"name": "potager:hold"}])
+        self.change("issue", "8", labels=[go])
+        self.assertEqual(self.jobs(), [["fix-bug", "7"], ["build-feature", "8"]])
+        self.change("issue", "8", labels=[])
+        self.assertIn("Ready to build", self.build(8, code=1))
+
+    def test_pickup_of_a_built_pull_request_is_independent_of_its_issue(self):
+        self.setting(("[numbers]", '[issues]\nrequire_label = "build"\n[pull_requests]\nrequire_label = "go"\nhold_label = "wait"\n\n[numbers]'))
+        self.change("issue", "7", labels=[{"name": "build"}])
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.assertEqual(self.pull()["labels"], [{"name": "go"}])
+        self.change("issue", "7", labels=[{"name": "potager:hold"}])
+        self.assertEqual(self.jobs(), [["merge-pr", "8"]])
+        self.change("pr", "8", labels=[])
+        self.assertEqual((self.jobs(), self.on_board(8)["lane"]), ([], "backlog"))
+        self.assertIn("label go", self.run_("run", "merge-pr", "8", code=10))
+        self.assertNotIn("reviews", self.pull())
+        self.change("pr", "8", labels=[{"name": "go"}, {"name": "wait"}])
+        self.assertEqual((self.jobs(), self.on_board(8)["lane"]), ([], "held"))
+        self.change("pr", "8", labels=[{"name": "go"}])
+        self.run_("run", "merge-pr", "8")
+        self.assertEqual(self.jobs(), [["review-changes", "8"]])
+        self.change("pr", "8", labels=[{"name": "wait"}])
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("Merged, awaiting review. On hold", self.on_board(8)["say"])
+        self.assertIn("label wait", self.run_("run", "review-changes", "8", code=10))
+
+    def test_pickup_of_a_persons_pull_request_stays_optional_even_after_a_failure_or_a_comment(self):
+        self.setting(("[numbers]", '[pull_requests]\nrequire_label = "go"\nhold_label = "hold"\n\n[numbers]'))
+        self.idea("bad\n")
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("label go", self.run_("run", "check-pr", "9", code=10))
+        self.assertEqual(self.results("9"), {})
+        self.change("pr", "9", labels=[{"name": "go"}])
+        self.assertEqual(self.jobs(), [["check-pr", "9"]])
+        self.run_("run", "check-pr", "9")
+        self.assertEqual(self.jobs(), [["revise-pr", "9"]])
+        self.change("pr", "9", labels=[])
+        self.person_says("Repair that", "9", "pr")
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("label go", self.run_("run", "revise-pr", "9", code=10))
+        self.change("pr", "9", labels=[{"name": "go"}, *({"name": str(n)} for n in range(99)), {"name": "hold"}])
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("label hold", self.on_board(9)["say"])
+        self.assertIn("label hold", self.run_("run", "revise-pr", "9", code=10))
+        self.change("pr", "9", labels=[{"name": "go"}])
+        self.assertEqual(self.jobs(), [["revise-pr", "9"]])
+
+    def test_pickup_can_be_automatic_for_pulls_only_and_merge_stays_manual(self):
+        self.only("build-feature", "check-pr")
+        self.setting(("[numbers]", '[issues]\nrequire_label = "potager:go"\n\n[numbers]'))
+        self.idea(labels=[{"name": "potager:hold"}])
+        self.assertEqual(self.jobs(), [["check-pr", "9"]])  # without [pull_requests] the issue hold does not apply
+        self.setting(("[numbers]", '[pull_requests]\nhold_label = "potager:hold"\n\n[numbers]'))
+        self.assertEqual(self.jobs(), [])
+        self.change("pr", "9", labels=[])
+        self.assertEqual(self.go_on()[0], ["check-pr"])
+        self.assertIn("No agent merges", self.board()["you"][9])
+        self.assertEqual(self.main("app"), "one")
+
+    def test_pickup_is_checked_again_after_approval_and_before_retrying_a_merge(self):
+        self.setting(("[numbers]", '[pull_requests]\nrequire_label = "go"\nhold_label = "stop"\n\n[numbers]'))
+        self.idea(labels=[{"name": "go"}])
+        self.run_("run", "check-pr", "9")
+        for when, labels in (("approve", ["go", "stop"]), ("merge", [])):
+            self.change("pr", "9", labels=[{"name": "go"}])
+            self.github(**{**self.github(), "busy": int(when == "merge")})
+            said = self.python(f"""import json, os
+from pathlib import Path
+from core import flow, run
+original = flow.{when}
+def change(*args):
+    result = original(*args)
+    path = Path(os.environ['FAKE_GH'])
+    data = json.loads(path.read_text())
+    data['pr']['9']['labels'] = [dict(name=name) for name in {labels!r}]
+    path.write_text(json.dumps(data))
+    return result
+flow.{when} = change
+run.Run('merge-pr', 9).execute()""", code=10)
+            self.assertIn("label stop" if labels else "label go", said)
+            self.assertEqual((self.main("app"), self.results("9")), ("one", {"check-pr": "SUCCESS"}))
+
+    def test_pickup_labels_are_added_to_work_but_not_questions(self):
+        self.setting(("[numbers]", '[issues]\nrequire_label = "go"\n\n[numbers]'))
+        self.python("from core import basics, flow; basics.refresh(); flow.ask('Which?', 'One or two?'); flow.ask('Fix it', 'Now', (flow.WORK, flow.BUG))")
+        issues = self.github()["issue"]
+        self.assertEqual(issues["8"]["labels"], [])
+        self.assertEqual(issues["9"]["labels"], [{"name": "potager:work"}, {"name": "bug"}, {"name": "go"}])
+        self.assertIn(8, self.board()["you"])
+        self.assertEqual(self.jobs(), [["fix-bug", "9"]])
+
     def test_an_issue_on_hold_is_left_alone_until_the_label_is_off(self):
         hold, held = "On hold. Take the label potager:hold off to go on with it.", {"title": "Later", "labels": [{"name": "potager:hold"}, {"name": "potager:urgent"}]}
         self.github(issue={"7": held, "8": {"title": "Now"}})
         self.assertEqual((self.jobs(), self.board()["waiting"]), ([["build-feature", "8"]], {7: hold}))
         one = self.on_board(7)
-        self.assertEqual((one["lane"], one["held"], one["stuck"]), ("pending", True, False))
+        self.assertEqual((one["lane"], one["held"], one["stuck"]), ("held", True, False))
         self.assertIn("#7 is on hold", self.build(code=1))  # the label came when the build was starting
         self.assertNotIn("pr", self.github())
         self.sh("git", "push", "-qf", "origin", self.sh("git", "commit-tree", "HEAD^{tree}", "-m", "potager claim other 1 x") + ":refs/heads/potager/issue-7")

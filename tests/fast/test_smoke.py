@@ -35,6 +35,15 @@ class Smoke(Case):
         self.assertIn("update-docs is off", self.run_("run", "update-docs", code=1))
         self.assertIn("None is on", self.run_("run", "nonsense", code=1))
 
+    def test_a_mistake_in_pickup_settings_is_caught_before_starting(self):
+        path = self.project / ".potager/potager.toml"
+        original = path.read_text()
+        for section, said in (("issues", 'required_label = "go"'), ("issues", 'hold_label = ""'), ("pull_requests", "require_label = true"),
+                              ("pull_requests", 'require_label = "Go"\nhold_label = "go"')):
+            with self.subTest(said):
+                path.write_text(original + f"\n[{section}]\n{said}\n")
+                self.assertIn(f"[{section}] in potager.toml", self.run_("agents", "--names", code=1))
+
     def test_each_agent_can_be_turned_on_alone(self):
         config, shipped = self.project / ".potager/potager.toml", (ROOT / "potager/potager.toml").read_text()
         names = re.findall(r"^# \[agents\.([\w-]+)\]", shipped, re.M)

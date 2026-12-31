@@ -177,12 +177,17 @@ function progress(i){const now=i.steps.find(s=>s.state=="now"),failed=i.steps.so
   if(now)return[failed?"bad":"now",`${from}${failed?"It was sent back. ":""}${DOING[now.name]} on ${i.machine}${i.seconds==null?"":`, ${time(Math.max(0,Math.round(i.seconds+(Date.now()-new Date(D.at))/1000)))} so far`}`];return[failed?"bad":"note",from+i.say]}
 const lane=(kind,name,count,note,none,...cards)=>el("section",{className:"lane "+kind},el("h2",{},el("b",{textContent:count}),el("span",{},name,el("small",{textContent:note}))),count?cards:[el("p",{className:"empty",textContent:none}),...cards.slice(1)]);
 const places=()=>el("div",{className:"lanes","aria-busy":"true"},[["pending","Pending"],["working","Working on"],["done","Done"]].map(([kind,name])=>lane(kind,name,"…","asking GitHub","",el("div",{className:"card blank"}),el("div",{className:"card blank"}))));
-function lanes(){if(loading)return lost||silent?"":places();if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held&&!i.draft).sort((a,b)=>!!a.blocked-!!b.blocked||b.urgent-a.urgent||a.number-b.number),held=all.filter(i=>i.held).sort((a,b)=>a.number-b.number),drafts=all.filter(i=>i.draft).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck&&!i.blocked);
-  const later=held.length?[el("h3",{textContent:`On hold (${held.length})`}),el("div",{className:"note",textContent:"Take the label potager:hold off to go on with one."}),held.map(i=>el("div",{className:"card"},named(i)))]:"";
+function lanes(){if(loading)return lost||silent?"":places();if(!D.board)return"";const all=everything(),pending=all.filter(i=>i.lane=="pending"&&!i.held&&!i.draft).sort((a,b)=>!!a.blocked-!!b.blocked||b.urgent-a.urgent||a.number-b.number),drafts=all.filter(i=>i.draft).sort((a,b)=>a.number-b.number),working=all.filter(i=>i.lane=="working"),first=pending.find(i=>!i.stuck&&!i.blocked);
+  const paused=(key,title)=>{const rows=all.filter(i=>i.lane==key);if(!rows.length)return"";
+    // A backlog can be years long. Make its cards only when somebody opens it.
+    const list=fold(key,title,rows.length),cards=list.lastElementChild;
+    const show=()=>{if(!list.open||cards.childElementCount)return;
+      for(const i of rows.sort((a,b)=>a.number-b.number))cards.append(el("div",{className:"card"},link(`${i.issue==i.number?"Issue":"PR"} #${i.number} · ${i.title}`,i.url),el("div",{className:"note",textContent:i.say})))};
+    list.addEventListener("toggle",show);show();return list};
   const unwritten=drafts.length?[el("h3",{textContent:`Drafts (${drafts.length})`}),el("div",{className:"note",textContent:"Give one another status on GitHub to have it built."}),drafts.map(i=>el("div",{className:"card"},named(i)))]:"";
   return el("div",{className:"lanes"},
-    lane("pending","Pending",pending.length,"in the order they start","Open an issue on GitHub, and it appears here.",pending.map(i=>el("div",{className:"card"},named(i),
-      el("div",{className:"note"+(i.stuck?" stuck":""),textContent:i.stuck?`Stuck: ${i.say}`:i.blocked?i.say:(i==first?"Next":"In line")+(i.urgent?", urgent":"")}))),later,unwritten),
+    lane("pending","Pending",pending.length,"in the order they start","No issues in line.",pending.map(i=>el("div",{className:"card"},named(i),
+      el("div",{className:"note"+(i.stuck?" stuck":""),textContent:i.stuck?`Stuck: ${i.say}`:i.blocked?i.say:(i==first?"Next":"In line")+(i.urgent?", urgent":"")}))),paused("held","On hold"),paused("backlog","Waiting for opt-in"),unwritten),
     lane("working","Working on",working.length,D.merges?`merges to ${D.base} by itself when all steps pass`:"you merge it when all steps pass","Nothing right now.",working.map(i=>{const[kind,say]=progress(i);
       return el("div",{className:"card"},named(i),el("ol",{className:"steps"},i.steps.map(s=>el("li",{className:s.state,textContent:s.name,"aria-label":`${s.name}: ${{next:"not yet",now:"now",you:"waits for you",bad:"failed"}[s.state]||s.state}`}))),el("div",{className:"note "+kind,textContent:say}))})),
     lane("done","Done",D.done.length,"last 7 days","Nothing in the last 7 days.",D.done.slice(0,allDone?1/0:4).map(i=>el("div",{className:"card"},named(i),
