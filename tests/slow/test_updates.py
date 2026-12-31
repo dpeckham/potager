@@ -94,6 +94,103 @@ class BringIn(Case):
         self.sh("git", "pull", "-q", "origin", "main")
         self.assertIn("no newer release", self.run_("updates", "--apply"))
 
+    def before_reminder(self):
+        for directory in (self.upstream / "skills", self.project / ".agents/skills"):
+            (directory / "submit/reminder.md").unlink()
+            (directory / "submit/SKILL.md").write_text("The old instructions.\n")
+        old = self.release()
+        self.write(".potager/potager.toml", lambda text: text.replace(self.start, old).replace("[numbers]", '[issues]\nrequire_label = "choose"\n[pull_requests]\nrequire_label = "ready"\n[numbers]'))
+        self.commit("An older installation")
+        shutil.copytree(ROOT / "skills/submit", self.upstream / "skills/submit", dirs_exist_ok=True)
+
+    def test_pickup_instructions_reach_an_existing_project_once_and_keep_its_own_words(self):
+        self.before_reminder()
+        self.write("AGENTS.md", lambda _: "# Our project\n\nKeep this.")
+        self.write("CLAUDE.md", lambda _: "# Our other instructions\n")
+        self.commit("Project instructions")
+        for version in ("v0.5.0", "v0.6.0"):
+            self.newer(version)
+            self.run_("updates", "--apply")
+            self.go_on()
+            self.sh("git", "pull", "-q", "--ff-only", "origin", "main")
+            for path, original in (("AGENTS.md", "# Our project\n\nKeep this."), ("CLAUDE.md", "# Our other instructions")):
+                text = self.main(path)
+                self.assertTrue(text.startswith(original + "\n\n"))
+                self.assertEqual(text.count(".agents/skills/submit/SKILL.md"), 1)
+                self.assertIn(".potager/potager.toml", text)
+            self.assertIn("require_label", self.main(".agents/skills/submit/SKILL.md"))
+            self.assertIn('require_label = "choose"', self.main(".potager/potager.toml"))
+        self.assertTrue(all({"name": "choose"} in issue["labels"] for issue in self.github()["issue"].values()))
+        self.assertTrue(all({"name": "ready"} in pr["labels"] for pr in self.github()["pr"].values()))
+
+    def older_updater(self):
+        self.before_reminder()
+        self.newer()
+        # Older updaters bring in the skill but leave the project's root files alone.
+        self.sh("python3", "-c", "import sys; sys.path.insert(0, '.potager'); from core import commands, updates; updates.remind = lambda git, tree: tree; sys.exit(commands.find_updates('--apply'))")
+        self.go_on()
+        self.sh("git", "pull", "-q", "--ff-only", "origin", "main")
+        self.assertEqual(len(self.github()["pr"]), 1)
+
+    def restart(self):
+        self.sh("python3", "-c", "import sys; sys.path.insert(0, '.potager'); from core.loop import Loop; loop = Loop(); loop.start = lambda *a: None; loop.look()")
+
+    def test_a_restart_after_an_older_updater_proposes_the_reminder_once(self):
+        (self.project / "CLAUDE.md").symlink_to("AGENTS.md")
+        self.older_updater()
+        self.restart()
+        self.restart()
+        self.assertEqual(len(self.github()["pr"]), 2)
+        pull = self.github()["pr"]["3"]
+        self.assertEqual((pull["headRefName"], pull["labels"]), ("potager/submit-reminder", [{"name": "ready"}]))
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "diff", "--name-only", "main", pull["headRefName"]), "AGENTS.md")
+        self.assertEqual(self.go_on()[0], ["check-pr", "merge-pr", "review-changes"])
+        self.assertEqual(self.main("AGENTS.md"), (ROOT / "skills/submit/reminder.md").read_text().strip())
+        self.assertEqual(self.main("CLAUDE.md"), "AGENTS.md")
+        self.restart()
+        self.assertEqual(len(self.github()["pr"]), 2)
+
+    def test_two_machines_propose_the_reminder_once_and_closing_it_is_final(self):
+        self.write("AGENTS.md", lambda _: "# Our instructions")
+        self.older_updater()
+        self.sh("python3", "-c", """import sys, threading
+from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, '.potager')
+from core import basics, flow, updates
+basics.refresh()
+both, original = threading.Barrier(2), flow.everybodys
+def together(*args):
+    answer = original(*args)
+    both.wait(timeout=10)  # both saw that nobody had proposed it
+    return answer
+flow.everybodys = together
+with ThreadPoolExecutor(2) as pool:
+    list(pool.map(lambda _: updates.follow_up(), range(2)))""")
+        data = self.github()
+        self.assertEqual(len(data["pr"]), 2)
+        pull = data["pr"]["3"]
+        pull["state"] = "CLOSED"
+        self.github(**data)
+        self.sh("git", "push", "-q", "origin", ":" + pull["headRefName"])
+        self.restart()
+        self.assertEqual(len(self.github()["pr"]), 2)
+        self.newer("v0.6.0")
+        self.run_("updates", "--apply")
+        self.go_on()
+        self.assertEqual(self.main("AGENTS.md"), "# Our instructions")
+
+    def test_a_fresh_install_does_not_start_a_reminder_pull_request(self):
+        self.restart()
+        self.assertNotIn("pr", self.github())
+
+    def test_an_update_respects_a_removed_submit_skill(self):
+        shutil.rmtree(self.project / ".agents/skills/submit")
+        self.commit("This project doesn't use submit")
+        self.newer()
+        self.run_("updates", "--apply")
+        self.go_on()
+        self.assertEqual(self.sh("git", "--git-dir", self.remote, "ls-tree", "main", "AGENTS.md"), "")
+
     def test_a_conflict_is_settled_by_the_agent(self):
         self.write(HAD, lambda text: text + "The project's line at the end\n")
         self.commit("What the project changed")

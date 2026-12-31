@@ -121,25 +121,33 @@ class Run(Work):
         self.say(f"#{item.number}: {item.title}")
 
     def due(self):
-        """Reads the pull request again now that this run has it, and stops if it no longer needs this."""
+        """Reads the pull request after claiming it and again before each merge attempt."""
         if not self.number:
             raise SystemExit(f"which pull request? `potager run {self.name} NUMBER`")
+        previous = self.pull
         self.pull = flow.one(self.number)
         if not self.pull:
             self.say(f"#{self.number} isn't from somebody who can write to the repository, or from the potager, so it is left alone")
+            raise SystemExit(NOTHING)
+        if self.pull.pause:
+            self.say(f"#{self.number}: {self.pull.pause}")
+            raise SystemExit(NOTHING)
+        if previous and previous.sha != self.pull.sha:
+            self.say(f"#{self.number} changed since it was approved")
             raise SystemExit(NOTHING)
         if not sha(self.pull.sha):
             refresh()
         asked = self.issue(self.pull.issue) if self.pull.issue else None
         self.asked_in = asked
-        self.record["pull"] = self.pull.number
-        self.about(asked or self.pull)
+        if not previous:
+            self.record["pull"] = self.pull.number
+            self.about(asked or self.pull)
         if self.pull.state == "OPEN":
             stage = flow.stage(self.pull, {asked.number: asked} if asked and asked.data["state"] == "OPEN" else {})
             if self.name in stage.jobs:
                 return
             self.say(f"there is nothing for {self.name} to do here: {stage.say}")
-        elif self.setup["when"] == "merged" and self.pull.state == "MERGED" and not self.pull.result(self.name):
+        elif self.setup["when"] == "merged" and self.pull.state == "MERGED" and not self.pull.draft and not self.pull.result(self.name):
             return
         else:
             self.say(f"it is {self.pull.state.lower()}, so there is nothing to do")
@@ -263,8 +271,8 @@ class Run(Work):
             raise SystemExit(f"#{self.number} isn't an issue by somebody who can write to the repository, or by the potager. A pull request goes through the gates by itself")
         if item.data["state"] != "OPEN":
             raise SystemExit(f"#{self.number} is {item.data['state'].lower()}, so there is nothing to do")
-        if item.held:  # also when the label came after this was started
-            raise SystemExit(f"#{self.number} is on hold. Take the label {flow.HOLD} off to have it built")
+        if item.pause:  # labels can change between choosing the job and claiming it
+            raise SystemExit(f"#{self.number} is {item.pause[0].lower()}{item.pause[1:]}")
         if item.blockers:  # the same goes for a link and for the status
             raise SystemExit(f"#{self.number} is blocked by {flow.listing([name for name, _ in item.blockers])}. It is built once nothing open blocks it")
         if item.number in flow.drafts():
@@ -440,13 +448,15 @@ class Run(Work):
         title, body = pull.words
         told = "" if body == flow.LEFT_OUT else plain(body.split("<sub>")[0])
         for wait in (3, 6, 0):  # GitHub needs a moment after something changed, and says no until then
+            self.due()
+            pull = self.pull
+            if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
+                return self.catch_up()
             commit, why = flow.merge(pull, f"{title} (#{pull.number})", f"{told}\n\nAgent: {pull.agent or 'a person'}\nRun: {self.id}")
             if commit or not wait:
                 break
             time.sleep(wait)
             refresh()
-            if mirror("merge-base", "--is-ancestor", BASE, pull.sha, check=False).returncode:
-                return self.catch_up()
         if not commit:
             failing = [name for name, state in pull.others.items() if state == "failure"]
             if failing:

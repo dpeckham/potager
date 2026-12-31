@@ -87,8 +87,13 @@ For the product, **submit** turns "I want this one" into:
 Either one says what they want, why, and what they hope it will do, with the pictures. The tool writes that, not the person. Something already
 clear, such as a bug or a single screenshot, can skip exploring and be an issue straight away.
 
-An idea for later is always an issue, also when it was built, with the label `potager:hold`. Nobody builds it until a person takes the label off,
-and the dashboard shows it under *On hold*. The label only keeps a build from starting: what is being built already, or has an open pull request, goes on.
+An idea for later is always an issue, also when it was built, with its hold label (`potager:hold` by default). The dashboard shows it under *On hold*.
+With `require_label` under `[issues]`, the rest of the backlog waits under *Waiting for opt-in* until it has that label. A hold wins over approval.
+The submit skill puts the right labels on at creation. The potager includes the required label when it files work for itself and leaves it off questions for people.
+
+Pull requests have their own optional `require_label` and `hold_label` under `[pull_requests]`. The potager applies the required label when it opens one.
+Changing an issue's labels leaves a running build and any existing pull request alone. Each worker reads the item's labels again after claiming it,
+and the merger checks again before each attempt. A comment, a failed check and `potager:urgent` all wait for the same permission to start.
 
 Two things that GitHub says keep a build from starting in the same way, and it starts by itself once they no longer hold:
 
@@ -454,6 +459,13 @@ the license travels with every copy.
    version they started from, their copy and the new one, so what they changed is kept, and that takes no agent.
 3. The agent only settles what git can't. A change that won its trial here is kept, unless the new version does the same thing itself. If both can't be kept, it asks.
 4. The result gets the same check as any other change to the potager.
+
+An older updater can bring in the submit skill but can't add its reminder to the project's root instructions. When the upgraded potager starts,
+it proposes the missing reminder in one pull request. All machines use the same branch and respect a person's decision to close it.
+
+To publish a stable version of the potager, raise `version` under `[upstream]` in `potager/potager.toml` and push the matching Git tag
+(for example, `v0.5.0`) on the merged commit. A GitHub Release page is optional. Reserve the lines below an annotated tag's subject
+for instructions that need a person, since they stop unattended updates.
 
 Only somebody at the machine can press **Update**, unless `others_may_update` under `[dashboard]` in its `machine.toml` is true: a newer potager is code that runs there.
 

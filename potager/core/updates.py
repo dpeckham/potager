@@ -2,6 +2,7 @@
 
 The copy is the project's to change, so three versions are merged: the one it started from, the project's own, and the new one. An issue that the potager
 files asks for exactly one version, and whoever builds issues brings it in. So it is checked, reviewed and asked about like all other work."""
+import contextlib
 import re
 import tempfile
 import textwrap
@@ -10,12 +11,14 @@ import time
 import tomllib
 
 from . import flow, outdated
-from .basics import BASE, SAFE, Stuck, app, as_app, as_person, last, lock, mirror, out, refresh, settings, with_setting
+from .basics import BASE, SAFE, Stuck, app, as_app, as_person, last, lock, mirror, out, refresh, settings, sha, with_setting
 
 CONFIG = ".potager/potager.toml"
 KEPT, AGAIN = 3600, 600  # seconds until the dashboard looks for a newer version again, and until it does when that didn't work
 PATIENCE = 120  # seconds that the source has to answer when nobody is there to see that it doesn't
 GETS = {".potager": "potager", ".agents/skills": "skills"}  # what a project gets: where it is there, and where in the repository of the potager
+SUBMIT, REMINDER = ".agents/skills/submit/SKILL.md", ".agents/skills/submit/reminder.md"
+REMINDER_BRANCH = "potager/submit-reminder"
 
 
 def look(agent="", patience=None):
@@ -139,7 +142,9 @@ def asked_for(issue):
 
 def open_one(issues=None):
     """The issue that asks for an update now, or nothing. `issues` are those that are open, if somebody has them already."""
-    return next((issue for issue in (map(flow.Item, flow.listed("issue", "open", flow.FIELDS, "--limit", "1000")) if issues is None else issues) if asked_for(issue)), None)
+    if issues is None:
+        issues = flow.Item.many(flow.listed("issue", "open", flow.FIELDS, "--limit", "1000"))
+    return next((issue for issue in issues if asked_for(issue)), None)
 
 
 def cannot():
@@ -200,16 +205,97 @@ def has(base, new):
     return not mirror("merge-base", "--is-ancestor", new, old, check=False).returncode
 
 
+@contextlib.contextmanager
+def index():
+    """An index beside the mirror, which has none. git needs a work tree to change the index, so it gets an empty folder."""
+    with tempfile.TemporaryDirectory() as at:
+        apart = {"GIT_INDEX_FILE": f"{at}/index", "GIT_DIR": mirror("rev-parse", "--absolute-git-dir"), "GIT_WORK_TREE": at}
+        yield lambda *args, **how: mirror(*args, env=apart, **how)
+
+
+def remind(git, tree):
+    """The tree with the same pointer as a fresh install, without following links or replacing a project's instructions."""
+    paths = git("ls-tree", "--format=%(path) %(objectmode)", tree, "--", SUBMIT, REMINDER, "AGENTS.md", "CLAUDE.md", ".claude/skills/submit")
+    modes = dict(line.split() for line in paths.splitlines())
+    if not all(modes.get(path) == "100644" for path in (SUBMIT, REMINDER)):
+        return tree  # a project can take the skill or the reminder out
+    note = git("show", f"{tree}:{REMINDER}")
+    if not note:
+        return tree
+    changed = False
+    for path in ("AGENTS.md", "CLAUDE.md"):
+        if path == "CLAUDE.md" and path not in modes and ".claude/skills/submit" not in modes:
+            continue
+        mode = modes.get(path, "100644")
+        if mode not in ("100644", "100755"):
+            continue
+        text = ""
+        if path in modes:
+            try:
+                read = git("show", f"{tree}:{path}", check=False)  # without stripping the project's first and last lines
+            except UnicodeDecodeError:
+                continue
+            if read.returncode or SUBMIT in read.stdout or note in read.stdout or "\0" in read.stdout:
+                continue
+            text = read.stdout
+        if text and not text.endswith("\n\n"):
+            text += "\n" if text.endswith("\n") else "\n\n"
+        lines = text + note + "\n"
+        if not changed:
+            git("read-tree", tree)
+            changed = True
+        git("update-index", "--add", "--cacheinfo", f"{mode},{git('hash-object', '-w', '--stdin', feed=lines)},{path}")
+    return git("write-tree") if changed else tree
+
+
+def follow_up():
+    """An older updater could bring in the submit skill but couldn't touch the project's instructions. Offer that part once."""
+    base = sha(BASE)
+    with index() as git:
+        original = git("rev-parse", f"{base}^{{tree}}")
+        tree = remind(git, original)
+    if tree == original:
+        return
+    # Only an upgrade that introduced the reminder and left the instructions alone. A fresh install or a later removal is the project's choice.
+    added = mirror("log", "-1", "--first-parent", "--diff-filter=A", "--format=%H", base, "--", REMINDER)
+    if not added:
+        return
+    before, after = [upstream_in(mirror("show", f"{ref}:{CONFIG}", check=False).stdout).get("commit") for ref in (added + "^1", added)]
+    if not before or not after or before == after or mirror("log", "-1", "--format=%H", "-S", SUBMIT, f"{added}^1..{base}", "--", "AGENTS.md", "CLAUDE.md"):
+        return
+
+    def proposed():
+        return REMINDER_BRANCH in flow.proposed(flow.everybodys("pr", "all", "headRefName,isCrossRepository", "--head", REMINDER_BRANCH))
+
+    if proposed():  # even if closed and the branch was deleted
+        return
+    title = "Point project agents to the Potager submit skill"
+    commit = mirror("commit-tree", tree, "-p", base, "-m", title)
+    ref = f"refs/heads/{REMINDER_BRANCH}"
+    # Only the machine that created the branch opens a PR. Two can have made exactly the same commit.
+    pushed = mirror("push", "--porcelain", f"--force-with-lease={ref}:", "origin", f"{commit}:{ref}", check=False)
+    if pushed.returncode:
+        refresh()
+        if sha(f"refs/remotes/origin/{REMINDER_BRANCH}"):
+            return
+        raise Stuck(f"Couldn't propose the submit reminder: {last(pushed.stderr, 600)}")
+    if not any(line.startswith("*\t") for line in pushed.stdout.splitlines()):
+        return
+    try:
+        flow.propose(REMINDER_BRANCH, title, "The last update brought in the submit skill. This tells project agents where to find it and which labels to check before opening issues or pull requests.")
+    except Stuck:
+        if not proposed():  # the next look can try again
+            mirror("push", "-q", f"--force-with-lease={ref}:{commit}", "origin", f":{ref}", check=False)
+        raise
+
+
 def merged(base, new):
     """(a tree, {file: why git can't settle it}) for this commit of the project with that version of the potager. git does it alone, in the mirror.
 
     What the project took out stays out. Where both sides changed the same lines, both are there, between git's marks."""
     ours = mirror("show", f"{base}:{CONFIG}")
-    old, where = tomllib.loads(ours)["upstream"]["commit"], mirror("rev-parse", "--absolute-git-dir")
-    with tempfile.TemporaryDirectory() as at:
-        # An index beside the mirror, which has none. git changes one only where there is a work tree, so it gets a folder that stays empty
-        apart = {"GIT_INDEX_FILE": f"{at}/index", "GIT_DIR": where, "GIT_WORK_TREE": at}
-        git = lambda *args, **how: mirror(*args, env=apart, **how)
+    old = tomllib.loads(ours)["upstream"]["commit"]
+    with index() as git:
         commit = lambda tree, *parents: git("commit-tree", tree, *(a for p in parents for a in ("-p", p)), "-m", "For a merge")
         without = lambda paths: git("update-index", "-z", "--index-info", feed="".join(f"0 {'0' * 40}\t{path}\0" for path in paths))
 
@@ -240,6 +326,8 @@ def merged(base, new):
             git("read-tree", tree)
             without(gone)
             tree = git("write-tree")
+        if not git("ls-tree", base, "--", REMINDER) and not any(path.startswith(".agents/skills/submit/") for path in sides):
+            tree = remind(git, tree)
     why = {path: "the newer version took it out or moved it, and the project had changed it. There are no marks in it" if stages == {"1", "2"} else
            "both changed the same lines" if {"2", "3"} <= stages else "one side moved it, so look at where it belongs now" for path, stages in sides.items() if path not in gone}
     # Without a conflict, an agent that is on would be off afterwards, and nobody would know

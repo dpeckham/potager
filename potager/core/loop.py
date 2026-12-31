@@ -14,7 +14,7 @@ import sys
 import time
 import uuid
 
-from . import flow, outdated, records
+from . import flow, outdated, records, updates
 from .basics import BASE, HERE, LOCAL, MACHINE, NOTHING, PROJECT, TAKEN, Stuck, agents, as_app, base, last, lock, machine, mirror, not_here, out, refresh, sha, tell, working
 from .github import Away, Refused
 
@@ -99,6 +99,7 @@ class Loop:
         self.code, self.commit = outdated.version(), outdated.head()  # of the potager in memory
         self.seen, self.reload, self.told = self.code, False, None  # the newest one that was looked at
         self.unread = ""  # why it isn't known which issues are drafts
+        self.checked_reminder = False  # once at startup, including a reload after an upgrade
         self.hurdles, self.unpulled = [], []  # why that one can't take over, and why what is new can't be pulled
         self.lacking, self.compared, self.warned = None, 0, ""  # what `flow.lacking` found, or None when GitHub didn't say; when; and what was printed
 
@@ -156,8 +157,22 @@ class Loop:
             return  # another machine is doing it
         for name in flow.of_kind("pull"):
             flow.mark(commit, name, "success", "What it goes back to was checked before")
-        pull = flow.one(flow.propose(branch, title, f"Three runs in a row on {MACHINE} didn't even start."))
+        number = flow.propose(branch, title, f"Three runs in a row on {MACHINE} didn't even start.")
+
+        def current():
+            pull = flow.one(number)
+            if not pull or pull.state != "OPEN" or pull.draft or pull.sha != commit or pull.pause:
+                tell(f"The potager stopped working after {broken[:12]}. Check pull request #{number} before going back.")
+                return None
+            return pull
+
+        pull = current()
+        if not pull:
+            return
         flow.approve(pull)
+        pull = current()
+        if not pull:
+            return
         landed, why = flow.merge(pull, title, "")
         mirror("push", "-q", "origin", f":refs/heads/{branch}", check=False) if landed else None
         tell(f"The potager stopped working after {broken[:12]}, so " + ("it went back to the version before that." if landed else f"it has to go back to the version before that, but GitHub doesn't merge it: {why}\n{pull.url}"))
@@ -244,6 +259,9 @@ class Loop:
                 (ASKED / what[0]).unlink(missing_ok=True)
             if alone:
                 break
+        if not self.checked_reminder and self.code == mirror("rev-parse", f"{BASE}:.potager"):
+            updates.follow_up()
+            self.checked_reminder = True
 
     def show(self):
         """The dashboard is up for as long as the potager is, in a process of its own."""

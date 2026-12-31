@@ -3,8 +3,8 @@
 It is worked out from GitHub each time and kept nowhere else, so any machine can go on where another one stopped. Only people who can write to the
 repository and the potager's own apps are listened to. Whatever anybody else opens or says is as if it weren't there, because on a public repository anybody can.
 
-  an issue           is asked for while the last word on it is a person's, or when the potager filed it as work. It isn't started while it is
-                     on hold, while GitHub says that an open issue blocks it, or while its status on GitHub is "Draft"
+  an issue           is asked for while the last word on it is a person's, or when the potager filed it as work. It waits while an open issue
+                     blocks it or its status on GitHub is "Draft". Issues and pull requests each have their own labels for starting or waiting
   refs/potager-claims/<name>   who has the job, and which locks it holds
   potager/<name>     finished work from which a pull request is opened
   a commit status    `potager/<agent>` on the newest commit of a pull request: what that agent made of exactly this version
@@ -290,14 +290,47 @@ def persons(text):
     return MARKS.sub("", text or "")
 
 
+class Pickup:
+    """Which labels a project uses to choose work. Only issues have a hold label by default."""
+
+    def __init__(self, section):
+        setup = settings().get(section, {})
+        if not isinstance(setup, dict):
+            raise Stuck(f"[{section}] in potager.toml must be a table")
+        for key, value in setup.items():
+            if key not in ("require_label", "hold_label"):
+                raise Stuck(f"[{section}] in potager.toml takes require_label and hold_label, not {key}")
+            if not isinstance(value, str) or not value or value != value.strip():
+                raise Stuck(f"[{section}] in potager.toml: {key} needs a label name")
+        self.required = setup.get("require_label", "")
+        self.hold = setup.get("hold_label", HOLD if section == "issues" else "")
+        if self.required and self.required.casefold() == self.hold.casefold():
+            raise Stuck(f"[{section}] in potager.toml: require_label and hold_label must be different")
+
+
 class Item:
     """An issue, with what people and the potager said about it. Strangers are left out."""
 
-    def __init__(self, data):
+    section = "issues"
+
+    @classmethod
+    def many(cls, rows):
+        """Read the project's label settings once for the whole list."""
+        pickup = Pickup(cls.section)
+        return (cls(row, pickup) for row in rows)
+
+    def __init__(self, data, pickup=None):
         self.data = data
         self.number, self.title, self.url = data["number"], data["title"], data["url"]
         self.body = data["body"] or "" if (data.get("author") or {}).get("is_bot") else persons(data["body"])
-        self.labels = {label["name"] for label in data.get("labels") or []}
+        labels = data.get("labels") or []
+        if len(labels) >= PAGE:  # a hold can be beyond the first page, also on a pull request
+            labels = every(f"issues/{self.number}/labels")
+        self.labels = {label["name"] for label in labels}
+        pickup = pickup or Pickup(self.section)
+        names = {name.casefold() for name in self.labels}
+        self.held = pickup.hold if pickup.hold.casefold() in names else ""
+        self.missing = pickup.required if pickup.required.casefold() not in names else ""
         said, self.lost = [], []  # lost: where a person said something that somebody else changed
         changed = lambda c: c.get("includesCreatedEdit") and altered(c["id"], data.get("updatedAt"), c["body"])
         for c in data["comments"]:
@@ -372,9 +405,15 @@ class Item:
         return OURS not in self.last or WORK in self.labels and WAITING not in self.body and not self.said
 
     @property
-    def held(self):
-        """Is it for later? Nobody starts building it while the label is there."""
-        return HOLD in self.labels
+    def pause(self):
+        """Why no new work starts on this item, regardless of the labels on any related issue or pull request."""
+        if self.held:
+            if self.missing:
+                return f"On hold. Add {self.missing} and take the label {self.held} off to start work"
+            return f"On hold. Take the label {self.held} off to go on with it"
+        if self.missing:
+            return f"Waiting for opt-in. Add the label {self.missing} to start work"
+        return ""
 
     @property
     def blockers(self):
@@ -390,8 +429,10 @@ class Item:
 
 
 class Pull(Item):
-    def __init__(self, data):
-        super().__init__(data)
+    section = "pull_requests"
+
+    def __init__(self, data, pickup=None):
+        super().__init__(data, pickup)
         self.sha, self.branch, self.state = data["headRefOid"], data["headRefName"], data.get("state", "OPEN")
         self.elsewhere, self.draft = data.get("isCrossRepository"), data.get("isDraft") or data["baseRefName"] != base()
         self.merged = (data.get("mergeCommit") or {}).get("oid", "")
@@ -485,10 +526,10 @@ def now(together=False):
     bots(), people()  # signed in, and known, before two ask at once
     with ThreadPoolExecutor(2) as pool:
         past = pool.submit(merged) if together and reviewers() else None
-        issues = {i.number: i for i in map(Item, listed("issue", "open", ISSUE, "--limit", "100000"))}
+        issues = {i.number: i for i in Item.many(listed("issue", "open", ISSUE, "--limit", "100000"))}
         drafting = pool.submit(drafts)  # only after the issues, so that a new draft can't be among them and not be known as one
         found = everybodys("pr", "open", PULL, "--limit", "1000")
-        pulls = [Pull(p) for p in without_strangers("pr", PULL, found)]
+        pulls = list(Pull.many(without_strangers("pr", PULL, found)))
     try:
         drafted, unread = drafting.result(), ""
     except Stuck as stuck:  # what is under way goes on all the same
@@ -528,7 +569,7 @@ def proposed(found):
 
 def merged():
     """What was merged lately and went through the potager. GitHub knows nothing about its older ones to review, and they are left alone."""
-    found = [Pull(p) for p in listed("pr", "merged", PULL, "--search", "sort:updated-desc", "--limit", "100")]
+    found = Pull.many(listed("pr", "merged", PULL, "--search", "sort:updated-desc", "--limit", "100"))
     return [p for p in found if p.results and not p.draft]
 
 
@@ -691,6 +732,8 @@ def stage(pull, issues):
     issue = issues.get(pull.issue)
     if pull.draft:
         return Stage("you", "It is a draft, or meant for another branch. The potager leaves it alone")
+    if pull.pause:
+        return Stage("waiting", pull.pause)
     if pull.issue and not issue:
         return Stage("you", f"Issue #{pull.issue}, which asked for it, was closed, or whoever asked can't write to the repository any more. Close this too, or open that again, or ask for it yourself")
     changed = issue and issue.altered or pull.altered
@@ -775,7 +818,7 @@ def jobs(state, am):
                 continue
             found.append((order[when], pull.number, (name, str(pull.number)), why + on_github if when == "ready" else why))
     for issue in () if state.unread else state.issues.values():
-        if issue.wanted and not issue.held and not issue.blockers and issue.number not in state.drafts and issue.needs <= am and not issue.altered and for_us(issue, whose):
+        if issue.wanted and not issue.pause and not issue.blockers and issue.number not in state.drafts and issue.needs <= am and not issue.altered and for_us(issue, whose):
             found += [(3 if URGENT in issue.labels else 4, issue.number, (name, str(issue.number)), len(issue.said)) for name in builders(issue)]
     return [(what, why) for _, _, what, why in sorted(found, key=lambda f: f[:3]) if what[0] not in idle and runs_on(setups[what[0]], am) and state.claims.blocker(job(what)) is None]
 
@@ -783,7 +826,7 @@ def jobs(state, am):
 def unreviewed(state, am):
     """What was merged and not looked at yet: like `jobs`, oldest first."""
     idle = not_here()
-    found = [((name, str(p.number)), (p.sha, tuple(sorted(p.results.items())))) for p in sorted(state.merged, key=lambda p: p.number)
+    found = [((name, str(p.number)), (p.sha, tuple(sorted(p.results.items())))) for p in sorted(state.merged, key=lambda p: p.number) if not p.pause
              for name, setup in reviewers().items() if name not in idle and not p.result(name) and runs_on(setup, am)]
     return [(what, why) for what, why in found if state.claims.blocker(job(what)) is None]
 
@@ -804,8 +847,18 @@ def number_in(address):
     return int(address.rstrip("/").rsplit("/", 1)[1])
 
 
+def opt_in(section, labels=()):
+    """Add the label at creation, without changing a project's existing label or adding it again later."""
+    name = Pickup(section).required
+    if not name or name.casefold() in {label.casefold() for label in labels}:
+        return []
+    gh("label", "create", name, check=False)  # it may already exist. Creation of the issue or pull request fails if it doesn't
+    return ["--label", name]
+
+
 def propose(branch, title, text):
-    return number_in(gh("pr", "create", "--head", branch, "--base", base(), "--title", hidden(title), "--body", f"{hidden(text)}\n\n{OURS}").splitlines()[-1])
+    return number_in(gh("pr", "create", "--head", branch, "--base", base(), "--title", hidden(title), "--body", f"{hidden(text)}\n\n{OURS}",
+                        *opt_in(Pull.section)).splitlines()[-1])
 
 
 def reachable(login):
@@ -832,7 +885,8 @@ def ask(title, text, labels=(), who="", update=""):
         gh("label", "create", name, *own, check=False)
     mark = WAITING if WORK not in labels else f"<!-- potager: for {who} -->" if who else ""
     mark = f"<!-- potager: update {update} -->{mark}" if update else mark
-    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{mark}{OURS}", *(a for name in labels for a in ("--label", name))).splitlines()[-1]
+    extra = opt_in(Item.section, labels) if WORK in labels else []
+    url = gh("issue", "create", "--title", hidden(title)[:200], "--body", f"{hidden(text)}\n\n{mark}{OURS}", *(a for name in labels for a in ("--label", name)), *extra).splitlines()[-1]
     if WORK not in labels:
         assign(number_in(url), who or reachable(app().repository.split("/")[0]))
     return url

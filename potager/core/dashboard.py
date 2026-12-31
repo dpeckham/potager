@@ -213,13 +213,17 @@ def board(now):
 
     gone = lambda by: by != MACHINE and by in machines and machines[by]["old"] >= flow.AWAY  # a claim of this machine counts only while its run is alive
 
-    def add(group, item, say, by="", stuck=False, pending=False, held=False, busy=(), stage=None, blocked=False, draft=False):
+    def add(group, item, say, by="", stuck=False, pending=False, paused=False, busy=(), stage=None, blocked=False, draft=False):
         pull = item if isinstance(item, flow.Pull) else None
         since = [claimed[name][1] for name in (flow.lock((agent, str(item.number))) for agent in busy) if name in claimed]
+        lane = "pending" if pending else "working"
+        if paused:
+            lane = "held" if item.held else "backlog"
         groups[group].append({"number": item.number, "title": item.title, "url": item.url, "say": say, "machine": by,
                               "issue": pull.issue if pull else item.number, "opened_by": opened_by(pull) if pull else "", "urgent": flow.URGENT in item.labels,
-                              "lane": "pending" if pending else "working", "stuck": stuck, "held": held, "blocked": blocked, "draft": draft, "agents": list(busy), "seconds": round(max(since)) if since else None,
-                              "steps": steps("stuck" if stuck else group, pull, stage, busy), "decisions": asking.choices(item.last) if group == "you" and OURS in item.last and (stage.say if stage else say) == flow.question(item.last) else []})
+                              "lane": lane, "stuck": stuck, "held": lane == "held", "blocked": blocked, "draft": draft, "agents": list(busy), "seconds": round(max(since)) if since else None,
+                              "steps": [] if paused else steps("stuck" if stuck else group, pull, stage, busy),
+                              "decisions": asking.choices(item.last) if group == "you" and OURS in item.last and (stage.say if stage else say) == flow.question(item.last) else []})
 
     stages = {pull.number: flow.stage(pull, now.issues) for pull in now.pulls if not pull.draft}
     ready = {*flow.of_kind("ready")}
@@ -229,6 +233,9 @@ def board(now):
         if pull.draft:
             continue
         stage = stages[pull.number]
+        if pull.pause:
+            add("waiting", pull, f"{pull.pause}.", paused=True)
+            continue
         keys = {name: flow.lock((name, str(pull.number))) for name in stage.jobs}
         for name in stage.jobs:
             if name in ready and name in now.claims:  # old potagers claimed the merger without a number
@@ -250,6 +257,9 @@ def board(now):
             add("waiting", pull, f"{'; '.join(absent)}.", stuck=True, stage=stage)
         else:
             add(stage.group, pull, f"{stage.say}{', on ' + busy if busy else ''}.", busy, busy=working, stage=stage)
+    for pull in now.merged:
+        if pull.pause and any(not pull.result(name) for name in flow.reviewers()):
+            add("waiting", pull, f"Merged, awaiting review. {pull.pause}.", paused=True)
     proposed = {p.issue for p in now.pulls}
     # One that is under way will be closed, and that breaks a circle
     at_work = {job.resource for job in now.claims.locks.values()} | {*now.claims} | {name.removeprefix("potager/") for name in now.unknown}
@@ -271,10 +281,10 @@ def board(now):
                 if silent else f"Being built on {by}.", by, stuck=silent, busy=() if silent else busy[:len(active)])
         elif f"potager/{resource}" in now.unknown:
             add("waiting", item, f"There is a pull request for it by somebody the potager doesn't know: {now.unknown[f'potager/{resource}']}. `.potager/potager check` says which apps those are.", stuck=True)
+        elif item.held or item.missing and item.wanted:
+            add("waiting", item, f"{item.pause}.", paused=True)
         elif item.number in circles:
             add("you", item, f"{flow.listing([f'#{n}' for n in circles[item.number]])} block each other in a circle, so none of them can ever start. Remove one of these “blocked by” links on GitHub.")
-        elif item.held:
-            add("waiting", item, f"On hold. Take the label {flow.HOLD} off to go on with it.", pending=True, held=True)
         elif item.altered:
             add("you", item, f"{item.altered}.")
         elif not item.wanted:

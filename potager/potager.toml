@@ -11,6 +11,18 @@ try        = ""       # runs the product for a person
 release    = ""       # gives it to customers. $VERSION is the version
 notify     = ""       # how to reach people: a script in tools/, such as slack
 
+# With an existing backlog, start by choosing issues by hand. Uncomment either block or both.
+# A hold wins even with both labels. Leave out require_label to take everything otherwise eligible.
+# Without these blocks, only issues have a hold label (potager:hold) and neither needs a label to start.
+
+# [issues]
+# require_label = "potager:go"
+# hold_label = "potager:hold"
+
+# [pull_requests]
+# require_label = "potager:go"  # the potager adds this when it opens a pull request
+# hold_label = "potager:hold"
+
 [numbers]             # how much each number counts when judging a release: critical, important or nice. Others count as important
 # "open a roadbook" = "critical"
 

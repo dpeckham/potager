@@ -22,7 +22,36 @@ asked for, unless you say otherwise. [`INSTALL.md`](INSTALL.md#joining-a-project
 | **Caretakers** | Each looks after one thing in the product: `revert-broken-main`, `run-all-tests`, `find-security-holes`, `update-dependencies`, `update-docs`, `tidy-up`, `keep-it-on-brand`, `measure-it`, `speed-it-up`, `optimize-external-api-use`. [`OPTIONAL_CARETAKERS.md`](OPTIONAL_CARETAKERS.md) has ideas for more |
 | **Potager improvers** | Look at the potager itself, and you decide what changes: `conduct-potager-retrospective`, `run-potager-trial` |
 
-**To ask for something,** say what you want to any agent in your project, and tell it to submit it. Or write an issue. To keep one for later, make a label `potager:hold` once and add it as you write the issue. The potager leaves it alone until you take the label off. It also waits while the issue's status on GitHub is "Draft", or while GitHub says that an open issue blocks it.
+**To ask for something,** say what you want to any agent in your project, and tell it to submit it. Or write an issue. By default, you can save one for later by adding `potager:hold` as you file it. The potager also waits while an issue's status on GitHub is "Draft" or an open issue blocks it.
+
+**With an existing backlog, start with opt-in.** In `.potager/potager.toml`, choose issues and pull requests independently. You can use the same two GitHub labels for both.
+
+```toml
+[issues]
+require_label = "potager:go"
+hold_label = "potager:hold"
+
+[pull_requests]
+require_label = "potager:go"
+hold_label = "potager:hold"
+```
+
+Put `potager:go` on an issue to have it built. The potager adds the required PR label when it opens a pull request. Put it on a person's PR to have the enabled agents take it up.
+To pause either one, add `potager:hold`, even if it already has `potager:go`. Take off the hold to resume. The dashboard shows **On hold** and **Waiting for opt-in** separately.
+
+**To take everything except what you set aside,** omit `require_label` in either section or both.
+
+```toml
+[issues]
+hold_label = "potager:hold"
+
+[pull_requests]
+hold_label = "potager:hold"
+```
+
+The names are yours to choose. Without any settings, only issues have a hold label (`potager:hold`), and neither needs a label to start.
+Labels govern new work. A running build continues, and once a PR exists, its own labels apply. Permissions, checks and agent settings still count.
+Leave `merge-pr` off to merge by hand.
 
 **When it needs you,** it says so on the issue or pull request, under the heading "Needs a human", with the choices and the one it recommends. Answer in a comment, such as `1A, 2B`.
 

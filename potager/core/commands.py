@@ -38,6 +38,8 @@ take the "# " away from each line of the ones you want, commit and push that, an
 def show_agents(names=""):
     """With --names it only reads the settings, which is how a changed potager is checked."""
     phases.own(settings())
+    flow.Pickup("issues")
+    flow.Pickup("pull_requests")
     if settings()["project"].get("merge", "merge") not in ("merge", "squash"):
         raise Stuck("`merge` under [project] in potager.toml is merge or squash")
     runs = [] if names else (refresh(), records.runs())[1]
