@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "factory"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "potager"))
 from core import records, trials
 from core.basics import MACHINE, another_way
 from core.run import Run
@@ -38,17 +38,17 @@ class Proof(unittest.TestCase):
 
 
 class NextJob(unittest.TestCase):
-    def picked(self, touched_factory=False, **fields):
+    def picked(self, touched_potager=False, **fields):
         record = {"run": "a", "agent": "build-feature", "outcome": "landed", "turns": [{}], "setup": "now", "machine": MACHINE, "commit": "c", **fields}
         with mock.patch.object(trials, "running", return_value=[{"name": "t", "agent": "build-feature", "proof": "not yet"}]), \
-                mock.patch.object(trials, "changed_factory", return_value=touched_factory), \
+                mock.patch.object(trials, "changed_potager", return_value=touched_potager), \
                 mock.patch.object(Run, "told", return_value=({}, "", "now")), \
                 mock.patch.object(records, "runs", return_value=[record]), mock.patch.object(records, "text", return_value="asked"):
             return trials.next_job() is not None
 
-    def test_the_factory_version_in_a_record_does_not_make_it_a_factory_change(self):
-        self.assertTrue(self.picked(factory="3dcc7cb"))
-        self.assertFalse(self.picked(factory="3dcc7cb", touched_factory=True))
+    def test_the_potager_version_in_a_record_does_not_make_it_a_potager_change(self):
+        self.assertTrue(self.picked(potager="3dcc7cb"))
+        self.assertFalse(self.picked(potager="3dcc7cb", touched_potager=True))
 
     def test_a_builder_that_is_off_on_this_machine_does_nothing_again(self):
         with mock.patch.object(trials, "not_here", return_value={"build-feature"}):
@@ -59,9 +59,9 @@ class NextJob(unittest.TestCase):
             self.assertFalse(self.picked())
 
     def test_records_with_true_or_false_for_a_version_are_judged_by_their_files(self):
-        self.assertTrue(self.picked(factory=False))
-        self.assertFalse(self.picked(factory=True, touched_factory=True))
+        self.assertTrue(self.picked(potager=False))
+        self.assertFalse(self.picked(potager=True, touched_potager=True))
 
-    def test_a_record_that_says_it_changed_the_factory_is_skipped(self):
-        self.assertFalse(self.picked(factory="3dcc7cb", changed_factory=True))
-        self.assertTrue(self.picked(factory="3dcc7cb", changed_factory=False))
+    def test_a_record_that_says_it_changed_the_potager_is_skipped(self):
+        self.assertFalse(self.picked(potager="3dcc7cb", changed_potager=True))
+        self.assertTrue(self.picked(potager="3dcc7cb", changed_potager=False))

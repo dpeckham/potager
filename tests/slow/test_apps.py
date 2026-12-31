@@ -1,4 +1,4 @@
-"""Making the factory's GitHub Apps, with a fake GitHub and the test as the person's browser."""
+"""Making the potager's GitHub Apps, with a fake GitHub and the test as the person's browser."""
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import html
@@ -20,14 +20,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from case import Case, hang_up
 import github_app
 
-MADE = {"builder": {"client_id": github_app.CLIENT, "slug": "demo-factory", "owner": {"login": "Dana"}},
+MADE = {"builder": {"client_id": github_app.CLIENT, "slug": "demo-potager", "owner": {"login": "Dana"}},
         "approver": {"client_id": github_app.APPROVER, "slug": "demo-approver", "owner": {"login": "Dana"}}}
 
 
 class Apps(Case):
     def setUp(self):
         super().setUp()
-        self.config, self.local = self.project / ".factory/factory.toml", self.project / ".factory/local"
+        self.config, self.local = self.project / ".potager/potager.toml", self.project / ".potager/local"
         self.keys = {"builder": self.local / "github-app.pem", "approver": self.local / "github-approver.pem"}
         for key in self.keys.values():
             key.unlink()
@@ -36,7 +36,7 @@ class Apps(Case):
         self.addCleanup(github_app.TROUBLE.clear)
 
     def start(self, *args):
-        self.running = subprocess.Popen([str(self.project / ".factory/factory"), "apps", "--quiet", *args], cwd=self.project, env=self.env,
+        self.running = subprocess.Popen([str(self.project / ".potager/potager"), "apps", "--quiet", *args], cwd=self.project, env=self.env,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(self.running.stdout.close)
         self.addCleanup(self.running.wait)
@@ -67,14 +67,14 @@ class Apps(Case):
         found = tomllib.loads(path.read_text()).get("github", {}) if path.is_file() else {}
         return found.get("client_id", ""), found.get("approver", "")
 
-    def test_both_are_made_and_then_the_factory_signs_in(self):
+    def test_both_are_made_and_then_the_potager_signs_in(self):
         before = self.config.read_text()
         self.start()
         told = {who: manifest for who, (_, manifest) in self.forms().items()}
         self.assertEqual({who: t["default_permissions"]["statuses"] for who, t in told.items()}, {"builder": "read", "approver": "write"})
         self.assertEqual({who: t["default_permissions"].get("actions") for who, t in told.items()}, {"builder": "read", "approver": None})
         for t in told.values():
-            self.assertRegex(t["name"], "^factory-(builder|approver)-dana$")
+            self.assertRegex(t["name"], "^potager-(builder|approver)-dana$")
             self.assertEqual((t["public"], t["redirect_url"]), (True, self.address + "made"))
             self.assertNotIn("remote", json.dumps(t))  # everybody can see what a public app says, and the project can be private
             self.assertEqual(t["url"], f"file://{self.at}/dana")
@@ -94,11 +94,11 @@ class Apps(Case):
     def test_what_was_cut_short_goes_on(self):
         with mock.patch.object(github_app, "INSTALLED", ()):
             self.start()
-            self.assertIn("/apps/demo-factory/installations/new", self.press("builder"))
+            self.assertIn("/apps/demo-potager/installations/new", self.press("builder"))
             self.running.kill()
             self.running.wait()
             self.start()
-            self.assertIn("/apps/demo-factory/installations/new", self.get())
+            self.assertIn("/apps/demo-potager/installations/new", self.get())
             self.assertEqual([*self.forms()], ["approver"])
             self.press("approver")
             self.assertEqual(json.loads(self.get("far")), [[True, True, False, ""], [True, True, False, ""]])
@@ -119,19 +119,19 @@ class Apps(Case):
             self.start()
             self.assertEqual(re.findall(r'<form method=post action="([^"?]+)', self.get()), [f"file://{self.at}/settings/apps/new"] * 2)
             page = self.press("builder", owner={"login": "erin"})
-            self.assertIn(f"If you don't manage what <b>dana</b> has on GitHub, send this to who does: <code>file://{self.at}/apps/demo-factory/installations/new", page)
+            self.assertIn(f"If you don't manage what <b>dana</b> has on GitHub, send this to who does: <code>file://{self.at}/apps/demo-potager/installations/new", page)
             self.running.send_signal(signal.SIGINT)
-            self.assertIn("dana installs demo-factory on dana/remote at file://", self.ends(1))
+            self.assertIn("dana installs demo-potager on dana/remote at file://", self.ends(1))
         self.assertEqual(self.named(), (github_app.CLIENT, ""))
         with mock.patch.object(github_app, "INSTALLED", ()):
-            self.assertRegex(self.run_("check", code=1), r"demo-factory isn't installed on dana/remote\. dana installs it at file://\S+/apps/demo-factory/installations/new")
+            self.assertRegex(self.run_("check", code=1), r"demo-potager isn't installed on dana/remote\. dana installs it at file://\S+/apps/demo-potager/installations/new")
 
     def test_the_apps_of_another_project_are_used_here_too(self):
         there = self.at / "other"
-        (there / ".factory/local").mkdir(parents=True)
-        (there / ".factory/local/machine.toml").write_text(f'[github]\nclient_id = "{github_app.CLIENT}"\napprover = "{github_app.APPROVER}"\nprivate_key = "{self.at}/kept.pem"\n')
+        (there / ".potager/local").mkdir(parents=True)
+        (there / ".potager/local/machine.toml").write_text(f'[github]\nclient_id = "{github_app.CLIENT}"\napprover = "{github_app.APPROVER}"\nprivate_key = "{self.at}/kept.pem"\n')
         (self.at / "kept.pem").write_text(github_app.KEY.read_text())
-        (there / ".factory/local/github-approver.pem").write_text(github_app.KEY.read_text())
+        (there / ".potager/local/github-approver.pem").write_text(github_app.KEY.read_text())
         (self.local / "machine.toml").write_text('name = "mini"  # mine\n')
         self.assertIn("Both apps are made and installed", self.run_("apps", "--quiet", "--from", there))
         self.assertEqual(self.named(), (github_app.CLIENT, github_app.APPROVER))
@@ -169,7 +169,7 @@ class Apps(Case):
         self.assertFalse((self.local / "new-builder.json").exists())
 
     def test_what_was_cut_short_between_the_key_and_the_name_is_finished(self):
-        (self.local / "new-builder.json").write_text(json.dumps({"client_id": github_app.CLIENT, "slug": "demo-factory", "pem": github_app.KEY.read_text()}))
+        (self.local / "new-builder.json").write_text(json.dumps({"client_id": github_app.CLIENT, "slug": "demo-potager", "pem": github_app.KEY.read_text()}))
         self.keys["builder"].write_text(github_app.KEY.read_text())
         self.start()
         self.assertEqual(self.named(), (github_app.CLIENT, ""))
@@ -238,7 +238,7 @@ class Apps(Case):
         self.start("--workflows")
         page = self.get()
         self.assertIn("It lacks permissions: workflows (write)", page)
-        self.assertIn("/settings/apps/demo-factory/permissions", page)
+        self.assertIn("/settings/apps/demo-potager/permissions", page)
         with mock.patch.dict(github_app.MAY, workflows="write"):
             self.assertIn("Both apps are made and installed", self.ends())
 

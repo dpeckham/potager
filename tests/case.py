@@ -21,7 +21,7 @@ from once import once
 
 
 def _can_confine():
-    """Inside a sandbox, such as the one that the factory runs these tests in, there may be no other one."""
+    """Inside a sandbox, such as the one that the potager runs these tests in, there may be no other one."""
     command = (["sandbox-exec", "-p", "(version 1)(allow default)"] if sys.platform == "darwin" else
                ["bwrap", "--die-with-parent", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--"])
     return bool(shutil.which(command[0]) and subprocess.run([*command, "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
@@ -80,11 +80,11 @@ class Case(unittest.TestCase):
         (self.at / "gitconfig").write_text("[user]\nname=P\nemail=p@x\n[init]\ndefaultBranch=main\n")
         self.sh("git", "init", "-q", "--bare", "-b", "main", self.remote, cwd=self.at)
         self.sh("git", "clone", "-q", self.remote, self.project, cwd=self.at)
-        shutil.copytree(ROOT / "factory", self.project / ".factory")
-        (self.project / ".factory/local").mkdir()
+        shutil.copytree(ROOT / "potager", self.project / ".potager")
+        (self.project / ".potager/local").mkdir()
         for key in ("github-app.pem", "github-approver.pem"):
-            shutil.copy(github_app.KEY, self.project / ".factory/local" / key)
-        config = self.project / ".factory/factory.toml"
+            shutil.copy(github_app.KEY, self.project / ".potager/local" / key)
+        config = self.project / ".potager/potager.toml"
         self.this_machine()
         config.write_text(re.sub('"(claude|codex)"', '"fake"', config.read_text().replace('check      = ""', 'check      = "sh check"')))
         self.turn_on()
@@ -97,12 +97,12 @@ class Case(unittest.TestCase):
 
     def this_machine(self, settings="", where=None, approver=True):
         """Writes machine.toml: these settings, and the apps."""
-        ((where or self.project) / ".factory/local/machine.toml").write_text(f'{settings}\n[github]\nclient_id = "{github_app.CLIENT}"\n' + f'approver = "{github_app.APPROVER}"\n' * approver)
+        ((where or self.project) / ".potager/local/machine.toml").write_text(f'{settings}\n[github]\nclient_id = "{github_app.CLIENT}"\n' + f'approver = "{github_app.APPROVER}"\n' * approver)
 
     def turn_on(self, *names):
-        """Takes the comment marks off these agents, or off all but `keep-it-on-brand` and `update-factory`. They come switched off."""
-        config = self.project / ".factory/factory.toml"
-        wanted = "|".join(names) or r"(?!(?:keep-it-on-brand|update-factory)\])[\w-]+"
+        """Takes the comment marks off these agents, or off all but `keep-it-on-brand` and `update-potager`. They come switched off."""
+        config = self.project / ".potager/potager.toml"
+        wanted = "|".join(names) or r"(?!(?:keep-it-on-brand|update-potager)\])[\w-]+"
         config.write_text(re.sub(rf"^# \[agents\.(?:{wanted})\].*?(?=^$)", lambda block: re.sub("^# ", "", block[0], flags=re.M), config.read_text(), flags=re.S | re.M))
 
     def sh(self, *args, cwd=None, code=0):
@@ -129,26 +129,26 @@ class Case(unittest.TestCase):
 
     def agent(self, script, reviewer="""say '{"problems": []}'"""):
         """The fake agent: a script run in the checkout. TURN says how often it has been called. When it is asked to review, it is `reviewer` instead."""
-        path = self.project / ".factory/tools/fake"
-        path.write_text(f'#!/bin/bash\nset -eu\ncd "$FACTORY_WORKDIR"\nTURN=${{FACTORY_RUN_DIR##*-}}\nsay() {{ echo "$*" > "$FACTORY_RUN_DIR/result.md"; }}\n'
+        path = self.project / ".potager/tools/fake"
+        path.write_text(f'#!/bin/bash\nset -eu\ncd "$POTAGER_WORKDIR"\nTURN=${{POTAGER_RUN_DIR##*-}}\nsay() {{ echo "$*" > "$POTAGER_RUN_DIR/result.md"; }}\n'
                         f'keep() {{ git add -A; git commit -qm "$1"; }}\nsay done\n'
-                        f'if grep -q "`take_out` is for" "$FACTORY_RUN_DIR/prompt.md"; then\n{reviewer}\nexit 0; fi\n{script}\n'.replace("`", "\\`"))
+                        f'if grep -q "`take_out` is for" "$POTAGER_RUN_DIR/prompt.md"; then\n{reviewer}\nexit 0; fi\n{script}\n'.replace("`", "\\`"))
         path.chmod(0o755)
 
     def only(self, *names):
         """Takes out every agent but these."""
-        config = self.project / ".factory/factory.toml"
+        config = self.project / ".potager/potager.toml"
         config.write_text(re.sub(rf"^\[agents\.(?!({'|'.join(names)})\]).*?(?=^\[)", "", config.read_text(), flags=re.S | re.M))
-        for folder in (self.project / ".factory/agents").iterdir():
+        for folder in (self.project / ".potager/agents").iterdir():
             if folder.name not in (*names, "_shared"):
                 shutil.rmtree(folder)
 
     def build(self, number=7, code=0):
-        return self.sh(self.project / ".factory/factory", "run", "build-feature", number, code=code)
+        return self.sh(self.project / ".potager/potager", "run", "build-feature", number, code=code)
 
     def jobs(self, where=None):
         """What a machine would do now about issues and pull requests, and then about what was merged."""
-        script = ("import json, sys; sys.path.insert(0, '.factory'); from core import basics, flow; basics.refresh(); n = flow.now(); am = {*basics.machine().get('is', [])}\n"
+        script = ("import json, sys; sys.path.insert(0, '.potager'); from core import basics, flow; basics.refresh(); n = flow.now(); am = {*basics.machine().get('is', [])}\n"
                   "print(json.dumps([[*w] for w, _ in flow.jobs(n, am) + flow.unreviewed(n, am)]))")
         return json.loads(self.sh("python3", "-c", script, cwd=where).splitlines()[-1])
 
@@ -159,7 +159,7 @@ class Case(unittest.TestCase):
             job = next((j for j in self.jobs(where) if j[0] not in but), None)
             if not job:
                 return did, said
-            done = subprocess.run([str((where or self.project) / ".factory/factory"), "run", *job], cwd=where or self.project, env=self.env, capture_output=True, text=True)
+            done = subprocess.run([str((where or self.project) / ".potager/potager"), "run", *job], cwd=where or self.project, env=self.env, capture_output=True, text=True)
             did.append(job[0])
             said += done.stdout + done.stderr
         self.fail(f"it never ends: {did}\n{said}")
@@ -170,12 +170,12 @@ class Case(unittest.TestCase):
         return said + self.go_on(but=("review-changes", "build-feature"))[1]
 
     def run_(self, *args, code=0):
-        return self.sh(self.project / ".factory/factory", *args, code=code)
+        return self.sh(self.project / ".potager/potager", *args, code=code)
 
     def records(self, name="runs"):
         git = lambda *a: self.sh("git", "--git-dir", self.remote, *a).splitlines()
-        return [json.loads(line) for p in git("ls-tree", "-r", "--name-only", "factory-records") if p.startswith("days/") and p.endswith(f"/{name}.jsonl")
-                for line in git("show", f"factory-records:{p}")]
+        return [json.loads(line) for p in git("ls-tree", "-r", "--name-only", "potager-records") if p.startswith("days/") and p.endswith(f"/{name}.jsonl")
+                for line in git("show", f"potager-records:{p}")]
 
     def main(self, file):
         return self.sh("git", "--git-dir", self.remote, "show", f"main:{file}")

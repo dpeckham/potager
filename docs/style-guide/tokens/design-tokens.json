@@ -1,5 +1,5 @@
 {
-  "$description": "Values of the factory's dashboard (factory/core/dashboard.html) and of the diagram in DESIGN.md. The code is what runs: when it changes, change these.",
+  "$description": "Values of the potager's dashboard (potager/core/dashboard.html) and of the diagram in DESIGN.md. The code is what runs: when it changes, change these.",
   "color": {
     "$type": "color",
     "light": {
@@ -209,7 +209,7 @@
           "hex": "#2563eb"
         }
       },
-      "factory-fill": {
+      "potager-fill": {
         "$value": {
           "colorSpace": "srgb",
           "components": [
@@ -220,7 +220,7 @@
           "hex": "#f1f1f1"
         }
       },
-      "factory-stroke": {
+      "potager-stroke": {
         "$value": {
           "colorSpace": "srgb",
           "components": [

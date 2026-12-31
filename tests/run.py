@@ -20,7 +20,7 @@ import time
 import unittest
 
 TESTS = Path(__file__).resolve().parent
-SHARED = "FACTORY_TESTS_SHARED"  # names the folder with what is made once for all tests. See once.py
+SHARED = "POTAGER_TESTS_SHARED"  # names the folder with what is made once for all tests. See once.py
 PASSED, SKIPPED = "run.py: passed", "run.py: skipped:"  # a test's last line. Without one, or if its process doesn't end with 0, it failed
 GRACE = 20  # seconds that a stopped test has to end what it started
 

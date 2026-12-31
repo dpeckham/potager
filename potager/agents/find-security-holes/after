@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Remembers which vulnerabilities the agent has looked at, so that one which can't be repaired yet doesn't wake it every day."""
+import os
+from pathlib import Path
+import shutil
+from core.basics import LOCAL
+
+told = Path(os.environ["POTAGER_RUN_DIR"]) / "vulnerabilities.json"
+if told.is_file():
+    shutil.copy(told, LOCAL / f"{os.environ['POTAGER_AGENT']}.seen.json")

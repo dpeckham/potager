@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(ROOT / "factory"))
+sys.path.insert(0, str(ROOT / "potager"))
 from core import asking, flow
 
 LINK = {"name": "Linked folder", "problem": "Cleanup follows a link.", "options": [
