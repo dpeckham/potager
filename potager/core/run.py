@@ -44,13 +44,14 @@ def shared(*names):
 class Run(Work):
     """`again` is the record of a finished build to do once more with a trial's setup. Its work is compared, and never lands."""
 
-    def __init__(self, name, number=None, trial=None, again=None):
+    def __init__(self, name, number=None, trial=None, again=None, *, rerun=False):
         if name not in agents():
             if name in off():
                 raise Stuck(f"{name} is off. [agents.{name}] in .potager/potager.toml turns it on")
             raise Stuck(f"there is no agent called {name}. " + (f"These are on: {', '.join(agents())}" if agents() else "None is on"))
         not_here()  # a mistake in machine.toml could mean another tool than the person wants
         super().__init__(name)
+        self.rerun = rerun
         self.folder = folder(name)
         self.by_itself, self.asks, self.cant = False, f"{name} asks: ", f"{name} couldn't do its job"  # the titles of its issues
         self.name, self.number, self.trial, self.again, self.item, self.pull = name, number, trial, again, None, None
@@ -129,6 +130,9 @@ class Run(Work):
         if not self.pull:
             self.say(f"#{self.number} isn't from somebody who can write to the repository, or from the potager, so it is left alone")
             raise SystemExit(NOTHING)
+        if self.rerun and self.pull.state != "OPEN":
+            self.say("Only an open pull request can be reviewed again")
+            raise SystemExit(NOTHING)
         if self.pull.pause:
             self.say(f"#{self.number}: {self.pull.pause}")
             raise SystemExit(NOTHING)
@@ -143,10 +147,16 @@ class Run(Work):
             self.record["pull"] = self.pull.number
             self.about(asked or self.pull)
         if self.pull.state == "OPEN":
+            # Only this run forgets the previous verdict. All ordinary eligibility checks still apply.
+            if self.rerun:
+                self.pull.results.pop(self.name + flow.FIRST, None)
             stage = flow.stage(self.pull, {asked.number: asked} if asked and asked.data["state"] == "OPEN" else {})
             if self.name in stage.jobs:
                 return
-            self.say(f"there is nothing for {self.name} to do here: {stage.say}")
+            if self.setup["when"] == "merged" and self.pull.result(self.name + flow.FIRST) == "success":
+                self.say(f"{self.name} already passed on {self.pull.sha[:12]}. To review again, run .potager/potager run {self.name} {self.number} --rerun")
+            else:
+                self.say(f"there is nothing for {self.name} to do here: {stage.say}")
         elif self.setup["when"] == "merged" and self.pull.state == "MERGED" and not self.pull.draft and not self.pull.result(self.name):
             return
         else:

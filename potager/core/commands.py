@@ -20,8 +20,13 @@ def main(args, usage):
         LOCAL.mkdir(exist_ok=True)
         return Loop().serve()
     if command == "run" and rest:
+        rerun = "--rerun" in rest
+        if rerun:
+            rest.remove("--rerun")
+            if len(rest) != 2 or not rest[1].lstrip("#").isdigit() or agents().get(rest[0], {}).get("when") != "merged":
+                raise Stuck("Use potager run REVIEWER PR_NUMBER --rerun for a pre-merge review")
         number = int(rest[1].lstrip("#")) if len(rest) == 2 and rest[1].lstrip("#").isdigit() else None
-        return Run(rest[0], number).execute()
+        return Run(rest[0], number, rerun=rerun).execute()
     if command in COMMANDS:
         return COMMANDS[command](*rest)
     print(usage.strip())

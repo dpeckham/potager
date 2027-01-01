@@ -705,6 +705,20 @@ for change in {changes!r}:
         self.setting(("before_merge = []  ", 'before_merge = ["app"]'), ('may_fix      = "trivial"', f'may_fix      = "{may}"'), ("fix_lines    = 20", f"fix_lines    = {lines}"),
                      ('recheck      = { tool = "fake" }', 'recheck      = { model = "second" }'))
 
+    def test_rerun_a_passed_review_on_the_same_commit(self):
+        self.early()
+        self.agent("echo two >> app; keep two")
+        self.build()
+        self.run_("run", "review-changes", "8")
+        self.assertEqual(len(self.pull()["reviews"]), 1)
+        self.assertNotIn(["review-changes", "8"], self.jobs())
+        self.assertIn("review-changes 8 --rerun", self.run_("run", "review-changes", "8", code=10))
+        self.run_("run", "review-changes", "8", "--rerun")
+        pull = self.pull()
+        self.assertEqual([(r["state"], r["commit_id"]) for r in pull["reviews"]], [("COMMENTED", pull["reviews"][0]["commit_id"])] * 2)
+        self.assertIn("Recommendation", pull["reviews"][-1]["body"])
+        self.assertIn("REVIEWER", self.run_("run", "merge-pr", "8", "--rerun", code=1))
+
     def test_what_cannot_wait_is_reviewed_before_it_is_merged(self):
         self.early()
         self.agent("echo two >> app; keep two", reviewer=f"[ -e checked ] && say '{{\"problems\": []}}' || say '{PROBLEM % 'true'}'")
