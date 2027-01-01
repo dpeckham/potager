@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Reconcile verified GitHub and Sentry links. Only Sentry status may be changed."""
+from datetime import datetime, timedelta, timezone
+import json
+import re
+import subprocess
+import sys
+
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from core import records
+from core.basics import agents, repository
+
+
+def configure(repo, org, project):
+    global REPO, ORG, PROJECT, LINK
+    if not all(re.fullmatch(r"[a-z0-9_-]+", slug) for slug in (org, project)):
+        raise RuntimeError("Set sentry_org and sentry_project to their slugs.")
+    REPO, ORG, PROJECT = repo, org, project
+    LINK = re.compile(r"https://" + re.escape(org) + r"\.sentry\.io/issues/([0-9]+)(?=[/?#)\s]|$)")
+
+
+def request(*command):
+    # Never put private issue bodies, event payloads or CLI diagnostics in a run record.
+    result = subprocess.run(command, capture_output=True, timeout=90)
+    if result.returncode:
+        raise RuntimeError(f"{command[0]} request failed. Check the login and repository access on this machine.")
+    return json.loads(result.stdout)
+
+
+def issues(since):
+    endpoint = f"repos/{REPO}/issues?state=all&sort=updated&per_page=100&since={since}"
+    for page in request("gh", "api", "--paginate", "--slurp", endpoint):
+        for issue in page:
+            if "pull_request" not in issue:
+                yield issue
+
+
+def sentry(number, status=None):
+    args = ["-X", "PUT", "-f", f"status={status}"] if status else []
+    result = request("sentry", "api", f"organizations/{ORG}/issues/{number}/", "--json", *args)
+    if result["status"] != 200:
+        raise RuntimeError(f"Sentry issue {number} returned HTTP {result['status']}.")
+    return result["body"]
+
+
+def target(issue):
+    disposition = (issue["state"], issue.get("state_reason"))
+    return {
+        ("closed", "completed"): "resolvedInNextRelease",
+        ("closed", "not_planned"): "unresolved",
+        ("open", "reopened"): "unresolved",
+    }.get(disposition)
+
+
+def compare(issue, group):
+    """Compare verified links only. An already released fix also satisfies a completed issue."""
+    number = issue["number"]
+    url = f"https://github.com/{REPO}/issues/{number}".lower()
+    links = {(a.get("url") or "").rstrip("/").lower() for a in group.get("annotations", [])}
+    if group["project"]["slug"] != PROJECT or url not in links:
+        return "unverified"
+    name = f"#{number} / {group['shortId']}"
+    status = group["status"]
+    desired = target(issue)
+    if desired is None:
+        if issue["state"] == "open" and status == "unresolved":
+            return None
+        return f"{name} needs manual review ({issue.get('state_reason') or issue['state']})."
+    if status == ("resolved" if desired == "resolvedInNextRelease" else "unresolved"):
+        return None
+    description = "resolved in next release" if desired == "resolvedInNextRelease" else desired
+    return f"{name} ({issue['state_reason']}) is {status}. Expected {description}."
+
+
+def correct(issue, number, group):
+    """Never undo a regression or decide between competing linked tickets."""
+    if not target(issue) or group["status"] not in ("resolved", "unresolved"):
+        return False
+    if len(group["annotations"]) != 1 or str(group["id"]) != number:
+        return False
+    if issue["state_reason"] == "completed":
+        if group.get("substatus") == "regressed" or not issue.get("closed_at") or not group.get("lastSeen"):
+            return False
+        if datetime.fromisoformat(group["lastSeen"]) > datetime.fromisoformat(issue["closed_at"]):
+            return False
+
+    fresh = request("gh", "api", f"repos/{REPO}/issues/{issue['number']}")
+    if target(fresh) != target(issue) or number not in LINK.findall(fresh.get("body") or ""):
+        return False
+    sentry(number, target(issue))
+    after = sentry(number)
+    if compare(fresh, after) or (target(issue) == "resolvedInNextRelease" and
+                                not (after.get("statusDetails") or {}).get("inNextRelease")):
+        raise RuntimeError(f"Could not verify Sentry status for #{issue['number']}.")
+    return True
+
+
+def report(items, lookup, apply=False):
+    findings, changes, skipped, checked = [], [], 0, 0
+    for issue in items:
+        for number in sorted(set(LINK.findall(issue.get("body") or ""))):
+            group = lookup(number)
+            finding = compare(issue, group)
+            if finding == "unverified":
+                skipped += 1
+                continue
+            checked += 1
+            if finding and apply and correct(issue, number, group):
+                changes.append(f"#{issue['number']} / {group['shortId']} changed to {target(issue)}.")
+            elif finding:
+                findings.append(finding)
+    mode = "Automatic" if apply else "Report only"
+    return "\n".join([f"{mode}. Checked {checked} links, skipped {skipped} unverified links. "
+                      f"{len(changes)} corrected, {len(findings)} to review.", *changes, *findings])
+
+
+def since_last_success(runs, now):
+    # Start times cover edits during the previous scan. GitHub's since is exclusive.
+    for run in reversed(runs):
+        if run["agent"] == "sync-sentry" and run["outcome"] == "done":
+            return datetime.fromisoformat(run["at"]) - timedelta(seconds=1)
+    # Bootstrap only when no successful run is available.
+    return now - timedelta(days=30)
+
+
+def main():
+    setup = agents()["sync-sentry"]
+    configure(repository(), setup["sentry_org"], setup["sentry_project"])
+    since = since_last_success(records.runs(), datetime.now(timezone.utc))
+    apply = setup.get("auto_correct") is True
+    print(report(issues(since.strftime("%Y-%m-%dT%H:%M:%SZ")), sentry, apply))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+        sys.exit(str(error) if isinstance(error, RuntimeError) else f"Could not complete the Sentry audit ({type(error).__name__}).")

@@ -17,7 +17,7 @@ class Smoke(Case):
     def test_every_agent_is_in_the_settings(self):
         said = self.run_("agents", "--names")
         self.assertIn("find-security-holes", said)
-        self.assertTrue(said.endswith("turns them on: keep-it-on-brand, update-potager"), said)
+        self.assertTrue(said.endswith("turns them on: keep-it-on-brand, sync-sentry, update-potager"), said)
         config = self.project / ".potager/potager.toml"
         config.write_text(config.read_text() + '\n[agents.stray]\nabout = "x"\nwhen = "1d"\n')
         self.assertIn("missing for: stray", self.run_("agents", "--names", code=1))
