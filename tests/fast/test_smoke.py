@@ -47,7 +47,7 @@ class Smoke(Case):
     def test_each_agent_can_be_turned_on_alone(self):
         config, shipped = self.project / ".potager/potager.toml", (ROOT / "potager/potager.toml").read_text()
         names = re.findall(r"^# \[agents\.([\w-]+)\]", shipped, re.M)
-        self.assertEqual(len(names), 19)
+        self.assertEqual(len(names), 20)
         for name in names:
             config.write_text(shipped)
             self.turn_on(name)
