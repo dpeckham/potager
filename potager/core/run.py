@@ -567,15 +567,23 @@ class Run(Work):
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url
 
-    def verdict(self, setup, where):
+    def verdict(self, setup, where, *, before_merge=False):
         """The reviewer's answer, as a list of problems."""
         asked = self.whole_story()
         self.texts["asked.md"] = asked
-        self.agent(setup, f"{self.prompt}\n\n{where}\n\n{shared('reviewer')}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
+        instructions = shared("reviewer", "pre-merge") if before_merge else shared("reviewer")
+        self.agent(setup, f"{self.prompt}\n\n{where}\n\n{instructions}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
         found = last_json(self.answer)
         problems = found.get("problems") if found else None
         if not isinstance(problems, list) or not all(isinstance(p, dict) and all(isinstance(p.get(k), str) and p[k].strip() for k in ("title", "what")) for p in problems):
             raise Stuck(f"the reviewer gave no answer that a script can read: {last(self.answer, 600)}")
+        if before_merge:
+            fields = (("examined", "Examined"), ("verified", "Behavior verified"), ("tests", "Test coverage and execution"), ("gaps", "Risks and untested scenarios"))
+            for key, _ in fields:
+                if not isinstance(found.get(key), str) or not found[key].strip():
+                    raise Stuck(f"The reviewer omitted {key} from its written review.")
+            notes = "\n\n".join(f"**{label}**\n\n{found[key].strip()}" for key, label in fields)
+            return problems, notes
         return problems
 
     def review_first(self, name, extra=None):
@@ -594,7 +602,7 @@ class Run(Work):
             where += f" It conflicts with `{BASE}`." + (" If what both sides meant is clear, merge that, settle it and commit. Otherwise it is a problem, and you say so." if may else " That is a problem.")
         where += (f" If all that is wrong is small, at most {most} lines in files it already changes and no tests, repair it and commit, and leave it out of the problems."
                   if may else " Change nothing.")
-        problems = self.verdict(self.setup, f"{where}\n\n{extra}" if extra else where)
+        problems, notes = self.verdict(self.setup, f"{where}\n\n{extra}" if extra else where, before_merge=True)
         wrong = "\n\n".join(f"{hidden(p['title'])}\n\n{hidden(p['what'])}" for p in problems)
         if clash and self.unchanged(start) and not wrong:
             wrong = f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."
@@ -610,8 +618,10 @@ class Run(Work):
                 commit = self.deliver(pull.branch, pull.sha)
                 self.vouch(commit)
                 flow.comment("pr", pull.number, f"The reviewer made a small repair itself, in {commit}.\n\n{self.small_print()}\n\n{flow.TIDIED}")
+                flow.publish_review(pull, notes, repaired=commit)
                 flow.mark(commit, name, "success", "Good, after a small repair by the reviewer")
                 return self.done("passed")
+        flow.publish_review(pull, notes, wrong)
         if wrong:
             self.send_back(name, wrong)
         else:

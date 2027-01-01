@@ -438,7 +438,7 @@ class Pull(Item):
         self.elsewhere, self.draft = data.get("isCrossRepository"), data.get("isDraft") or data["baseRefName"] != base()
         self.merged = (data.get("mergeCommit") or {}).get("oid", "")
         self.blocked = data.get("mergeStateStatus") in ("BLOCKED", "UNKNOWN")  # by GitHub's rules for the base branch. Unknown is while GitHub works it out
-        # The potager's own reviews are approvals, which ask for nothing.
+        # Only human reviews count as replies.
         for word in (r for r in data.get("reviews") or [] if (r["body"] or r["state"] == "CHANGES_REQUESTED") and said_by_person(r)):
             self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), persons(word["body"]) or "See what is written beside the code."))
         self.said.sort(key=lambda s: s[0])
@@ -909,6 +909,18 @@ def titled(start, state="all"):
     """The issues whose title starts like this, newest first."""
     found = listed("issue", state, "id,number,title,author,state,updatedAt", "--search", f'in:title "{start}"', "--limit", "100")
     return sorted((i for i in found if i["title"].startswith(start)), key=lambda i: -i["number"])
+
+
+def publish_review(pull, notes, wrong="", repaired=""):
+    """Leave advice on the reviewed commit without granting approval or blocking a manual merge."""
+    recommendation = "Request changes" if wrong else "Merge"
+    if repaired:
+        recommendation = f"Merge after checks pass on repair `{repaired[:12]}`"
+    body = f"**Recommendation — {recommendation}**\n\n{notes}"
+    if wrong:
+        body += f"\n\n**Changes requested**\n\n{wrong}"
+    gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews", "-f", "event=COMMENT", "-f", f"commit_id={pull.sha}",
+       "-f", f"body={hidden(body)}\n\n{OURS}", who="approver")
 
 
 def approve(pull):
