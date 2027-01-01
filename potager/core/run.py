@@ -44,13 +44,14 @@ def shared(*names):
 class Run(Work):
     """`again` is the record of a finished build to do once more with a trial's setup. Its work is compared, and never lands."""
 
-    def __init__(self, name, number=None, trial=None, again=None):
+    def __init__(self, name, number=None, trial=None, again=None, *, rerun=False):
         if name not in agents():
             if name in off():
                 raise Stuck(f"{name} is off. [agents.{name}] in .potager/potager.toml turns it on")
             raise Stuck(f"there is no agent called {name}. " + (f"These are on: {', '.join(agents())}" if agents() else "None is on"))
         not_here()  # a mistake in machine.toml could mean another tool than the person wants
         super().__init__(name)
+        self.rerun = rerun
         self.folder = folder(name)
         self.by_itself, self.asks, self.cant = False, f"{name} asks: ", f"{name} couldn't do its job"  # the titles of its issues
         self.name, self.number, self.trial, self.again, self.item, self.pull = name, number, trial, again, None, None
@@ -129,6 +130,9 @@ class Run(Work):
         if not self.pull:
             self.say(f"#{self.number} isn't from somebody who can write to the repository, or from the potager, so it is left alone")
             raise SystemExit(NOTHING)
+        if self.rerun and self.pull.state != "OPEN":
+            self.say("Only an open pull request can be reviewed again")
+            raise SystemExit(NOTHING)
         if self.pull.pause:
             self.say(f"#{self.number}: {self.pull.pause}")
             raise SystemExit(NOTHING)
@@ -143,10 +147,16 @@ class Run(Work):
             self.record["pull"] = self.pull.number
             self.about(asked or self.pull)
         if self.pull.state == "OPEN":
+            # Only this run forgets the previous verdict. All ordinary eligibility checks still apply.
+            if self.rerun:
+                self.pull.results.pop(self.name + flow.FIRST, None)
             stage = flow.stage(self.pull, {asked.number: asked} if asked and asked.data["state"] == "OPEN" else {})
             if self.name in stage.jobs:
                 return
-            self.say(f"there is nothing for {self.name} to do here: {stage.say}")
+            if self.setup["when"] == "merged" and self.pull.result(self.name + flow.FIRST) == "success":
+                self.say(f"{self.name} already passed on {self.pull.sha[:12]}. To review again, run .potager/potager run {self.name} {self.number} --rerun")
+            else:
+                self.say(f"there is nothing for {self.name} to do here: {stage.say}")
         elif self.setup["when"] == "merged" and self.pull.state == "MERGED" and not self.pull.draft and not self.pull.result(self.name):
             return
         else:
@@ -280,6 +290,8 @@ class Run(Work):
         if item.altered:
             raise SystemExit(item.altered)
         self.about(item)
+        if item.wanted:
+            flow.flag_question(item, False)
         asked = self.conversation(item)
         self.checkout(BASE)
         version = updates.asked_for(item)
@@ -389,6 +401,7 @@ class Run(Work):
             raise Stuck(f"It comes from another repository, where the potager can't change it.\n\n{wrong}")
         asked, rules = self.whole_story(), shared("every-agent", "needs-human")
         if spoke:
+            flow.flag_question(pull, False)
             beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
             wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + with_pictures("\n".join(beside), self.dir / "pictures") if beside else "")) if w)
         self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
@@ -564,15 +577,23 @@ class Run(Work):
             tell(f"*A repair keeps going wrong:* {hidden(problem['title'])}\n{url}")
         return url
 
-    def verdict(self, setup, where):
+    def verdict(self, setup, where, *, before_merge=False):
         """The reviewer's answer, as a list of problems."""
         asked = self.whole_story()
         self.texts["asked.md"] = asked
-        self.agent(setup, f"{self.prompt}\n\n{where}\n\n{shared('reviewer')}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
+        instructions = shared("reviewer", "pre-merge") if before_merge else shared("reviewer")
+        self.agent(setup, f"{self.prompt}\n\n{where}\n\n{instructions}\n\n---\n\nWhat was asked for:\n\n{asked}\n")
         found = last_json(self.answer)
         problems = found.get("problems") if found else None
         if not isinstance(problems, list) or not all(isinstance(p, dict) and all(isinstance(p.get(k), str) and p[k].strip() for k in ("title", "what")) for p in problems):
             raise Stuck(f"the reviewer gave no answer that a script can read: {last(self.answer, 600)}")
+        if before_merge:
+            fields = (("examined", "Examined"), ("verified", "Behavior verified"), ("tests", "Test coverage and execution"), ("gaps", "Risks and untested scenarios"))
+            for key, _ in fields:
+                if not isinstance(found.get(key), str) or not found[key].strip():
+                    raise Stuck(f"The reviewer omitted {key} from its written review.")
+            notes = "\n\n".join(f"**{label}**\n\n{found[key].strip()}" for key, label in fields)
+            return problems, notes
         return problems
 
     def review_first(self, name, extra=None):
@@ -591,7 +612,7 @@ class Run(Work):
             where += f" It conflicts with `{BASE}`." + (" If what both sides meant is clear, merge that, settle it and commit. Otherwise it is a problem, and you say so." if may else " That is a problem.")
         where += (f" If all that is wrong is small, at most {most} lines in files it already changes and no tests, repair it and commit, and leave it out of the problems."
                   if may else " Change nothing.")
-        problems = self.verdict(self.setup, f"{where}\n\n{extra}" if extra else where)
+        problems, notes = self.verdict(self.setup, f"{where}\n\n{extra}" if extra else where, before_merge=True)
         wrong = "\n\n".join(f"{hidden(p['title'])}\n\n{hidden(p['what'])}" for p in problems)
         if clash and self.unchanged(start) and not wrong:
             wrong = f"It conflicts with work that landed meanwhile. Merge `{BASE}`, keep what both sides meant to do, and commit."
@@ -607,8 +628,10 @@ class Run(Work):
                 commit = self.deliver(pull.branch, pull.sha)
                 self.vouch(commit)
                 flow.comment("pr", pull.number, f"The reviewer made a small repair itself, in {commit}.\n\n{self.small_print()}\n\n{flow.TIDIED}")
+                flow.publish_review(pull, notes, repaired=commit)
                 flow.mark(commit, name, "success", "Good, after a small repair by the reviewer")
                 return self.done("passed")
+        flow.publish_review(pull, notes, wrong)
         if wrong:
             self.send_back(name, wrong)
         else:
@@ -661,14 +684,21 @@ class Run(Work):
             why, found = asking.split(str(stuck))
         short = asking.told(why, found) if found or not details else f"{why}\n\n{details}"
         if not self.again and self.item and kind == "issue":
-            text = asking.page(f"**This didn't land.**\n\n{why}", found, pictures=self.pictures())
-            flow.comment("issue", self.item.number, f"{text}\n\n{self.small_print()}")
-            flow.assign(self.item.number, self.item.asker)
-            tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {short[:1500]}\n{self.item.url}")
+            target, where = self.item, "issue"
+            why = f"**This didn't land.**\n\n{why}"
         elif self.pull and kind == "failed":
-            flow.comment("pr", self.pull.number, f"{asking.page(why, found, details, self.pictures())}\n\n{self.small_print()}\n\n{flow.WAITING}")
-            flow.assign(self.pull.number, self.item.asker)
-            tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {short[:1500]}\n{self.pull.url}")
+            target, where = self.pull, "pr"
+        else:
+            target = None
+        if target:
+            login = self.item.asker
+            if login:
+                why += f"\n\n@{login} please reply here so work can resume."
+            question = asking.page(why, found, details, self.pictures())
+            flow.comment(where, target.number, f"{question}\n\n{self.small_print()}\n\n{flow.WAITING}")
+            flow.assign(target.number, login)
+            flow.flag_question(target, True)
+            tell(f"*#{target.number} {hidden(target.title)}* needs you: {short[:1500]}\n{target.url}")
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"
             flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", short)

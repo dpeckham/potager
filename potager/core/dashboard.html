@@ -211,7 +211,7 @@ function runButton(a){if(!live||!D.live||!a.scheduled)return"";const busy=a.next
 function agentList(){const button=live&&D.live&&D.agents.some(a=>a.scheduled),ran=D.agents.some(a=>a.runs);
   return[problem?el("p",{role:"alert",textContent:problem}):"",
     el("div",{className:"agents"},table(["Agent","Starts","Last run","Now or next",...button?[""]:[]],D.agents.map(a=>{const[main,more]=upNext(a);return[
-      el("div",{},el("b",{textContent:a.name}),el("div",{className:"note",textContent:a.about}),el("div",{className:"note",textContent:[a.tool?`Uses ${a.tool} ${a.model}`.trim():"A script",a.alone?"runs alone":"",a.on?`only on ${a.on}`:"",{here:"turned off on this machine",everywhere:"turned off, so no machine starts it now"}[a.idle],a.behind?`${plural(a.behind,"change")} not looked at yet`:""].filter(Boolean).join(", ")})),
+      el("div",{},el("b",{textContent:a.name}),el("div",{className:"note",textContent:a.about}),el("div",{className:"note",textContent:[a.tool?`Uses ${a.tool} ${a.model}`.trim():"A script",a.alone?"runs alone":a.at_once?`up to ${a.at_once} at once per machine`:"",a.on?`only on ${a.on}`:"",{here:"turned off on this machine",everywhere:"turned off, so no machine starts it now"}[a.idle],a.behind?`${plural(a.behind,"change")} not looked at yet`:""].filter(Boolean).join(", ")})),
       starts(a),a.last?ago(a.last):"Never",el("div",{},main,more?el("div",{className:"note",textContent:more}):""),...button?[runButton(a)]:[]]}))),
     D.potager.version?el("p",{className:"note",textContent:`${D.live?"The potager that runs here is":"The potager here is"} version ${D.potager.version}${D.potager.commit?`, from commit ${D.potager.commit.slice(0,12)}`:""}.${D.potager.unknown?` It isn’t known whether there is a newer one: ${D.potager.unknown.replaceAll("`","")}`:""}`}):"",
     D.off.length?el("p",{className:"note",textContent:`Off: ${D.off.join(", ")}. Turn them on in .potager/potager.toml.`}):"",
@@ -255,7 +255,7 @@ const past=()=>fold("history","History",D.runs.length?plural(D.runs.length,"run"
     el("pre",{textContent:r.said||""}),detail(r),el("p",{},r.commit?[commit(r.commit,"The change"),", "]:"",link("What it was told and answered",D.web&&`${D.web}/tree/potager-records/${r.folder}`)))}));
 
 const page=()=>!D?[banner(),lanes()]:[banner(),unread(),outdated(),D.board?items("you").map(question):"",lacking().map(permission),newer(),lanes(),D.board&&live&&!D.live&&D.others.length?el("p",{className:"note",textContent:`No potager runs on ${D.machine}. The work goes on at ${D.others.join(", ")}.`}):"",
-  fold("agents","Agents",`${D.agents.length} on, up to ${D.at_once} at work at once on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
+  fold("agents","Agents",`${D.at_once===0?"Checks and merges only":plural(D.at_once,"agent slot","agent slots")} on ${D.machine}`,...agentList()),past(),release(),costs()].flat(3).filter(Boolean);
 function draw(){if(D){document.title=D.project+" potager";document.getElementById("name").textContent=D.project+" potager"+(live?"":", as of "+when(D.at))}
   const say=document.getElementById("headline"),focusable=()=>[...app.querySelectorAll("a,button,summary,svg[tabindex]")],same=e=>e.localName+(e.localName=="summary"&&e.parentNode.id||e.getAttribute("aria-label")||e.textContent.slice(0,60)),was=document.activeElement,at=focusable().indexOf(was),y=scrollY;
   tip.style.display="none";if(say.textContent!=headline())say.textContent=headline();app.replaceChildren(...page());scrollTo(0,y);

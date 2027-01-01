@@ -237,8 +237,17 @@ def news(name, every=None, order=()):
 
 def releases():
     """The releases in the base branch, oldest first: (name, commit, when)."""
-    found = mirror("for-each-ref", "--merged", BASE, "--sort=creatordate", "--format=%(refname:short) %(creatordate:iso-strict) %(*objectname) %(objectname)", "refs/tags/v*")
-    return [(line.split()[0], line.split()[2], line.split()[1]) for line in found.splitlines()]
+    # Potager creates v-prefixed tags. Some projects ship plain versions such as 3.0.6.
+    found = mirror("for-each-ref", "--merged", BASE, "--sort=creatordate",
+                   "--format=%(refname:strip=2) %(creatordate:iso-strict) %(*objectname) %(objectname)",
+                   "refs/tags/v*", "refs/tags/[0-9]*")
+    releases = []
+    for line in found.splitlines():
+        name, when, commit, *_ = line.split()  # peeled commit for annotated tags, otherwise the tag's target
+        if name.startswith("v") or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", name):
+            releases.append((name, commit, when))
+    return releases
+
 
 
 def measured(rows=None):

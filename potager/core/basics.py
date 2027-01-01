@@ -90,10 +90,21 @@ def changed_here():
     return {name: how for name, how in said.items() if isinstance(how, dict) and how} if isinstance(said, dict) else {}
 
 
+def check_limit(setup, where, minimum=1):
+    limit = setup.get("at_once", 1)
+    if type(limit) is not int or limit < minimum:
+        description = "a positive" if minimum else "a nonnegative"
+        raise Stuck(f"{where}: at_once must be {description} integer")
+
+
 def agents():
     """Every agent: its name and its settings, with what machine.toml has different. `not_here` says whether that can be used."""
     said = changed_here()
-    return {name: another_way(setup, said.get(name, {})) if setup.get("tool") else setup for name, setup in settings().get("agents", {}).items()}
+    configured = settings().get("agents", {})
+    check_limit(machine(), "local/machine.toml", minimum=0)
+    for name, setup in configured.items():
+        check_limit(setup, f"[agents.{name}] in potager.toml")
+    return {name: another_way(setup, said.get(name, {})) if setup.get("tool") else setup for name, setup in configured.items()}
 
 
 TESTS = {"run-all-tests", "tests"}  # the folder of the agent that runs all the tests. The second is what it was called before

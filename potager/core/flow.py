@@ -27,6 +27,7 @@ FIXED, TIDIED = "<!-- potager: fixed -->", "<!-- potager: fixed by the reviewer 
 BUILT = "<!-- potager: built -->"
 FOUND = re.compile(r"<!-- potager: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT, HOLD, BUG = "potager:work", "potager:urgent", "potager:hold", "bug"  # labels. The first is on what the potager asks of itself. The others are for people too
+NEEDS_HUMAN = "potager:needs-human"  # for finding questions, never for controlling the scheduler
 FOR = re.compile(rf"<!-- potager: for ([\w-]+) -->{re.escape(OURS)}\s*\Z")  # on work that the potager asks of itself: who asked for what led to it. Only at the end, where no agent writes
 EDITS = """query($ids: [ID!]!) {nodes(ids: $ids) {
   ... on Comment {lastEditedAt editor {__typename login}}
@@ -437,7 +438,7 @@ class Pull(Item):
         self.elsewhere, self.draft = data.get("isCrossRepository"), data.get("isDraft") or data["baseRefName"] != base()
         self.merged = (data.get("mergeCommit") or {}).get("oid", "")
         self.blocked = data.get("mergeStateStatus") in ("BLOCKED", "UNKNOWN")  # by GitHub's rules for the base branch. Unknown is while GitHub works it out
-        # The potager's own reviews are approvals, which ask for nothing.
+        # Only human reviews count as replies.
         for word in (r for r in data.get("reviews") or [] if (r["body"] or r["state"] == "CHANGES_REQUESTED") and said_by_person(r)):
             self.said.append((word.get("submittedAt") or "", (word.get("author") or {}).get("login", "somebody"), persons(word["body"]) or "See what is written beside the code."))
         self.said.sort(key=lambda s: s[0])
@@ -875,6 +876,18 @@ def assign(number, login):
         gh("api", "-X", "POST", f"repos/{app().repository}/issues/{number}/assignees", "-f", f"assignees[]={login}", check=False)
 
 
+def flag_question(item, waiting):
+    """Only change our own label. The question and reply still work without label permissions."""
+    if not waiting and NEEDS_HUMAN not in item.labels:
+        return
+    path = f"repos/{app().repository}/issues/{item.number}/labels"
+    if waiting:
+        gh("label", "create", NEEDS_HUMAN, "--color", "FBCA04", "--description", "Potager is waiting for a human reply", check=False)
+        gh("api", "-X", "POST", path, "-f", f"labels[]={NEEDS_HUMAN}", check=False)
+    else:
+        gh("api", "-X", "DELETE", f"{path}/{NEEDS_HUMAN}", check=False)
+
+
 def ask(title, text, labels=(), who="", update=""):
     """Files an issue. With WORK among the labels the potager does it, and remembers that it is for `who`. Without it a person is being asked: `who`, or else
     the repository's owner. An organization is nobody who can answer, so there it is assigned to nobody. `update` is the version of the potager that it asks to bring in."""
@@ -896,6 +909,18 @@ def titled(start, state="all"):
     """The issues whose title starts like this, newest first."""
     found = listed("issue", state, "id,number,title,author,state,updatedAt", "--search", f'in:title "{start}"', "--limit", "100")
     return sorted((i for i in found if i["title"].startswith(start)), key=lambda i: -i["number"])
+
+
+def publish_review(pull, notes, wrong="", repaired=""):
+    """Leave advice on the reviewed commit without granting approval or blocking a manual merge."""
+    recommendation = "Request changes" if wrong else "Merge"
+    if repaired:
+        recommendation = f"Merge after checks pass on repair `{repaired[:12]}`"
+    body = f"**Recommendation — {recommendation}**\n\n{notes}"
+    if wrong:
+        body += f"\n\n**Changes requested**\n\n{wrong}"
+    gh("api", f"repos/{app().repository}/pulls/{pull.number}/reviews", "-f", "event=COMMENT", "-f", f"commit_id={pull.sha}",
+       "-f", f"body={hidden(body)}\n\n{OURS}", who="approver")
 
 
 def approve(pull):

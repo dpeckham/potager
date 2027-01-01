@@ -365,7 +365,7 @@ def about(name, setup, runs, undone, every=None, order=()):
     own = {r["commit"] for r in runs if r["outcome"] == "landed" and records.maker(r) == name and r.get("commit")}
     behind = len(records.news(name, every, order)) if setup.get("tool") and setup["when"] not in ("issue", "pull", "failed", "merged") else None
     timed = [r["phases"] for r in mine if r.get("phases") is not None]  # not the runs from before this was kept
-    return {"name": name, "about": setup["about"], "when": setup["when"], "label": setup.get("label", ""), "early": setup.get("before_merge", []), "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
+    return {"name": name, "at_once": setup.get("at_once"), "about": setup["about"], "when": setup["when"], "label": setup.get("label", ""), "early": setup.get("before_merge", []), "tool": setup.get("tool", ""), "model": setup.get("model", ""), "runs": len(mine),
             "landed": len(own), "nothing": count("nothing"), "stuck": count("stuck"), "undone": len(own & undone),
             "seconds": sum(r["seconds"] for r in mine), "cost": sum(r.get("cost_usd", 0) for r in mine), "behind": behind,
             "timed": len(timed), "phases": {kind: round(sum(p.get(kind, 0) for p in timed), 1) for kind in phases.PHASES} if timed else None}

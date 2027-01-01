@@ -75,11 +75,16 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 #   deny    = what else it may not do, on top of [[deny]] above. It is told at once, but a shell command can get around `edit`
 #   changes = a pattern for the only files it may change. '(?!docs/)' is all but docs/. A script holds its work to this before it goes any further
 
+# [agents.noop]
+# about = "Check the scheduler and dashboard without taking work or calling a model"
+# when = "1d"
+
 # --- Workers: they pick up issues and pull requests. They work together: `build-feature` and `fix-bug` open pull
 # requests, and without the others the rest is up to you. With only one of the two on, it takes every issue.
 # `merge-pr` merges whatever no check refused, so turn on `check-pr` with it, and `review-changes` if a change to .potager is ever to be merged without you.
 
 # [agents.build-feature]
+# at_once = 2  # optional limit for this agent on each machine, within its total slots
 # about = "Builds what an issue asks for, and opens a pull request"
 # when  = "issue"
 # tool  = "claude"

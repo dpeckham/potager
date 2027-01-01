@@ -129,6 +129,9 @@ class Case(unittest.TestCase):
 
     def agent(self, script, reviewer="""say '{"problems": []}'"""):
         """The fake agent: a script run in the checkout. TURN says how often it has been called. When it is asked to review, it is `reviewer` instead."""
+        # The scripted reviewer supplies findings. Give its sample verdict the accompanying review notes.
+        notes = dict(examined="app", verified="Read the change to app.", tests="No tests run.", gaps="Runtime behavior untested.")
+        reviewer = reviewer.replace('"problems":', json.dumps(notes)[1:-1] + ', "problems":')
         path = self.project / ".potager/tools/fake"
         path.write_text(f'#!/bin/bash\nset -eu\ncd "$POTAGER_WORKDIR"\nTURN=${{POTAGER_RUN_DIR##*-}}\nsay() {{ echo "$*" > "$POTAGER_RUN_DIR/result.md"; }}\n'
                         f'keep() {{ git add -A; git commit -qm "$1"; }}\nsay done\n'

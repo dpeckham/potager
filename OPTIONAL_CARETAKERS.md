@@ -73,3 +73,29 @@ Looks across modules for structural rot that local `tidy-up` passes miss: compet
 ```text
 Add a biweekly `architecture` caretaker agent to the potager to spot cross-module structural drift—competing patterns, circular dependencies, boundary violations, or dead feature flags—and consolidate one clear issue per run.
 ```
+
+## Check linked Sentry issues
+
+A GitHub issue closed as completed can represent a fix for the next release. Closing one as
+unplanned can mean nobody could reproduce it. This example keeps those cases distinct.
+Install and sign in to the Sentry CLI (`sentry api`) on the machine running the agent.
+Use the organization slug from the Sentry hostname and the project slug from its settings.
+
+```toml
+[agents.sync-sentry]
+about = "Check linked Sentry issues against GitHub closure reasons"
+when = "10m"
+sentry_org = "example"
+sentry_project = "app"
+auto_correct = false
+```
+
+The first run looks back 30 days. Later runs check GitHub issues updated since the last
+successful run. Changes made only in Sentry will go unnoticed until the GitHub issue changes.
+A link needs both a Sentry URL in the GitHub body and a matching GitHub backlink in Sentry.
+
+Review the report first. To enable writes, disable GitHub-to-Sentry status sync in the
+integration and set `auto_correct = true`. This requires Sentry write access. Completed
+issues request resolution in the next release. Reopened and unplanned issues request
+unresolved status. The agent skips ambiguous links and avoids resolving regressions or
+events seen after closure. It never writes to GitHub issues.

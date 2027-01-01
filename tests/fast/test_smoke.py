@@ -17,7 +17,7 @@ class Smoke(Case):
     def test_every_agent_is_in_the_settings(self):
         said = self.run_("agents", "--names")
         self.assertIn("find-security-holes", said)
-        self.assertTrue(said.endswith("turns them on: keep-it-on-brand, update-potager"), said)
+        self.assertTrue(said.endswith("turns them on: keep-it-on-brand, sync-sentry, update-potager"), said)
         config = self.project / ".potager/potager.toml"
         config.write_text(config.read_text() + '\n[agents.stray]\nabout = "x"\nwhen = "1d"\n')
         self.assertIn("missing for: stray", self.run_("agents", "--names", code=1))
@@ -47,7 +47,7 @@ class Smoke(Case):
     def test_each_agent_can_be_turned_on_alone(self):
         config, shipped = self.project / ".potager/potager.toml", (ROOT / "potager/potager.toml").read_text()
         names = re.findall(r"^# \[agents\.([\w-]+)\]", shipped, re.M)
-        self.assertEqual(len(names), 19)
+        self.assertEqual(len(names), 20)
         for name in names:
             config.write_text(shipped)
             self.turn_on(name)

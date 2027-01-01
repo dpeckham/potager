@@ -1,0 +1,3 @@
+#!/usr/bin/env python3
+# Potager records a successful script run only when it has output.
+print("No-op completed. No work was taken.")

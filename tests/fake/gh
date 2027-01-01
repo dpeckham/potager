@@ -68,7 +68,7 @@ def people():
 
 def blocked(pull):
     """Why the rules for the base branch don't let this in, or nothing."""
-    if db.get("protected") and not any(r.get("commit_id") == pull["headRefOid"] for r in pull["reviews"]):
+    if db.get("protected") and not any(r.get("state") == "APPROVED" and r.get("commit_id") == pull["headRefOid"] for r in pull["reviews"]):
         return "At least 1 approving review is required by reviewers with write access."
     passed = {c.get("name") for c in pull["statusCheckRollup"] if c.get("conclusion") == "SUCCESS"}
     missing = [name for name in db.get("required", []) if name not in passed]
@@ -140,9 +140,10 @@ if kind == "api":
             found = found[::-1] if asked.get("direction") == "desc" else found
             print(json.dumps(found[(page - 1) * size:page * size]))
         elif parts[5] == "reviews" and "event" in given:
-            if pull.get("author") == who:
+            state = {"COMMENT": "COMMENTED", "APPROVE": "APPROVED"}[given["event"]]
+            if state == "APPROVED" and pull.get("author") == who:
                 sys.exit("gh: Can not approve your own pull request (HTTP 422)")
-            pull.setdefault("reviews", []).append({"commit_id": given["commit_id"], "state": "APPROVED", "body": given["body"], "author": {"login": who}, "submittedAt": stamp()})
+            pull.setdefault("reviews", []).append({"commit_id": given["commit_id"], "state": state, "body": given["body"], "author": {"login": who}, "submittedAt": stamp()})
             save()
         elif parts[5] == "reviews":
             logins = {r["author"]["login"] for r in pull.get("reviews", [])}
