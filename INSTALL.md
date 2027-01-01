@@ -195,7 +195,7 @@ do the same thing. What is only true of one machine is in its `.potager/local/ma
 ```toml
 name    = "mini"            # no two may have the same. Without it, the machine's own name
 is      = ["mac", "arm"]    # what it is, for agents with `on` and issues with a label such as `on:arm`. The words are yours to choose
-at_once = 2                 # how many builds and reviews at a time. 0 is for a machine that only checks and merges
+at_once = 2                 # total slots including checks and merges. 0 allows only one check or merge at a time
 ```
 
 **To check on both Intel and ARM before anything is merged,** give one gate to each kind. In `potager.toml`, turn on `[agents.check-pr]`, put `on = "arm"` under it, and add:

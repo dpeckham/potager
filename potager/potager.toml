@@ -84,6 +84,7 @@ why = "Don't push. Commit your work, and a script checks it and lands it after y
 # `merge-pr` merges whatever no check refused, so turn on `check-pr` with it, and `review-changes` if a change to .potager is ever to be merged without you.
 
 # [agents.build-feature]
+# at_once = 2  # optional limit for this agent on each machine, within its total slots
 # about = "Builds what an issue asks for, and opens a pull request"
 # when  = "issue"
 # tool  = "claude"

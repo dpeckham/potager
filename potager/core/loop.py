@@ -240,8 +240,10 @@ class Loop:
                     waiting, afterwards = waiting + afterwards, []
                 waiting.append(((name,), None))
         for what, why in wanted + waiting + afterwards:
-            # What only checks or merges is almost done and somebody waits for it, so there is always room for one of those beside long builds.
-            if len(self.running) >= most + quick(what) or quick(what) and len(self.running) >= most and any(quick(w) for w in self.running):
+            if len(self.running) >= max(1, most) or (most == 0 and not quick(what)):
+                continue
+            limit = known[what[0]].get("at_once")
+            if limit is not None and sum(job[0] == what[0] for job in self.running) >= limit:
                 continue
             job = flow.job(what)
             if now.claims.blocker(job) or any(job.conflicts(flow.job(other)) for other in self.running):
