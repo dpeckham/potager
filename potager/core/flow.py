@@ -27,6 +27,7 @@ FIXED, TIDIED = "<!-- potager: fixed -->", "<!-- potager: fixed by the reviewer 
 BUILT = "<!-- potager: built -->"
 FOUND = re.compile(r"<!-- potager: found (\d+) -->")  # how many reviews in a row led to this
 WORK, URGENT, HOLD, BUG = "potager:work", "potager:urgent", "potager:hold", "bug"  # labels. The first is on what the potager asks of itself. The others are for people too
+NEEDS_HUMAN = "potager:needs-human"  # for finding questions, never for controlling the scheduler
 FOR = re.compile(rf"<!-- potager: for ([\w-]+) -->{re.escape(OURS)}\s*\Z")  # on work that the potager asks of itself: who asked for what led to it. Only at the end, where no agent writes
 EDITS = """query($ids: [ID!]!) {nodes(ids: $ids) {
   ... on Comment {lastEditedAt editor {__typename login}}
@@ -873,6 +874,18 @@ def assign(number, login):
     """Gives a question to a person. It is there also when GitHub can't assign it."""
     if login:
         gh("api", "-X", "POST", f"repos/{app().repository}/issues/{number}/assignees", "-f", f"assignees[]={login}", check=False)
+
+
+def flag_question(item, waiting):
+    """Only change our own label. The question and reply still work without label permissions."""
+    if not waiting and NEEDS_HUMAN not in item.labels:
+        return
+    path = f"repos/{app().repository}/issues/{item.number}/labels"
+    if waiting:
+        gh("label", "create", NEEDS_HUMAN, "--color", "FBCA04", "--description", "Potager is waiting for a human reply", check=False)
+        gh("api", "-X", "POST", path, "-f", f"labels[]={NEEDS_HUMAN}", check=False)
+    else:
+        gh("api", "-X", "DELETE", f"{path}/{NEEDS_HUMAN}", check=False)
 
 
 def ask(title, text, labels=(), who="", update=""):

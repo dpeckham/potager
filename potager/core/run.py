@@ -280,6 +280,8 @@ class Run(Work):
         if item.altered:
             raise SystemExit(item.altered)
         self.about(item)
+        if item.wanted:
+            flow.flag_question(item, False)
         asked = self.conversation(item)
         self.checkout(BASE)
         version = updates.asked_for(item)
@@ -389,6 +391,7 @@ class Run(Work):
             raise Stuck(f"It comes from another repository, where the potager can't change it.\n\n{wrong}")
         asked, rules = self.whole_story(), shared("every-agent", "needs-human")
         if spoke:
+            flow.flag_question(pull, False)
             beside = [f"- `{c['path']}`, line {c.get('line') or c.get('original_line')}: {c['body']}" for c in flow.beside(pull.number)]
             wrong = "\n\n".join(w for w in (wrong, "A person said something about it. Do what the last thing said asks for." + ("\n\nWhat is written beside the code:\n\n" + with_pictures("\n".join(beside), self.dir / "pictures") if beside else "")) if w)
         self.texts["asked.md"] = f"{wrong}\n\n---\n\n{asked}"
@@ -661,14 +664,21 @@ class Run(Work):
             why, found = asking.split(str(stuck))
         short = asking.told(why, found) if found or not details else f"{why}\n\n{details}"
         if not self.again and self.item and kind == "issue":
-            text = asking.page(f"**This didn't land.**\n\n{why}", found, pictures=self.pictures())
-            flow.comment("issue", self.item.number, f"{text}\n\n{self.small_print()}")
-            flow.assign(self.item.number, self.item.asker)
-            tell(f"*#{self.item.number} {hidden(self.item.title)}* needs you: {short[:1500]}\n{self.item.url}")
+            target, where = self.item, "issue"
+            why = f"**This didn't land.**\n\n{why}"
         elif self.pull and kind == "failed":
-            flow.comment("pr", self.pull.number, f"{asking.page(why, found, details, self.pictures())}\n\n{self.small_print()}\n\n{flow.WAITING}")
-            flow.assign(self.pull.number, self.item.asker)
-            tell(f"*#{self.pull.number} {hidden(self.pull.title)}* needs you: {short[:1500]}\n{self.pull.url}")
+            target, where = self.pull, "pr"
+        else:
+            target = None
+        if target:
+            login = self.item.asker
+            if login:
+                why += f"\n\n@{login} please reply here so work can resume."
+            question = asking.page(why, found, details, self.pictures())
+            flow.comment(where, target.number, f"{question}\n\n{self.small_print()}\n\n{flow.WAITING}")
+            flow.assign(target.number, login)
+            flow.flag_question(target, True)
+            tell(f"*#{target.number} {hidden(target.title)}* needs you: {short[:1500]}\n{target.url}")
         elif self.pull:
             early = kind == "merged" and self.pull.state == "OPEN"
             flow.mark(self.pull.sha, self.name + (flow.FIRST if early else ""), "error", short)
