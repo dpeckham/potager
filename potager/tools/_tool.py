@@ -38,12 +38,19 @@ def program(name):
     version = os.environ.get("POTAGER_TOOL_VERSION", "latest")
     if not version:
         found = shutil.which(name)
-        return found or finish(1, "", error=f"{name} isn't on the PATH. With a version under [tools] in potager.toml, mise gets it")
+        if not found:
+            finish(1, "", error=f"{name} isn't on the PATH. With a version under [tools] in potager.toml, mise gets it")
+        return os.path.realpath(found)
     if not shutil.which("mise"):
         finish(1, "", error=f'mise isn\'t installed, and it is what gets {name}. (`{name} = ""` under [tools] in potager.toml uses the one on the PATH)')
+    # Build caches are writable by PRs. Use the host's mise to locate the agent that receives the login.
+    host = {k: v for k, v in os.environ.items() if k not in ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "CARGO_HOME", "RUSTUP_HOME")}
     done = subprocess.run(["mise", "exec", f"{name}@{version}", "--", "sh", "-c", 'command -v "$0"', name], cwd="/", text=True, capture_output=True,
-                          env={**os.environ, "MISE_ACTIVATE_AGGRESSIVE": "1"})  # or another one that is earlier on the PATH is found
-    return done.stdout.strip() if done.returncode == 0 else finish(1, "", error=f"mise couldn't get {name} {version}: {last(done.stderr, 1500)}")
+                          env={**host, "MISE_ACTIVATE_AGGRESSIVE": "1"})  # or another one that is earlier on the PATH is found
+    if done.returncode or not done.stdout.strip():
+        finish(1, "", error=f"mise couldn't get {name} {version}: {last(done.stderr, 1500)}")
+    # The sandbox exposes the resolved install directory, not mise's "latest" symlink.
+    return os.path.realpath(done.stdout.strip())
 
 
 def temporary():
@@ -57,7 +64,10 @@ def may_i():
     """The command that a tool asks before each step, as one line of shell. All it needs is in this run's folder, which an agent can't change."""
     shutil.copy(Path(__file__).resolve().parent / "_policy.py", RUN / "policy.py")
     ask = RUN / "may-i"
-    ask.write_text("#!/bin/sh\n" + shlex.join([sys.executable, "-I", str(RUN / "policy.py"), str(RUN / "policy.json"), WORKDIR]) + " || exit 2\n")
+    # On Linux the host mise Python's standard library can be hidden by bwrap.
+    # The policy only needs the standard library available in the system image.
+    python = "/usr/bin/python3" if sys.platform == "linux" and os.access("/usr/bin/python3", os.X_OK) else os.path.realpath(sys.executable)
+    ask.write_text("#!/bin/sh\n" + shlex.join([python, "-I", str(RUN / "policy.py"), str(RUN / "policy.json"), WORKDIR]) + " || exit 2\n")
     ask.chmod(0o755)
     return shlex.quote(str(ask))
 
