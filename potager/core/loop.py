@@ -3,6 +3,7 @@
 It keeps nothing in memory that matters: what is due follows from git, GitHub and the records, so any number of machines can do this at once.
 What issues and pull requests need next is in flow.py. Here it is only decided what to start now.
 """
+from collections import deque
 import datetime
 import fcntl
 import json
@@ -99,6 +100,7 @@ class Loop:
         self.code, self.commit = outdated.version(), outdated.head()  # of the potager in memory
         self.seen, self.reload, self.told = self.code, False, None  # the newest one that was looked at
         self.unread = ""  # why it isn't known which issues are drafts
+        self.last_agent = ""
         self.checked_reminder = False  # once at startup, including a reload after an upgrade
         self.hurdles, self.unpulled = [], []  # why that one can't take over, and why what is new can't be pulled
         self.lacking, self.compared, self.warned = None, 0, ""  # what `flow.lacking` found, or None when GitHub didn't say; when; and what was printed
@@ -111,7 +113,7 @@ class Loop:
         print(f"{time.strftime('%H:%M')} started {' '.join(what)}; follow it in {log}", flush=True)
 
     def state(self):
-        return {"pid": os.getpid(), "running": [what[0] for what in self.running], "started": self.started, "commit": self.commit, "reload": self.reload,
+        return {"pid": os.getpid(), "running": [what[0] for what in self.running], "started": self.started, "last_agent": self.last_agent, "commit": self.commit, "reload": self.reload,
                 "hurdles": self.hurdles, "unpulled": self.unpulled, "lacking": self.lacking or []}
 
     def save(self):
@@ -223,27 +225,46 @@ class Loop:
         if now.unread and now.unread != self.unread:
             print(now.unread, flush=True)
         self.unread = now.unread
-        quick = lambda what: known[what[0]]["when"] in ("ready", "pull")
-        waiting = flow.jobs(now, am)  # people first, then what needs the machine to itself
-        afterwards = flow.unreviewed(now, am)
-        wanted = []  # what a person pressed Run now for goes before everything, and waits for a slot like everything
+        # Keep each agent's priority order, including urgent issues and pre-merge reviews.
+        queues = {name: deque() for name in known}
+        for what, why in flow.jobs(now, am) + flow.unreviewed(now, am):
+            queues[what[0]].append((what, why))
+
+        manual = deque()
         for path in asked():
             setup = known.get(path.name)
             if setup and scheduled(setup["when"]) and flow.runs_on(setup, am):
-                wanted.append(((path.name,), None))
-            else:  # the settings changed since
+                manual.append(((path.name,), None))
+            else:
                 path.unlink(missing_ok=True)
         idle = not_here()
-        for name, setup in sorted(known.items(), key=lambda a: not a[1].get("alone")):
-            if name not in idle and setup["when"] not in ("issue", "pull", "failed", "ready", "merged") and flow.runs_on(setup, am) and ((name,), None) not in wanted and is_due(name, setup["when"], self.started):
-                if not setup.get("alone"):  # reviews go between measuring and the agents that look after something
-                    waiting, afterwards = waiting + afterwards, []
-                waiting.append(((name,), None))
-        for what, why in wanted + waiting + afterwards:
-            if len(self.running) >= max(1, most) or (most == 0 and not quick(what)):
+        for name, setup in known.items():
+            when = setup["when"]
+            if name not in idle and (when == "main" or scheduled(when)) and flow.runs_on(setup, am) and ((name,), None) not in manual and is_due(name, when, self.started):
+                queues[name].append(((name,), None))
+
+        # Manual requests go first without disturbing the automatic rotation.
+        turns = deque(known)
+        if self.last_agent in turns:
+            turns.rotate(-turns.index(self.last_agent) - 1)
+        while len(self.running) < max(1, most) and (manual or turns):
+            requested = bool(manual)
+            if requested:
+                what, why = manual.popleft()
+            else:
+                name = turns[0]
+                if not queues[name]:
+                    turns.popleft()
+                    continue
+                what, why = queues[name].popleft()
+            if most == 0 and known[what[0]]["when"] not in ("ready", "pull"):
+                if not requested:
+                    turns.popleft()
                 continue
             limit = known[what[0]].get("at_once")
             if limit is not None and sum(job[0] == what[0] for job in self.running) >= limit:
+                if not requested:
+                    turns.popleft()
                 continue
             job = flow.job(what)
             if now.claims.blocker(job) or any(job.conflicts(flow.job(other)) for other in self.running):
@@ -256,6 +277,9 @@ class Loop:
                 break
             self.started[what[0]], self.tried[what] = (sha(BASE), time.time()), (why, time.time())
             self.start(*what)
+            if not requested:
+                self.last_agent = what[0]
+                turns.rotate(-1)
             self.save()  # before the request goes, so that the dashboard never sees neither
             if len(what) == 1:
                 (ASKED / what[0]).unlink(missing_ok=True)
@@ -345,7 +369,9 @@ class Loop:
                 signal.signal(number, lambda *_: setattr(self, "stopping", True))
             signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)  # a reload holds them back until here
             if held is not None:
-                self.started = (live() or {}).get("started", {})
+                previous = live() or {}
+                self.started = previous.get("started", {})
+                self.last_agent = previous.get("last_agent", "")
                 print("reloaded; the new potager runs now", flush=True)
             else:
                 try:  # somebody just started it, so they can do something about what is wrong. A reload has nobody there, and goes on trying

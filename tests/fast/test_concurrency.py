@@ -35,7 +35,7 @@ class Concurrency(unittest.TestCase):
 
     def test_full_agent_leaves_space_for_another(self):
         queue = [("build", "1"), ("build", "2"), ("build", "3"), ("review", "4"), ("review", "5")]
-        self.assertEqual(self.schedule(4, queue), [queue[0], queue[1], queue[3]])
+        self.assertEqual(self.schedule(4, queue), [queue[0], queue[3], queue[1]])
 
     def test_counts_jobs_from_previous_pass(self):
         running = [("build", "1")]
@@ -46,7 +46,7 @@ class Concurrency(unittest.TestCase):
         for name in ("check", "merge"):
             queue = [("build", "1"), (name, "2")]
             self.assertEqual(self.schedule(1, queue), queue[:1])
-            self.assertEqual(self.schedule(1, queue[::-1]), queue[1:])
+            self.assertEqual(self.schedule(1, queue, last="build"), queue[1:])
 
     def test_two_builders_and_check_need_three_slots(self):
         queue = [("build", "1"), ("check", "3"), ("build", "2"), ("build", "4")]
@@ -61,9 +61,27 @@ class Concurrency(unittest.TestCase):
         queue = [("ai-check", str(n)) for n in range(3)]
         self.assertEqual(self.schedule(2, queue), queue[:2])
 
+    def test_continuous_backlogs_rotate_across_passes(self):
+        queue = [("check", "3"), ("review", "2"), ("build", "7"), ("build", "1")]
+        last = ""
+        for expected in [queue[2], queue[1], queue[0]] * 2:
+            self.assertEqual(self.schedule(1, queue, last=last), [expected])
+            last = self.last
+
+    def test_blocked_job_does_not_cost_an_agent_its_turn(self):
+        running = [("review", "1")]
+        queue = [("merge", "1"), ("merge", "2"), ("check", "3")]
+        self.assertEqual(self.schedule(2, queue, running), running + [queue[1]])
+
+    def test_manual_request_precedes_rotation_without_resetting_it(self):
+        queue = [("build", "1"), ("review", "2")]
+        self.assertEqual(self.schedule(1, queue, last="build", manual=True), [("daily",)])
+        self.assertEqual(self.last, "build")
+        self.assertEqual(self.schedule(1, queue, last=self.last), [queue[1]])
+
     def test_zero_keeps_one_check_or_merge_slot(self):
         queue = [("build", "1"), ("check", "2"), ("merge", "3")]
-        self.assertEqual(self.schedule(0, queue), [queue[1]])
+        self.assertEqual(self.schedule(0, queue), [queue[2]])
         self.assertEqual(self.schedule(0, queue, running=[queue[1]]), [queue[1]])
 
     def test_invalid_limits(self):
